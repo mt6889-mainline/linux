@@ -32,6 +32,7 @@
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <284>;
+			cpu-idle-states = <&cpu_off_l>;
 		};
 
 		cpu1: cpu@100 {
@@ -42,6 +43,7 @@
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <284>;
+			cpu-idle-states = <&cpu_off_l>;
 		};
 
 		cpu2: cpu@200 {
@@ -52,6 +54,7 @@
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <284>;
+			cpu-idle-states = <&cpu_off_l>;
 		};
 
 		cpu3: cpu@300 {
@@ -62,6 +65,7 @@
 			operating-points-v2 = <&cluster0_opp>;
 			dynamic-power-coefficient = <85>;
 			capacity-dmips-mhz = <284>;
+			cpu-idle-states = <&cpu_off_l>;
 		};
 
 		cpu4: cpu@400 {
@@ -72,6 +76,7 @@
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <1024>;
+			cpu-idle-states = <&cpu_off_b>;
 		};
 
 		cpu5: cpu@500 {
@@ -82,6 +87,7 @@
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <1024>;
+			cpu-idle-states = <&cpu_off_b>;
 		};
 
 		cpu6: cpu@600 {
@@ -92,6 +98,7 @@
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <1024>;
+			cpu-idle-states = <&cpu_off_b>;
 		};
 
 		cpu7: cpu@700 {
@@ -102,6 +109,7 @@
 			operating-points-v2 = <&cluster1_opp>;
 			dynamic-power-coefficient = <275>;
 			capacity-dmips-mhz = <1024>;
+			cpu-idle-states = <&cpu_off_b>;
 		};
 
 		cpu-map {
@@ -133,6 +141,28 @@
 				core3 {
 					cpu = <&cpu7>;
 				};
+			};
+		};
+
+		idle-states {
+			entry-method = "psci";
+
+			cpu_off_l: cpu-off-l {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				entry-latency-us = <50>;
+				exit-latency-us = <100>;
+				min-residency-us = <1600>;
+			};
+
+			cpu_off_b: cpu-off-b {
+				compatible = "arm,idle-state";
+				arm,psci-suspend-param = <0x00010001>;
+				local-timer-stop;
+				entry-latency-us = <50>;
+				exit-latency-us = <100>;
+				min-residency-us = <1400>;
 			};
 		};
 	};
