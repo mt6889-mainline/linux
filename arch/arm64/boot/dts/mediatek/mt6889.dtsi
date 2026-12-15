@@ -360,6 +360,24 @@
 		#clock-cells = <1>;
 	};
 
+	imp_iic_wrap_e: clock-controller@11cb2000 {
+		compatible = "mediatek,mt6893-imp-iic-wrap-e";
+		reg = <0 0x11cb2000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	imp_iic_wrap_s: clock-controller@11d05000 {
+		compatible = "mediatek,mt6893-imp-iic-wrap-s";
+		reg = <0 0x11d05000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	imp_iic_wrap_n: clock-controller@11f02000 {
+		compatible = "mediatek,mt6893-imp-iic-wrap-n";
+		reg = <0 0x11f02000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
 	pio: pinctrl@10005000 {
 		compatible = "mediatek,mt6889-pinctrl";
 		reg = <0 0x10005000 0 0x1000>,
@@ -421,6 +439,132 @@
 		      <0 0x11000080 0 0x80>;
 		interrupts = <GIC_SPI 112 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&imp_iic_wrap_c CLK_IMP_IIC_WRAP_C_AP_I2C0>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c1: i2c@11d00000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11d00000 0 0x1000>,
+		      <0 0x11000100 0 0x80>;
+		interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_s CLK_IMP_IIC_WRAP_S_AP_I2C1>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c2: i2c@11d01000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11d01000 0 0x1000>,
+		      <0 0x11000180 0 0x180>;
+		interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_s CLK_IMP_IIC_WRAP_S_AP_I2C2>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c3: i2c@11cb0000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11cb0000 0 0x1000>,
+		      <0 0x11000300 0 0x80>;
+		interrupts = <GIC_SPI 115 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_e CLK_IMP_IIC_WRAP_E_AP_I2C3>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c4: i2c@11d02000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11d02000 0 0x1000>,
+		      <0 0x11000380 0 0x180>;
+		interrupts = <GIC_SPI 116 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_s CLK_IMP_IIC_WRAP_S_AP_I2C4>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c5: i2c@11f00000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11f00000 0 0x1000>,
+		      <0 0x11000500 0 0x80>;
+		interrupts = <GIC_SPI 117 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_n CLK_IMP_IIC_WRAP_N_AP_I2C5>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c6: i2c@11f01000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11f01000 0 0x1000>,
+		      <0 0x11000580 0 0x80>;
+		interrupts = <GIC_SPI 118 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_n CLK_IMP_IIC_WRAP_N_AP_I2C6>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c7: i2c@11d03000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11d03000 0 0x1000>,
+		      <0 0x11000600 0 0x180>;
+		interrupts = <GIC_SPI 119 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_s CLK_IMP_IIC_WRAP_S_AP_I2C7>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c8: i2c@11d04000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11d04000 0 0x1000>,
+		      <0 0x11000780 0 0x180>;
+		interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_s CLK_IMP_IIC_WRAP_S_AP_I2C8>,
+			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
+		clock-names = "main", "dma";
+		clock-div = <5>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "disabled";
+	};
+
+	i2c9: i2c@11cb1000 {
+		compatible = "mediatek,mt6893-i2c", "mediatek,mt8192-i2c";
+		reg = <0 0x11cb1000 0 0x1000>,
+		      <0 0x11000900 0 0x180>;
+		interrupts = <GIC_SPI 121 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&imp_iic_wrap_e CLK_IMP_IIC_WRAP_E_AP_I2C9>,
 			 <&infracfg_ao CLK_INFRA_AO_AP_DMA_PS>;
 		clock-names = "main", "dma";
 		clock-div = <5>;
