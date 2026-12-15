@@ -857,6 +857,7 @@ static const struct mtk_pin_soc mt6893_data = {
 
 static const struct of_device_id mt6893_pinctrl_of_match[] = {
 	{ .compatible = "mediatek,mt6893-pinctrl", .data = &mt6893_data },
+	{ .compatible = "mediatek,mt6889-pinctrl", .data = &mt6893_data },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, mt6893_pinctrl_of_match);
