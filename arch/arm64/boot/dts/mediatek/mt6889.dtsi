@@ -395,6 +395,20 @@
 		#reset-cells = <1>;
 	};
 
+	/*
+	 * MTCMOS islands exposed as clocks, the same way the MT6893 port
+	 * does it: the bootloader has already powered what it needs and the
+	 * provider only has to keep clk_get()/prepare_enable() from failing
+	 * until a real power-domain topology exists.
+	 */
+	scpsys: clock-controller@10006000 {
+		compatible = "mediatek,mt6893-scpsys-clk", "mediatek,scpsys";
+		reg = <0 0x10001000 0 0x1000>,
+		      <0 0x10006000 0 0x1000>,
+		      <0 0x10000000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
 	apmixedsys: clock-controller@1000c000 {
 		compatible = "mediatek,mt6893-apmixedsys", "syscon";
 		reg = <0 0x1000c000 0 0x1000>;
