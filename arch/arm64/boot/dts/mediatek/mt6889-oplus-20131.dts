@@ -356,6 +356,47 @@
 			richtek,vinovp-microvolt = <14500000>;
 		};
 
+		regulator {
+			compatible = "mediatek,mt6360-regulator";
+			interrupt-parent = <&mt6360>;
+			interrupts = <96 0>, <100 0>, <101 0>, <102 0>,
+				     <104 0>, <108 0>, <109 0>, <110 0>,
+				     <118 0>, <119 0>, <126 0>, <127 0>;
+			interrupt-names = "buck1_pgb_evt", "buck1_oc_evt",
+					  "buck1_ov_evt", "buck1_uv_evt",
+					  "buck2_pgb_evt", "buck2_oc_evt",
+					  "buck2_ov_evt", "buck2_uv_evt",
+					  "ldo6_oc_evt", "ldo7_oc_evt",
+					  "ldo6_pgb_evt", "ldo7_pgb_evt";
+
+			mt6360_buck1: buck1 {
+				regulator-name = "VMDLA";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-always-on;
+			};
+
+			mt6360_buck2: buck2 {
+				regulator-name = "VDRAM1";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-always-on;
+			};
+
+			mt6360_ldo6: ldo6 {
+				regulator-name = "VMDDR";
+				regulator-min-microvolt = <500000>;
+				regulator-max-microvolt = <2100000>;
+			};
+
+			mt6360_ldo7: ldo7 {
+				regulator-name = "VDRAM2";
+				regulator-min-microvolt = <500000>;
+				regulator-max-microvolt = <2100000>;
+				regulator-always-on;
+			};
+		};
+
 		tcpc {
 			compatible = "mediatek,mt6360-tcpc";
 			interrupt-parent = <&pio>;
