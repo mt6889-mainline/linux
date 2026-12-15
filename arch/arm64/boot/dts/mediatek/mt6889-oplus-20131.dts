@@ -8,6 +8,7 @@
 #include "mt6889.dtsi"
 #include "mt6359.dtsi"
 #include "mt6893-pinfunc.h"
+#include <dt-bindings/gpio/gpio.h>
 
 / {
 	model = "OPPO Reno5 Pro 5G";
@@ -325,6 +326,38 @@
 	status = "okay";
 };
 
+&i2c0 {
+	status = "okay";
+
+	touchscreen@48 {
+		compatible = "samsung,s6sy792";
+		reg = <0x48>;
+		interrupt-parent = <&pio>;
+		interrupts = <21 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&pio 20 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&mt6360_ldo2>;
+		avdd-supply = <&mt6360_ldo2>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_pins>;
+	};
+};
+
+&pio {
+	touch_pins: touch-pins {
+		touch-reset {
+			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
+			drive-strength = <4>;
+			output-high;
+		};
+
+		touch-irq {
+			pinmux = <PINMUX_GPIO21__FUNC_GPIO21>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
 &i2c5 {
 	status = "okay";
 
@@ -361,13 +394,15 @@
 			interrupt-parent = <&mt6360>;
 			interrupts = <96 0>, <100 0>, <101 0>, <102 0>,
 				     <104 0>, <108 0>, <109 0>, <110 0>,
-				     <118 0>, <119 0>, <126 0>, <127 0>;
+				     <118 0>, <119 0>, <126 0>, <127 0>,
+				     <114 0>, <122 0>;
 			interrupt-names = "buck1_pgb_evt", "buck1_oc_evt",
 					  "buck1_ov_evt", "buck1_uv_evt",
 					  "buck2_pgb_evt", "buck2_oc_evt",
 					  "buck2_ov_evt", "buck2_uv_evt",
 					  "ldo6_oc_evt", "ldo7_oc_evt",
-					  "ldo6_pgb_evt", "ldo7_pgb_evt";
+					  "ldo6_pgb_evt", "ldo7_pgb_evt",
+					  "ldo2_oc_evt", "ldo2_pgb_evt";
 
 			mt6360_buck1: buck1 {
 				regulator-name = "VMDLA";
@@ -387,6 +422,12 @@
 				regulator-name = "VMDDR";
 				regulator-min-microvolt = <500000>;
 				regulator-max-microvolt = <2100000>;
+			};
+
+			mt6360_ldo2: ldo2 {
+				regulator-name = "VTP";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3600000>;
 			};
 
 			mt6360_ldo7: ldo7 {
