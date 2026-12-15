@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OPPO MT6889 board (project 20131, Reno5 Pro 5G)
+ */
+
+/dts-v1/;
+
+#include "mt6889.dtsi"
+#include "mt6359.dtsi"
+
+/ {
+	model = "OPPO Reno5 Pro 5G";
+	compatible = "oplus,20131", "mediatek,mt6889";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+	};
+
+	/*
+	 * The bootloader table is not available here.  8 GiB covers every
+	 * 20131 configuration; shrink this if the fitted DRAM is smaller.
+	 */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0x1 0x00000000>;
+	};
+};
+
+&pwrap {
+	status = "okay";
+};
+
+&pmic {
+	interrupts-extended = <&pio 222 IRQ_TYPE_LEVEL_HIGH>;
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&watchdog {
+	status = "okay";
+};
