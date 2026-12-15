@@ -2451,6 +2451,12 @@ static const struct of_device_id of_pwrap_match_tbl[] = {
 	{ .compatible = "mediatek,mt6795-pwrap", .data = &pwrap_mt6795 },
 	{ .compatible = "mediatek,mt6797-pwrap", .data = &pwrap_mt6797 },
 	{ .compatible = "mediatek,mt6873-pwrap", .data = &pwrap_mt6873 },
+	/*
+	 * MT6889/MT6893 use the MT6873 PMIC wrapper register map: same
+	 * register offsets, arb_en_all 0x777f, int_en_all BIT(4) | BIT(5)
+	 * and PWRAP_CAP_ARB.
+	 */
+	{ .compatible = "mediatek,mt6889-pwrap", .data = &pwrap_mt6873 },
 	{ .compatible = "mediatek,mt7622-pwrap", .data = &pwrap_mt7622 },
 	{ .compatible = "mediatek,mt8135-pwrap", .data = &pwrap_mt8135 },
 	{ .compatible = "mediatek,mt8173-pwrap", .data = &pwrap_mt8173 },
