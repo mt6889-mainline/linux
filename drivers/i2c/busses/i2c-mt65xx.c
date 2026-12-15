@@ -287,6 +287,7 @@ struct mtk_i2c_ac_timing {
 
 struct mtk_i2c {
 	struct i2c_adapter adap;	/* i2c host adapter */
+	struct i2c_bus_recovery_info bri; /* GPIO SCL/SDA bus recovery */
 	struct device *dev;
 	struct completion msg_complete;
 	struct i2c_timings timing_info;
@@ -536,6 +537,8 @@ static const struct of_device_id mtk_i2c_of_match[] = {
 	{ .compatible = "mediatek,mt8186-i2c", .data = &mt8186_compat },
 	{ .compatible = "mediatek,mt8188-i2c", .data = &mt8188_compat },
 	{ .compatible = "mediatek,mt8192-i2c", .data = &mt8192_compat },
+	/* The vendor board tree only says "mediatek,i2c"; MT6893 is MT8192-class. */
+	{ .compatible = "mediatek,i2c", .data = &mt8192_compat },
 	{}
 };
 MODULE_DEVICE_TABLE(of, mtk_i2c_of_match);
@@ -1224,6 +1227,8 @@ static int mtk_i2c_do_transfer(struct mtk_i2c *i2c, struct i2c_msg *msgs,
 	if (ret == 0) {
 		dev_dbg(i2c->dev, "addr: %x, transfer timeout\n", msgs->addr);
 		i2c_dump_register(i2c);
+		/* Try to unwedge the bus before resetting the controller. */
+		i2c_recover_bus(&i2c->adap);
 		mtk_i2c_init_hw(i2c);
 		return -ETIMEDOUT;
 	}
@@ -1402,7 +1407,7 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 
 	irq = platform_get_irq(pdev, 0);
 	if (irq < 0)
-		return irq;
+		return dev_err_probe(&pdev->dev, irq, "cannot get irq\n");
 
 	init_completion(&i2c->msg_complete);
 
@@ -1415,12 +1420,37 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 	i2c->adap.quirks = i2c->dev_comp->quirks;
 	i2c->adap.timeout = 2 * HZ;
 	i2c->adap.retries = 1;
+	/* X6710: GPIO-based bus recovery.  The MT6360 PMIC can hold SCL/SDA
+	 * low during an OTG role switch; a controller SW reset cannot free
+	 * the bus, so let the I2C core bit-bang the pins via scl/sda-gpios
+	 * from DT.  The core binds the GPIOs and pinctrl "recovery" state. */
+	/*
+	 * Generic recovery only works when the board describes scl-gpios /
+	 * sda-gpios; the I2C core fills bri->get_scl/set_scl from them.
+	 * Without those properties i2c_generic_scl_recovery() dereferences
+	 * NULL as soon as any transfer times out, so do not advertise
+	 * recovery at all in that case (chopin's vendor DTS has only the
+	 * downstream scl-gpio-id/sda-gpio-id properties).
+	 */
+	if (of_property_present(pdev->dev.of_node, "scl-gpios")) {
+		i2c->bri.recover_bus = i2c_generic_scl_recovery;
+		i2c->adap.bus_recovery_info = &i2c->bri;
+	}
 	i2c->adap.bus_regulator = devm_regulator_get_optional(&pdev->dev, "vbus");
 	if (IS_ERR(i2c->adap.bus_regulator)) {
-		if (PTR_ERR(i2c->adap.bus_regulator) == -ENODEV)
+		/*
+		 * The bus supply is only used to power level shifters while a
+		 * transfer is in flight.  It must never gate the adapter
+		 * itself: on this board the supply lives behind the PMIC that
+		 * sits on this very bus, so waiting for it deadlocks the bus.
+		 */
+		if (PTR_ERR(i2c->adap.bus_regulator) == -ENODEV ||
+		    PTR_ERR(i2c->adap.bus_regulator) == -EPROBE_DEFER)
 			i2c->adap.bus_regulator = NULL;
 		else
-			return PTR_ERR(i2c->adap.bus_regulator);
+			return dev_err_probe(&pdev->dev,
+					     PTR_ERR(i2c->adap.bus_regulator),
+					     "cannot get vbus regulator\n");
 	}
 
 	ret = mtk_i2c_parse_dt(pdev->dev.of_node, i2c);
@@ -1436,26 +1466,28 @@ static int mtk_i2c_probe(struct platform_device *pdev)
 
 	/* Get clocks one by one, some may be optional */
 	i2c->clocks[I2C_MT65XX_CLK_MAIN].clk = devm_clk_get(&pdev->dev, "main");
-	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_MAIN].clk)) {
-		dev_err(&pdev->dev, "cannot get main clock\n");
-		return PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_MAIN].clk);
-	}
+	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_MAIN].clk))
+		return dev_err_probe(&pdev->dev,
+				     PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_MAIN].clk),
+				     "cannot get main clock\n");
 
 	i2c->clocks[I2C_MT65XX_CLK_DMA].clk = devm_clk_get(&pdev->dev, "dma");
-	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_DMA].clk)) {
-		dev_err(&pdev->dev, "cannot get dma clock\n");
-		return PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_DMA].clk);
-	}
+	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_DMA].clk))
+		return dev_err_probe(&pdev->dev,
+				     PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_DMA].clk),
+				     "cannot get dma clock\n");
 
 	i2c->clocks[I2C_MT65XX_CLK_ARB].clk = devm_clk_get_optional(&pdev->dev, "arb");
 	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_ARB].clk))
-		return PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_ARB].clk);
+		return dev_err_probe(&pdev->dev,
+				     PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_ARB].clk),
+				     "cannot get arb clock\n");
 
 	i2c->clocks[I2C_MT65XX_CLK_PMIC].clk = devm_clk_get_optional(&pdev->dev, "pmic");
-	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_PMIC].clk)) {
-		dev_err(&pdev->dev, "cannot get pmic clock\n");
-		return PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_PMIC].clk);
-	}
+	if (IS_ERR(i2c->clocks[I2C_MT65XX_CLK_PMIC].clk))
+		return dev_err_probe(&pdev->dev,
+				     PTR_ERR(i2c->clocks[I2C_MT65XX_CLK_PMIC].clk),
+				     "cannot get pmic clock\n");
 
 	if (i2c->have_pmic) {
 		if (!i2c->clocks[I2C_MT65XX_CLK_PMIC].clk) {
