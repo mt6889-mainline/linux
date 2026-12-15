@@ -308,9 +308,25 @@
 	status = "okay";
 };
 
+&u3phy {
+	status = "okay";
+};
+
+&u2port0 {
+	status = "okay";
+};
+
+&u3port0 {
+	status = "okay";
+};
+
+&ssusb {
+	vusb33-supply = <&mt6359_vusb_ldo_reg>;
+	status = "okay";
+};
+
 &spmi {
 	status = "okay";
-
 	pmic@6 {
 		compatible = "mediatek,mt6315-regulator";
 		reg = <0x6 0>;
