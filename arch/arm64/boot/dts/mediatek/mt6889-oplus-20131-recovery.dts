@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * OPPO MT6889 recovery board
+ *
+ * Minimal description: console with early logging, the PMIC wrapper and
+ * watchdog.  Storage, USB, Type-C, touch and the sub-PMIC are deliberately
+ * left out so the kernel does not touch UFS or eMMC while the port is being
+ * brought up.
+ */
+
+/dts-v1/;
+
+#include "mt6889.dtsi"
+#include "mt6359.dtsi"
+#include "mt6889-oplus-20131-common.dtsi"
+
+/ {
+	model = "OPPO PDSM00 recovery";
+	compatible = "oplus,20131-recovery", "mediatek,mt6889";
+
+	aliases {
+		serial0 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:921600n8";
+		bootargs = "earlycon console=ttyS0,921600n8";
+	};
+
+	/* Take over the buffer the bootloader is already scanning out. */
+	framebuffer@77110000 {
+		compatible = "simple-framebuffer";
+		reg = <0 0x77110000 0 0x1df0000>;
+		width = <1080>;
+		height = <2400>;
+		stride = <4320>;
+		format = "x8r8g8b8";
+		status = "okay";
+	};
+};
+
+&pwrap {
+	status = "okay";
+};
+
+&pmic {
+	interrupts-extended = <&pio 222 IRQ_TYPE_LEVEL_HIGH>;
+};
+
+&uart0 {
+	status = "okay";
+};
+
+&watchdog {
+	status = "okay";
+};
