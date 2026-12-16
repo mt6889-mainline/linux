@@ -3,6 +3,9 @@
 /* Copyright 2019 Linaro, Ltd, Rob Herring <robh@kernel.org> */
 
 #include <linux/clk.h>
+#include <linux/io.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/reset.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
@@ -35,6 +38,90 @@ static void panfrost_reset_fini(struct panfrost_device *pfdev)
 	reset_control_assert(pfdev->rstc);
 }
 
+/*
+ * mt6889: retune the GPU clock safely.
+ *
+ * The GPU takes its clock straight from mfgpll through the mfg_sel mux, so
+ * calling clk_set_rate() on the mux makes the clock framework raise the PLL
+ * *while the mux still points at it*.  The relock glitch stalls the GPU's AXI
+ * bus and the next register access never returns - that is what hung the
+ * machine twice (the DT OPP table at probe, and a raw clk_set_rate at runtime).
+ *
+ * The vendor gpufreq driver avoids this by moving the mux onto a slow parent
+ * first.  mfg_sel's parents are clk26m, mfgpll, univpll_d6 and mainpll_d5_d2
+ * ("clk_possible_parents" in debugfs), so do the same:
+ *
+ *   mfg_sel -> clk26m        (GPU drops to 26 MHz, PLL has no consumer)
+ *   mfgpll  -> new rate      (safe to relock now)
+ *   mfg_sel -> mfgpll        (back at the new rate)
+ */
+static struct panfrost_device *mt6889_pfdev;
+static struct clk *mt6889_core_pll;
+static struct clk *mt6889_core_slow;
+
+static int mt6889_gpu_set_rate(struct panfrost_device *pfdev, unsigned long hz)
+{
+	int ret;
+
+	if (!mt6889_core_pll || !mt6889_core_slow || !pfdev->clock)
+		return -ENODEV;
+
+	/* Park the GPU on 26 MHz so the PLL is free. */
+	ret = clk_set_parent(pfdev->clock, mt6889_core_slow);
+	if (ret)
+		return ret;
+
+	ret = clk_set_rate(mt6889_core_pll, hz);
+
+	/* Switch back to the PLL even if the retune failed, otherwise the GPU
+	 * would be left running at 26 MHz. */
+	if (clk_set_parent(pfdev->clock, mt6889_core_pll))
+		return -EIO;
+
+	return ret;
+}
+
+static ssize_t core_clk_rate_show(struct device *dev,
+				  struct device_attribute *attr, char *buf)
+{
+	if (!mt6889_pfdev || !mt6889_pfdev->clock)
+		return -ENODEV;
+	return sprintf(buf, "%lu\n", clk_get_rate(mt6889_pfdev->clock));
+}
+
+static ssize_t core_clk_rate_store(struct device *dev,
+				   struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	unsigned long rate;
+	int ret;
+
+	if (!mt6889_pfdev)
+		return -ENODEV;
+
+	ret = kstrtoul(buf, 0, &rate);
+	if (ret)
+		return ret;
+
+	/* Below the boot rate is pointless; far above it is certainly unsafe
+	 * without GPU voltage control (MT6315 is not reachable from Linux). */
+	if (rate < 350000000UL || rate > 900000000UL)
+		return -EINVAL;
+
+	dev_info(dev, "mt6889: GPU core %lu -> %lu Hz\n",
+		 clk_get_rate(mt6889_pfdev->clock), rate);
+
+	ret = mt6889_gpu_set_rate(mt6889_pfdev, rate);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "mt6889: GPU core clock is now %lu Hz\n",
+		 clk_get_rate(mt6889_pfdev->clock));
+	return count;
+}
+
+static DEVICE_ATTR_RW(core_clk_rate);
+
 static int panfrost_clk_init(struct panfrost_device *pfdev)
 {
 	int err;
@@ -52,6 +139,16 @@ static int panfrost_clk_init(struct panfrost_device *pfdev)
 	err = clk_prepare_enable(pfdev->clock);
 	if (err)
 		return err;
+
+	mt6889_core_pll = devm_clk_get_optional(pfdev->base.dev, "core_pll");
+	if (IS_ERR(mt6889_core_pll))
+		mt6889_core_pll = NULL;
+	mt6889_core_slow = devm_clk_get_optional(pfdev->base.dev, "core_slow");
+	if (IS_ERR(mt6889_core_slow))
+		mt6889_core_slow = NULL;
+	mt6889_pfdev = pfdev;
+	if (device_create_file(pfdev->base.dev, &dev_attr_core_clk_rate))
+		dev_warn(pfdev->base.dev, "mt6889: no core_clk_rate knob\n");
 
 	pfdev->bus_clock = devm_clk_get_optional(pfdev->base.dev, "bus");
 	if (IS_ERR(pfdev->bus_clock)) {
@@ -193,7 +290,6 @@ static int panfrost_pm_domain_init(struct panfrost_device *pfdev)
 				pfdev->comp->pm_domain_names[i], i, err);
 			goto err;
 		}
-
 		pfdev->pm_domain_links[i] =
 			device_link_add(pfdev->base.dev,
 					pfdev->pm_domain_devs[i], DL_FLAG_PM_RUNTIME |
@@ -213,9 +309,148 @@ err:
 	return err;
 }
 
+static const char * const mt6889_mtcmos_names[7] = {
+	"mtcmos_mfg_async",
+	"mtcmos_mfg",
+	"mtcmos_mfg_core0",
+	"mtcmos_mfg_core1_2",
+	"mtcmos_mfg_core3_4",
+	"mtcmos_mfg_core5_6",
+	"mtcmos_mfg_core7_8",
+};
+
+static int mt6889_mtcmos_on(struct panfrost_device *pfdev)
+{
+	struct device *dev = pfdev->base.dev;
+	bool defer = false;
+	int i;
+
+	if (!of_machine_is_compatible("mediatek,mt6889"))
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(mt6889_mtcmos_names); i++) {
+		pfdev->mtcmos_clks[i] = devm_clk_get_optional(dev,
+							      mt6889_mtcmos_names[i]);
+		if (IS_ERR(pfdev->mtcmos_clks[i])) {
+			long ret = PTR_ERR(pfdev->mtcmos_clks[i]);
+
+			dev_warn(dev, "mtcmos %s: %ld\n", mt6889_mtcmos_names[i], ret);
+			pfdev->mtcmos_clks[i] = NULL;
+			/* The MTCMOS clock provider (scpsys) can still be
+			 * probing.  Without these clocks the GPU is powered
+			 * off and every reset times out, so defer instead of
+			 * limping on and failing with -ETIMEDOUT. */
+			if (ret == -EPROBE_DEFER)
+				defer = true;
+			continue;
+		}
+		if (pfdev->mtcmos_clks[i])
+			clk_prepare_enable(pfdev->mtcmos_clks[i]);
+	}
+
+	return defer ? -EPROBE_DEFER : 0;
+}
+
+static void mt6889_gpu_rails_on(struct device *dev)
+{
+	struct regulator *vsram, *vgpu;
+	int ret;
+
+	if (!of_machine_is_compatible("mediatek,mt6889"))
+		return;
+
+	/* Same order as the vendor gpufreq driver.  Going through the SPM
+	 * domain-supply path instead hard-resets this board. */
+	vsram = devm_regulator_get_optional(dev, "vsram");
+	if (!IS_ERR_OR_NULL(vsram)) {
+		ret = regulator_enable(vsram);
+		if (ret)
+			dev_err(dev, "failed to enable vsram: %d\n", ret);
+	}
+
+	vgpu = devm_regulator_get_optional(dev, "vgpu");
+	if (!IS_ERR_OR_NULL(vgpu)) {
+		ret = regulator_enable(vgpu);
+		if (ret)
+			dev_err(dev, "failed to enable vgpu: %d\n", ret);
+	}
+}
+
+/*
+ * MediaTek MFG AXI / clock-gating setup.
+ *
+ * The vendor gpufreq driver runs this right after the MFG MTCMOS islands
+ * are powered on (mt_gpufreq_external_cg_control()): it enables the memory
+ * port clock gating, stops the free-running clocks and turns on the SOC-in
+ * AXI clock and the Q-channel.  Mainline never did this, so the GPU ran
+ * with every MFG clock forced on; doing it matches the vendor power
+ * sequence and lets the GPU gate its idle clocks.
+ *
+ * The registers live in g3d_config@13fbf000, which the board DT exposes as
+ * "mediatek,mt6889-mfgcfg".  The "bus" clock (the g3d_config gate) is
+ * already enabled by panfrost_clk_init() when this runs.
+ */
+static void mt6889_mfg_axi_config(struct device *dev)
+{
+	struct device_node *np;
+	struct resource res;
+	void __iomem *mfg;
+	u32 val;
+
+	if (!of_machine_is_compatible("mediatek,mt6889"))
+		return;
+
+	np = of_find_compatible_node(NULL, NULL, "mediatek,mt6889-mfgcfg");
+	if (!np)
+		return;
+	if (of_address_to_resource(np, 0, &res)) {
+		of_node_put(np);
+		return;
+	}
+	mfg = devm_ioremap(dev, res.start, resource_size(&res));
+	of_node_put(np);
+	if (!mfg) {
+		dev_warn(dev, "mt6889: cannot map MFG config\n");
+		return;
+	}
+
+	/* MFG_ASYNC_CON: MEM0/1 master+slave clock gating. */
+	val = readl(mfg + 0x0020);
+	val |= BIT(22) | BIT(23) | BIT(24) | BIT(25);
+	writel(val, mfg + 0x0020);
+
+	/* MFG_ASYNC_CON_3: MEM0_1/MEM1_1 clock gating. */
+	val = readl(mfg + 0x002c);
+	val |= BIT(12) | BIT(13) | BIT(14) | BIT(15);
+	writel(val, mfg + 0x002c);
+
+	/* MFG_GLOBAL_CON: stop GPU/SOC AXI and power-CG free-run clocks. */
+	val = readl(mfg + 0x00b0);
+	val &= ~(BIT(8) | BIT(9) | BIT(10) | BIT(19));
+	writel(val, mfg + 0x00b0);
+
+	/* MFG_QCHANNEL_CON: enable the Q-channel. */
+	val = readl(mfg + 0x00b4);
+	val |= BIT(4);
+	writel(val, mfg + 0x00b4);
+
+	/* MFG_ASYNC_CON_1: enable the SOC-in AXI clock. */
+	val = readl(mfg + 0x0024);
+	val |= BIT(0);
+	writel(val, mfg + 0x0024);
+
+	dev_info(dev, "mt6889 MFG AXI/CG configured\n");
+}
+
+
 int panfrost_device_init(struct panfrost_device *pfdev)
 {
 	int err;
+
+	mt6889_gpu_rails_on(pfdev->base.dev);
+	err = mt6889_mtcmos_on(pfdev);
+	if (err)
+		return err;
 
 	mutex_init(&pfdev->sched_lock);
 	INIT_LIST_HEAD(&pfdev->as_lru_list);
@@ -229,9 +464,21 @@ int panfrost_device_init(struct panfrost_device *pfdev)
 	INIT_LIST_HEAD(&pfdev->debugfs.gems_list);
 #endif
 
+	pfdev->iomem = devm_platform_ioremap_resource(to_platform_device(pfdev->base.dev), 0);
+	if (IS_ERR(pfdev->iomem)) {
+		err = PTR_ERR(pfdev->iomem);
+		goto out_regulator;
+	}
+
 	err = panfrost_pm_domain_init(pfdev);
 	if (err)
 		return err;
+
+	/* Power the attached PM domains before touching the GPU registers.
+	 * panfrost_probe() used to enable runtime PM only after this function
+	 * returned, so the first reset ran with every MFG domain off. */
+	pm_runtime_enable(pfdev->base.dev);
+	pm_runtime_get_sync(pfdev->base.dev);
 
 	err = panfrost_reset_init(pfdev);
 	if (err) {
@@ -244,6 +491,8 @@ int panfrost_device_init(struct panfrost_device *pfdev)
 		dev_err(pfdev->base.dev, "clk init failed %d\n", err);
 		goto out_reset;
 	}
+
+	mt6889_mfg_axi_config(pfdev->base.dev);
 
 	err = panfrost_devfreq_init(pfdev);
 	if (err) {
@@ -259,12 +508,6 @@ int panfrost_device_init(struct panfrost_device *pfdev)
 			goto out_devfreq;
 	}
 
-	pfdev->iomem = devm_platform_ioremap_resource(to_platform_device(pfdev->base.dev), 0);
-	if (IS_ERR(pfdev->iomem)) {
-		err = PTR_ERR(pfdev->iomem);
-		goto out_regulator;
-	}
-
 	err = panfrost_gpu_init(pfdev);
 	if (err)
 		goto out_regulator;
@@ -276,6 +519,16 @@ int panfrost_device_init(struct panfrost_device *pfdev)
 	err = panfrost_jm_init(pfdev);
 	if (err)
 		goto out_mmu;
+
+	/*
+	 * MT6889: the first job submitted after probe is accepted by the JM
+	 * but never executed (no interrupt, no fault, slot left idle), while
+	 * the identical submission works after the timeout recovery's
+	 * panfrost_device_reset().  Repeat that reset here now that the MMU
+	 * and job manager are initialised, so the very first userspace job
+	 * already runs in the recovered state.
+	 */
+	panfrost_device_reset(pfdev, true);
 
 	err = panfrost_perfcnt_init(pfdev);
 	if (err)

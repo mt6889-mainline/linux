@@ -242,6 +242,15 @@ static const struct panfrost_model gpu_models[] = {
 	/* MediaTek MT8188 Mali-G57 MC3 */
 	GPU_MODEL(g57, 0x9093,
 		GPU_REV(g57, 0, 0)),
+
+	/* Mali-G77 (Valhall), as found in the MediaTek MT6889/MT6891.  The
+	 * G77 reports product ID 0x9080; panfrost_model_cmp() prefers an
+	 * exact ID match, so this entry is picked over the masked 0x9000
+	 * fallback used by older kernels.  MT6889 is r0p1, which per the
+	 * vendor DDK also carries TTRX_3485 on top of the r0p0 set.
+	 */
+	GPU_MODEL(g77, 0x9080,
+		GPU_REV(g77, 0, 0), GPU_REV(g77, 0, 1)),
 	{0},
 };
 
@@ -361,6 +370,18 @@ static int panfrost_gpu_init_features(struct panfrost_device *pfdev)
 
 	dev_info(pfdev->base.dev, "mali-%s id 0x%x major 0x%x minor 0x%x status 0x%x",
 		 name, gpu_id, major, minor, status);
+
+	/* The in-tree Mesa's model table lacked the MT6889's G77 product ID
+	 * (0x9080) and rejected it in pan_get_model(), falling back to
+	 * llvmpipe.  Report the equivalent G77 product encoding (9.8.0) to
+	 * userspace; the patched Mesa now has a real G77 entry with the same
+	 * tilebuffer geometry and rate tables as the G57 family.  The kernel
+	 * keeps using its G77 model above for features and errata.
+	 */
+	if (of_machine_is_compatible("mediatek,mt6889") &&
+	    pfdev->features.id == 0x9080)
+		pfdev->features.id = 0x9800;
+
 	dev_info(pfdev->base.dev, "features: %64pb, issues: %64pb",
 		 pfdev->features.hw_features,
 		 pfdev->features.hw_issues);
