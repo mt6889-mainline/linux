@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Memory map shared by the OPPO MT6889 board and its recovery image.
+ */
+
+/ {
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0 0x40000000 0x3 0x00000000>;
+	};
+
+	/*
+	 * Carve-outs from the LK device tree of a PDSM00 (OPE4A3) unit.
+	 * Everything here is owned by firmware or the bootloader, so keep it
+	 * no-map: Linux must never allocate over it.
+	 */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		dramc-rk0@13ffff000 {
+			reg = <0x1 0x3ffff000 0 0x1000>;
+			no-map;
+		};
+
+		dramc-rk1@33ffff000 {
+			reg = <0x3 0x3ffff000 0 0x1000>;
+			no-map;
+		};
+
+		emi-mbist@7ffff000 {
+			reg = <0 0x7ffff000 0 0x1000>;
+			no-map;
+		};
+
+		gz@7ea00000 {
+			reg = <0 0x7ea00000 0 0x1400000>;
+			no-map;
+		};
+
+		gz-log@7e800000 {
+			reg = <0 0x7e800000 0 0x41000>;
+			no-map;
+		};
+
+		log-store@7ffbf000 {
+			reg = <0 0x7ffbf000 0 0x40000>;
+			no-map;
+		};
+
+		atf@4ce00000 {
+			reg = <0 0x4ce00000 0 0x200000>;
+			no-map;
+		};
+
+		atf-ramdump@bff80000 {
+			reg = <0 0xbff80000 0 0x80000>;
+			no-map;
+		};
+
+		atf-log@bfe00000 {
+			reg = <0 0xbfe00000 0 0x40000>;
+			no-map;
+		};
+
+		tee-secmem@7e400000 {
+			reg = <0 0x7e400000 0 0x400000>;
+			no-map;
+		};
+
+		sspm@7feb0000 {
+			reg = <0 0x7feb0000 0 0x100000>;
+			no-map;
+		};
+
+		tee@78f00000 {
+			reg = <0 0x78f00000 0 0x5500000>;
+			no-map;
+		};
+
+		mcupm@7e900000 {
+			reg = <0 0x7e900000 0 0x100000>;
+			no-map;
+		};
+
+		picachu@ffe00000 {
+			reg = <0 0xffe00000 0 0x80000>;
+			no-map;
+		};
+
+		aee-kinfo@4d000000 {
+			reg = <0 0x4d000000 0 0x10000>;
+			no-map;
+		};
+
+		pstore@4d010000 {
+			reg = <0 0x4d010000 0 0xe0000>;
+			no-map;
+		};
+
+		minirdump@4d0f0000 {
+			reg = <0 0x4d0f0000 0 0x10000>;
+			no-map;
+		};
+
+		/* The bootloader leaves the panel scanning out of this buffer. */
+		framebuffer@77110000 {
+			reg = <0 0x77110000 0 0x1df0000>;
+			no-map;
+		};
+
+		vpu-binary@bd6c0000 {
+			reg = <0 0xbd6c0000 0 0x2740000>;
+			no-map;
+		};
+
+		spm@75700000 {
+			reg = <0 0x75700000 0 0x10000>;
+			no-map;
+		};
+
+		scp@9fa00000 {
+			reg = <0 0x9fa00000 0 0x500000>;
+			no-map;
+		};
+
+		ccci-tag@bff70000 {
+			reg = <0 0xbff70000 0 0x10000>;
+			no-map;
+		};
+
+		md-mem@de000000 {
+			reg = <0 0xde000000 0 0x2360000>;
+			no-map;
+		};
+
+		md-mem@e1000000 {
+			reg = <0 0xe1000000 0 0x150000>;
+			no-map;
+		};
+
+		md-mem@e2000000 {
+			reg = <0 0xe2000000 0 0x7050000>;
+			no-map;
+		};
+
+		md-mem@f81d0000 {
+			reg = <0 0xf81d0000 0 0x3e30000>;
+			no-map;
+		};
+
+		ap-md-nc-smem@8e000000 {
+			reg = <0 0x8e000000 0 0x1800000>;
+			no-map;
+		};
+
+		ap-md-c-smem@88000000 {
+			reg = <0 0x88000000 0 0x4960000>;
+			no-map;
+		};
+
+		adsp@74000000 {
+			reg = <0 0x74000000 0 0xe30000>;
+			no-map;
+		};
+
+		dpm@ffc70000 {
+			reg = <0 0xffc70000 0 0x190000>;
+			no-map;
+		};
+	};
+};
