@@ -1,0 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+/dts-v1/;
+
+#include "mt6889-oplus-20131-recovery.dtsi"
