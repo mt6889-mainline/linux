@@ -94,8 +94,12 @@
 			no-map;
 		};
 
-		pstore@4d010000 {
+		ramoops@4d010000 {
+			compatible = "ramoops";
 			reg = <0 0x4d010000 0 0xe0000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x10000>;
 			no-map;
 		};
 
