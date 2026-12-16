@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Board tree linked into the kernel image and installed by setup_arch().
+ *
+ * LK applies the dtbo partition on top of the tree carried by the boot
+ * image and only accepts the stock tree, so the boot image keeps the stock
+ * DTB and this one replaces it right after setup_machine_fdt().
+ */
+
+/dts-v1/;
+
+#include "../boot/dts/mediatek/mt6889-oplus-20131-recovery.dtsi"

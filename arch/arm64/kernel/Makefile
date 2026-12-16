@@ -90,3 +90,8 @@ endif
 
 # for cleaning
 subdir- += vdso vdso32
+
+# Board device tree linked into the image (see mt6889-dtb.S).
+obj-y += mt6889-dtb.o
+targets += mt6889-board.dtb
+$(obj)/mt6889-dtb.o: $(obj)/mt6889-board.dtb
