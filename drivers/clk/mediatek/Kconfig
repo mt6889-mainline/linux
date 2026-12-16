@@ -373,6 +373,86 @@ config COMMON_CLK_MT6797_VENCSYS
 	help
 	  This driver supports MediaTek MT6797 vencsys clocks.
 
+config COMMON_CLK_MT6889
+	tristate "Clock driver for MediaTek MT6889"
+	depends on ARM64 || COMPILE_TEST
+	select COMMON_CLK_MEDIATEK
+	select COMMON_CLK_MEDIATEK_FHCTL
+	default ARM64
+	help
+	  This driver supports the MT6889 topckgen, infracfg_ao and
+	  apmixedsys clock controllers.
+
+config COMMON_CLK_MT6889_IMP_IIC_WRAP
+	tristate "Clock driver for MediaTek MT6889 imp_iic_wrap"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 imp_iic_wrap clocks.
+
+config COMMON_CLK_MT6889_MDPSYS
+	tristate "Clock driver for MediaTek MT6889 mdpsys"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 mdpsys clocks.
+
+config COMMON_CLK_MT6889_MFGCFG
+	tristate "Clock driver for MediaTek MT6889 mfgcfg"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 mfgcfg clocks.
+
+config COMMON_CLK_MT6889_MMSYS
+	tristate "Clock driver for MediaTek MT6889 mmsys"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 mmsys clocks.
+
+config COMMON_CLK_MT6889_SCP_ADSP
+	tristate "Clock driver for MediaTek MT6889 scp_adsp"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 scp_adsp clocks.
+
+config COMMON_CLK_MT6889_VDECSYS
+	tristate "Clock driver for MediaTek MT6889 vdecsys"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 vdecsys and vdecsys_soc
+	  clocks.
+
+config COMMON_CLK_MT6889_VENCSYS
+	tristate "Clock driver for MediaTek MT6889 vencsys"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 vencsys clocks.
+
+config COMMON_CLK_MT6889_AUDSYS
+	tristate "Clock driver for MediaTek MT6889 audsys"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports MediaTek MT6889 audsys clocks.
+
+config COMMON_CLK_MT6889_PG
+	bool "Clock driver for MediaTek MT6889 MTCMOS"
+	depends on COMMON_CLK_MT6889
+	help
+	  Minimal MTCMOS clock provider for the MT6889 power islands.
+
+config COMMON_CLK_MT6889_MCUCFG
+	tristate "Clock driver for MediaTek MT6889 mcucfg"
+	depends on COMMON_CLK_MT6889
+	default COMMON_CLK_MT6889
+	help
+	  This driver supports the MediaTek MT6889 MCUCFG CPU and DSU clocks.
+
 config COMMON_CLK_MT7622
 	tristate "Clock driver for MediaTek MT7622"
 	depends on ARCH_MEDIATEK || COMPILE_TEST

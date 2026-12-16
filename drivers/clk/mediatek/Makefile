@@ -51,6 +51,18 @@ obj-$(CONFIG_COMMON_CLK_MT2712_MFGCFG) += clk-mt2712-mfg.o
 obj-$(CONFIG_COMMON_CLK_MT2712_MMSYS) += clk-mt2712-mm.o
 obj-$(CONFIG_COMMON_CLK_MT2712_VDECSYS) += clk-mt2712-vdec.o
 obj-$(CONFIG_COMMON_CLK_MT2712_VENCSYS) += clk-mt2712-venc.o
+obj-$(CONFIG_COMMON_CLK_MT6889) += clk-mt6889-apmixedsys.o clk-mt6889-topckgen.o \
+				  clk-mt6889-infra_ao.o
+obj-$(CONFIG_COMMON_CLK_MT6889_IMP_IIC_WRAP) += clk-mt6889-imp_iic_wrap.o
+obj-$(CONFIG_COMMON_CLK_MT6889_MDPSYS) += clk-mt6889-mdp.o
+obj-$(CONFIG_COMMON_CLK_MT6889_MFGCFG) += clk-mt6889-mfg.o
+obj-$(CONFIG_COMMON_CLK_MT6889_MMSYS) += clk-mt6889-mm.o
+obj-$(CONFIG_COMMON_CLK_MT6889_SCP_ADSP) += clk-mt6889-scp_adsp.o
+obj-$(CONFIG_COMMON_CLK_MT6889_VDECSYS) += clk-mt6889-vdec.o
+obj-$(CONFIG_COMMON_CLK_MT6889_VENCSYS) += clk-mt6889-venc.o
+obj-$(CONFIG_COMMON_CLK_MT6889_AUDSYS) += clk-mt6889-afe.o
+obj-$(CONFIG_COMMON_CLK_MT6889_PG) += clk-mt6889-pg.o
+obj-$(CONFIG_COMMON_CLK_MT6889_MCUCFG) += clk-mt6889-mcucfg.o
 obj-$(CONFIG_COMMON_CLK_MT7622) += clk-mt7622-apmixedsys.o clk-mt7622.o \
 				   clk-mt7622-infracfg.o
 obj-$(CONFIG_COMMON_CLK_MT7622_ETHSYS) += clk-mt7622-eth.o
