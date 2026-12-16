@@ -292,6 +292,29 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	setup_machine_fdt(__fdt_pointer);
 
 	/*
+	 * LK applies the dtbo partition on top of the tree carried by the
+	 * boot image and only accepts the stock tree.  The boot image keeps
+	 * the stock DTB and the board tree linked into this image is
+	 * installed here, right after setup_machine_fdt() consumed LK's
+	 * /chosen and /memory into memblock.
+	 *
+	 * early_init_dt_verify() rather than a plain pointer assignment:
+	 * it re-checks the header and recomputes of_fdt_crc32, so the late
+	 * of_fdt_raw_init() does not compare our tree against LK's checksum.
+	 */
+	{
+		extern char _binary_mt6889_board_dtb_start[];
+		extern char _binary_mt6889_board_dtb_end[];
+
+		pr_info("MT6889-DTB: overriding LK FDT with embedded board tree (%d bytes)\n",
+			(int)(_binary_mt6889_board_dtb_end -
+			      _binary_mt6889_board_dtb_start));
+		early_init_dt_verify(_binary_mt6889_board_dtb_start,
+				     __pa(_binary_mt6889_board_dtb_start));
+		early_init_dt_scan_chosen(boot_command_line);
+	}
+
+	/*
 	 * Initialise the static keys early as they may be enabled by the
 	 * cpufeature code and early parameters.
 	 */
