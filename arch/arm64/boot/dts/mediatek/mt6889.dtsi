@@ -459,6 +459,33 @@
 		#clock-cells = <1>;
 	};
 
+	mfgcfg: clock-controller@13fbf000 {
+		compatible = "mediatek,mt6889-mfgcfg";
+		reg = <0 0x13fbf000 0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	mali: gpu@13000000 {
+		compatible = "mediatek,mt6889-mali", "arm,mali-valhall-jm";
+		reg = <0 0x13000000 0 0x4000>;
+		interrupts = <GIC_SPI 364 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 363 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 362 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "job", "mmu", "gpu";
+		clocks = <&topckgen CLK_TOP_MFG_SEL>,
+			 <&mfgcfg CLK_MFGCFG_BG3D>,
+			 <&scpsys 2>, <&scpsys 3>, <&scpsys 4>,
+			 <&scpsys 5>, <&scpsys 6>, <&scpsys 7>, <&scpsys 8>,
+			 <&apmixedsys CLK_APMIXED_MFGPLL>,
+			 <&clk26m>;
+		clock-names = "core", "bus",
+			      "mtcmos_mfg_async", "mtcmos_mfg",
+			      "mtcmos_mfg_core0", "mtcmos_mfg_core1_2",
+			      "mtcmos_mfg_core3_4", "mtcmos_mfg_core5_6",
+			      "mtcmos_mfg_core7_8", "core_pll", "core_slow";
+		status = "disabled";
+	};
+
 	pio: pinctrl@10005000 {
 		compatible = "mediatek,mt6889-pinctrl";
 		reg = <0 0x10005000 0 0x1000>,
