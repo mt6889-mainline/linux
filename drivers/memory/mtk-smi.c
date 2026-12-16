@@ -283,7 +283,7 @@ static int mtk_smi_larb_config_port_gen2_general(struct device *dev)
 	return 0;
 }
 
-static const u8 mtk_smi_larb_mt6893_ostd[][SMI_LARB_PORT_NR_MAX] = {
+static const u8 mtk_smi_larb_mt6889_ostd[][SMI_LARB_PORT_NR_MAX] = {
 	[0] = {0x2, 0x6, 0x2, 0x2, 0x2, 0x28, 0x18, 0x18, 0x1, 0x1, 0x1, 0x8,
 	       0x8, 0x1, 0x3f},
 	[1] = {0x2, 0x6, 0x2, 0x2, 0x2, 0x28, 0x18, 0x18, 0x1, 0x1, 0x1, 0x8,
@@ -498,10 +498,10 @@ static const struct mtk_smi_larb_gen mtk_smi_larb_mt6779 = {
 		/* DUMMY | IPU0 | IPU1 | CCU | MDLA */
 };
 
-static const struct mtk_smi_larb_gen mtk_smi_larb_mt6893 = {
+static const struct mtk_smi_larb_gen mtk_smi_larb_mt6889 = {
 	.config_port                = mtk_smi_larb_config_port_gen2_general,
 	.flags_general	            = MTK_SMI_FLAG_THRT_UPDATE | MTK_SMI_FLAG_SW_FLAG,
-	.ostd		            = mtk_smi_larb_mt6893_ostd,
+	.ostd		            = mtk_smi_larb_mt6889_ostd,
 };
 
 static const struct mtk_smi_larb_gen mtk_smi_larb_mt8167 = {
@@ -550,7 +550,7 @@ static const struct of_device_id mtk_smi_larb_of_ids[] = {
 	{.compatible = "mediatek,mt2712-smi-larb", .data = &mtk_smi_larb_mt2712},
 	{.compatible = "mediatek,mt6779-smi-larb", .data = &mtk_smi_larb_mt6779},
 	{.compatible = "mediatek,mt6795-smi-larb", .data = &mtk_smi_larb_mt8173},
-	{.compatible = "mediatek,mt6893-smi-larb", .data = &mtk_smi_larb_mt6893},
+	{.compatible = "mediatek,mt6889-smi-larb", .data = &mtk_smi_larb_mt6889},
 	{.compatible = "mediatek,mt8167-smi-larb", .data = &mtk_smi_larb_mt8167},
 	{.compatible = "mediatek,mt8173-smi-larb", .data = &mtk_smi_larb_mt8173},
 	{.compatible = "mediatek,mt8183-smi-larb", .data = &mtk_smi_larb_mt8183},
@@ -733,7 +733,7 @@ static struct platform_driver mtk_smi_larb_driver = {
 	.probe	= mtk_smi_larb_probe,
 	.remove = mtk_smi_larb_remove,
 	.driver	= {
-		.name = "mtk-smi-larb",
+		.name = "mtk-smi-larb-legacy",
 		.of_match_table = mtk_smi_larb_of_ids,
 		.pm             = &smi_larb_pm_ops,
 	}
@@ -776,7 +776,7 @@ static const struct mtk_smi_common_plat mtk_smi_common_mt6795 = {
 	.init     = mtk_smi_common_mt6795_init,
 };
 
-static const struct mtk_smi_common_plat mtk_smi_common_mt6893 = {
+static const struct mtk_smi_common_plat mtk_smi_common_mt6889 = {
 	.type     = MTK_SMI_GEN2,
 	.has_gals = true,
 	.bus_sel  = F_MMU1_LARB(1) | F_MMU1_LARB(2) | F_MMU1_LARB(4) |
@@ -845,7 +845,7 @@ static const struct of_device_id mtk_smi_common_of_ids[] = {
 	{.compatible = "mediatek,mt2712-smi-common", .data = &mtk_smi_common_gen2},
 	{.compatible = "mediatek,mt6779-smi-common", .data = &mtk_smi_common_mt6779},
 	{.compatible = "mediatek,mt6795-smi-common", .data = &mtk_smi_common_mt6795},
-	{.compatible = "mediatek,mt6893-smi-common", .data = &mtk_smi_common_mt6893},
+	{.compatible = "mediatek,mt6889-smi-common", .data = &mtk_smi_common_mt6889},
 	{.compatible = "mediatek,mt8167-smi-common", .data = &mtk_smi_common_gen2},
 	{.compatible = "mediatek,mt8173-smi-common", .data = &mtk_smi_common_gen2},
 	{.compatible = "mediatek,mt8183-smi-common", .data = &mtk_smi_common_mt8183},
@@ -964,7 +964,7 @@ static struct platform_driver mtk_smi_common_driver = {
 	.probe	= mtk_smi_common_probe,
 	.remove = mtk_smi_common_remove,
 	.driver	= {
-		.name = "mtk-smi-common",
+		.name = "mtk-smi-common-legacy",
 		.of_match_table = mtk_smi_common_of_ids,
 		.pm             = &smi_common_pm_ops,
 	}
@@ -977,6 +977,16 @@ static struct platform_driver * const smidrivers[] = {
 
 static int __init mtk_smi_init(void)
 {
+	/*
+	 * The downstream SMI driver (drivers/memory/mtk-smi-downstream.c, built
+	 * with the v2 display stack) owns this driver name space: registering
+	 * ours as well fails with -EBUSY, which in turn made every v2 display
+	 * component report "need larb device".  Let the downstream driver own it
+	 * while the v2 stack is enabled (it also provides the iommu helpers).
+	 */
+	if (IS_ENABLED(CONFIG_DRM_MEDIATEK_V2))
+		return 0;
+
 	return platform_register_drivers(smidrivers, ARRAY_SIZE(smidrivers));
 }
 module_init(mtk_smi_init);
