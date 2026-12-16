@@ -857,6 +857,7 @@ static const struct dvfsrc_soc_data mt8196_data = {
 
 static const struct of_device_id mtk_dvfsrc_of_match[] = {
 	{ .compatible = "mediatek,mt6893-dvfsrc", .data = &mt6893_data },
+	{ .compatible = "mediatek,mt6889-dvfsrc", .data = &mt6893_data },
 	{ .compatible = "mediatek,mt8183-dvfsrc", .data = &mt8183_data },
 	{ .compatible = "mediatek,mt8195-dvfsrc", .data = &mt8195_data },
 	{ .compatible = "mediatek,mt8196-dvfsrc", .data = &mt8196_data },
