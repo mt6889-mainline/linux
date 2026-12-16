@@ -20,6 +20,7 @@ ARM64 Architecture
     hugetlbpage
     kdump
     legacy_instructions
+    mediatek-mt6889
     memory
     memory-tagging-extension
     mops
