@@ -79,6 +79,15 @@ config MTK_SVS
 	  chip process corner, temperatures and other factors. Then DVFS
 	  driver could apply SVS bank voltage to PMIC/Buck.
 
+config MTK_CHIPID
+	tristate "MediaTek chip ID"
+	select SOC_BUS
+	help
+	  The MediaTek chip ID driver reads the hardware code, hardware
+	  subcode, hardware version and software version registers and
+	  registers the values with the SoC bus, so that userspace can
+	  identify the exact SoC and silicon revision at runtime.
+
 config MTK_SOCINFO
 	tristate "MediaTek SoC Information"
 	default y

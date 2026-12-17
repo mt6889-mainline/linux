@@ -354,6 +354,11 @@
 		#redistributor-regions = <1>;
 	};
 
+	chipid: chipid@8000000 {
+		compatible = "mediatek,mt6889-chipid";
+		reg = <0 0x08000000 0 0x10>;
+	};
+
 	clk26m: oscillator-26m {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
