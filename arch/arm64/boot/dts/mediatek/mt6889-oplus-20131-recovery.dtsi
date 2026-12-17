@@ -78,3 +78,7 @@
 	vusb33-supply = <&mt6359_vusb_ldo_reg>;
 	status = "okay";
 };
+
+&usb_host {
+	status = "okay";
+};
