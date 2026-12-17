@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/clock/mediatek,mt6893-scpsys-clk.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MTCMOS power gate clock provider
+
+maintainers:
+  - MT6889 mainline port <port@mt6889.invalid>
+
+description: |
+  The SPM block controls the MTCMOS power islands.  Until a full generic PM
+  domain topology exists, this provider exposes the islands as clocks so that
+  consumers can keep the power state the bootloader left in place.
+
+properties:
+  compatible:
+    items:
+      - const: mediatek,mt6893-scpsys-clk
+      - const: mediatek,scpsys
+
+  reg:
+    items:
+      - description: INFRACFG_AO registers
+      - description: SPM registers
+      - description: TOPCKGEN registers
+
+  '#clock-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - '#clock-cells'
+
+additionalProperties: false
+
+examples:
+  - |
+    clock-controller@10001000 {
+        compatible = "mediatek,mt6893-scpsys-clk", "mediatek,scpsys";
+        reg = <0x10001000 0x1000>, <0x10006000 0x1000>, <0x10000000 0x1000>;
+        #clock-cells = <1>;
+    };
