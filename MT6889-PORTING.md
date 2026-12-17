@@ -26,6 +26,7 @@ Statements are qualified where it matters:
 | Board device tree | `mt6889-oplus-20131.dts`, builds |
 | Recovery device tree | `mt6889-oplus-20131-recovery.dtsi`, builds |
 | Embedded-DTB boot mechanism | implemented, builds |
+| uniLoader boot path | MT6889 board port and recovery image builder, builds |
 | Recovery image | packaged, **not booted successfully yet** |
 | Console | UART0 described; USB gadget path not built yet |
 | Storage | eMMC controller described; never probed |
@@ -322,6 +323,30 @@ From the MT6893 documentation, confirmed on sibling devices:
 For experiments, prefer the recovery partition (this port) or the inactive
 slot, and keep the stock recovery image.
 
+### 5.8 uniLoader boot path
+
+uniLoader is a minimal bootloader that can replace the "kernel" payload of
+the boot image: LK loads and decompresses it, and uniLoader boots the real
+Linux Image with its own embedded DTB, ignoring the tree LK passed in x0.
+This sidesteps the DTBO fixup problem of section 5.2 entirely.
+
+The `../uniloader` repository carries the MT6889 port (`MT6889` SoC,
+`OPPO_20131` board: MTK UART0 early console, watchdog disable, simplefb)
+and `scripts/oppo-20131-recovery.sh`, which embeds the kernel Image, the
+board DTB and the initramfs, builds uniLoader and repacks the stock
+recovery geometry (base 0x40078000, 2048-byte pages, header v2):
+
+```sh
+KERNEL_IMAGE=.../arch/arm64/boot/Image \
+KERNEL_DTB=.../mt6889-oplus-20131.dtb \
+RAMDISK=.../initramfs.cpio.gz \
+../uniloader/scripts/oppo-20131-recovery.sh out/recovery-uniloader.img
+```
+
+The stock recovery DTB and recovery DTBO stay in the image so LK's overlay
+still applies before it jumps to uniLoader.  The script also normalises the
+gzip header for LK (FLG 0, MTIME 0, OS 10, see section 5.5).
+
 ---
 
 ## 6. Memory map
@@ -563,6 +588,17 @@ self-test and panel specifics; none of that is ported.
 - **Watchdog**: MT6589 compatible, enabled in recovery. Note it can
   reset a kernel that never opens the device if the bootloader left it
   running.
+- **chipid**: `chipid@8000000` with the new `mediatek,mt6889-chipid`
+  driver, which registers the hardware code/subcode/version and software
+  version on the SoC bus.
+- **SPM power domains**: `syscon@10006000` carries a
+  `mediatek,mt6893-power-controller` child using the upstream MT6893
+  domain data.  The domain parent topology is still unknown, so the
+  domains are flat children and the controller is disabled.
+- **SMI/IOMMU**: `smi@1411f000`, nine larbs and `iommu@1411a000` reuse the
+  MT6893 driver data.  The display clock gates have no mainline clock
+  provider yet, so clk26m stands in for them (as in MT6891-Mainline) and
+  the subtree is disabled until a display or camera driver needs it.
 
 ---
 
