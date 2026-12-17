@@ -593,8 +593,9 @@ self-test and panel specifics; none of that is ported.
   version on the SoC bus.
 - **SPM power domains**: `syscon@10006000` carries a
   `mediatek,mt6893-power-controller` child using the upstream MT6893
-  domain data.  The domain parent topology is still unknown, so the
-  domains are flat children and the controller is disabled.
+  domain data.  The domain hierarchy follows the MTCMOS gate parents of
+  the vendor clock driver; the controller is disabled until a board
+  enables it.
 - **SMI/IOMMU**: `smi@1411f000`, nine larbs and `iommu@1411a000` reuse the
   MT6893 driver data.  The display clock gates have no mainline clock
   provider yet, so clk26m stands in for them (as in MT6891-Mainline) and

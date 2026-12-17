@@ -416,9 +416,9 @@
 	};
 
 	/*
-	 * The real genpd view of the same SPM block.  The MT6893 power domain
-	 * data is upstream, but the parent topology of this SoC is not known,
-	 * so the domains are direct children and the controller stays
+	 * The real genpd view of the same SPM block.  The domain hierarchy
+	 * follows the parent links of the vendor MTCMOS clock gates
+	 * (drivers/clk/mediatek/clk-mt6885-pg.c); the controller stays
 	 * disabled until a board enables it.
 	 */
 	scpsys_pm: syscon@10006000 {
@@ -434,75 +434,120 @@
 
 			power-domain@MT6893_POWER_DOMAIN_CONN {
 				reg = <MT6893_POWER_DOMAIN_CONN>;
+				#power-domain-cells = <0>;
 			};
+
 			power-domain@MT6893_POWER_DOMAIN_MFG0 {
 				reg = <MT6893_POWER_DOMAIN_MFG0>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@MT6893_POWER_DOMAIN_MFG1 {
+					reg = <MT6893_POWER_DOMAIN_MFG1>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
+
+					power-domain@MT6893_POWER_DOMAIN_MFG2 {
+						reg = <MT6893_POWER_DOMAIN_MFG2>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_MFG3 {
+						reg = <MT6893_POWER_DOMAIN_MFG3>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_MFG4 {
+						reg = <MT6893_POWER_DOMAIN_MFG4>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_MFG5 {
+						reg = <MT6893_POWER_DOMAIN_MFG5>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_MFG6 {
+						reg = <MT6893_POWER_DOMAIN_MFG6>;
+						#power-domain-cells = <0>;
+					};
+				};
 			};
-			power-domain@MT6893_POWER_DOMAIN_MFG1 {
-				reg = <MT6893_POWER_DOMAIN_MFG1>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_MFG2 {
-				reg = <MT6893_POWER_DOMAIN_MFG2>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_MFG3 {
-				reg = <MT6893_POWER_DOMAIN_MFG3>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_MFG4 {
-				reg = <MT6893_POWER_DOMAIN_MFG4>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_MFG5 {
-				reg = <MT6893_POWER_DOMAIN_MFG5>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_MFG6 {
-				reg = <MT6893_POWER_DOMAIN_MFG6>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_ISP {
-				reg = <MT6893_POWER_DOMAIN_ISP>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_ISP2 {
-				reg = <MT6893_POWER_DOMAIN_ISP2>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_IPE {
-				reg = <MT6893_POWER_DOMAIN_IPE>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_VDEC0 {
-				reg = <MT6893_POWER_DOMAIN_VDEC0>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_VDEC1 {
-				reg = <MT6893_POWER_DOMAIN_VDEC1>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_VENC0 {
-				reg = <MT6893_POWER_DOMAIN_VENC0>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_VENC1 {
-				reg = <MT6893_POWER_DOMAIN_VENC1>;
-			};
+
 			power-domain@MT6893_POWER_DOMAIN_MDP {
 				reg = <MT6893_POWER_DOMAIN_MDP>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@MT6893_POWER_DOMAIN_ISP {
+					reg = <MT6893_POWER_DOMAIN_ISP>;
+					#power-domain-cells = <0>;
+				};
 			};
+
 			power-domain@MT6893_POWER_DOMAIN_DISP {
 				reg = <MT6893_POWER_DOMAIN_DISP>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+
+				power-domain@MT6893_POWER_DOMAIN_ISP2 {
+					reg = <MT6893_POWER_DOMAIN_ISP2>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_IPE {
+					reg = <MT6893_POWER_DOMAIN_IPE>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_VDEC0 {
+					reg = <MT6893_POWER_DOMAIN_VDEC0>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_VDEC1 {
+					reg = <MT6893_POWER_DOMAIN_VDEC1>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_VENC0 {
+					reg = <MT6893_POWER_DOMAIN_VENC0>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_VENC1 {
+					reg = <MT6893_POWER_DOMAIN_VENC1>;
+					#power-domain-cells = <0>;
+				};
+				power-domain@MT6893_POWER_DOMAIN_DP_TX {
+					reg = <MT6893_POWER_DOMAIN_DP_TX>;
+					#power-domain-cells = <0>;
+				};
+
+				power-domain@MT6893_POWER_DOMAIN_CAM {
+					reg = <MT6893_POWER_DOMAIN_CAM>;
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
+
+					power-domain@MT6893_POWER_DOMAIN_CAM_RAWA {
+						reg = <MT6893_POWER_DOMAIN_CAM_RAWA>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_CAM_RAWB {
+						reg = <MT6893_POWER_DOMAIN_CAM_RAWB>;
+						#power-domain-cells = <0>;
+					};
+					power-domain@MT6893_POWER_DOMAIN_CAM_RAWC {
+						reg = <MT6893_POWER_DOMAIN_CAM_RAWC>;
+						#power-domain-cells = <0>;
+					};
+				};
 			};
+
 			power-domain@MT6893_POWER_DOMAIN_AUDIO {
 				reg = <MT6893_POWER_DOMAIN_AUDIO>;
+				#power-domain-cells = <0>;
 			};
+
 			power-domain@MT6893_POWER_DOMAIN_ADSP {
 				reg = <MT6893_POWER_DOMAIN_ADSP>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_CAM {
-				reg = <MT6893_POWER_DOMAIN_CAM>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_CAM_RAWA {
-				reg = <MT6893_POWER_DOMAIN_CAM_RAWA>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_CAM_RAWB {
-				reg = <MT6893_POWER_DOMAIN_CAM_RAWB>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_CAM_RAWC {
-				reg = <MT6893_POWER_DOMAIN_CAM_RAWC>;
-			};
-			power-domain@MT6893_POWER_DOMAIN_DP_TX {
-				reg = <MT6893_POWER_DOMAIN_DP_TX>;
+				#power-domain-cells = <0>;
 			};
 		};
 	};
