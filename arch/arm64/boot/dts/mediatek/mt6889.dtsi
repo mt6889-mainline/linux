@@ -578,6 +578,134 @@
 		interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
+	/*
+	 * SMI/IOMMU for the multimedia subsystem.  The addresses and the larb
+	 * grouping come from the vendor tree; the clock gates live in the
+	 * display subsystem, which has no mainline clock provider yet, so the
+	 * always-on 26 MHz clock stands in for them (the same placeholder the
+	 * MT6891-Mainline project uses).  Keep the whole subtree disabled
+	 * until a display or camera driver actually consumes it.
+	 */
+	smi_common: smi@1411f000 {
+		compatible = "mediatek,mt6889-smi-common";
+		reg = <0 0x1411f000 0 0x1000>;
+		clocks = <&clk26m>, <&clk26m>, <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi", "gals0", "gals1";
+		power-domains = <&spm MT6893_POWER_DOMAIN_DISP>;
+		status = "disabled";
+	};
+
+	larb0: larb@14118000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x14118000 0 0x1000>;
+		mediatek,larb-id = <0>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_DISP>;
+		status = "disabled";
+	};
+
+	larb1: larb@14119000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x14119000 0 0x1000>;
+		mediatek,larb-id = <1>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_DISP>;
+		status = "disabled";
+	};
+
+	larb5: larb@1600d000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1600d000 0 0x1000>;
+		mediatek,larb-id = <5>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
+		status = "disabled";
+	};
+
+	larb7: larb@17010000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x17010000 0 0x1000>;
+		mediatek,larb-id = <7>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+		status = "disabled";
+	};
+
+	larb11: larb@1582e000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1582e000 0 0x1000>;
+		mediatek,larb-id = <11>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_ISP2>;
+		status = "disabled";
+	};
+
+	larb14: larb@1a002000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1a002000 0 0x1000>;
+		mediatek,larb-id = <14>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM>;
+		status = "disabled";
+	};
+
+	larb17: larb@1a010000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1a010000 0 0x1000>;
+		mediatek,larb-id = <17>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM_RAWB>;
+		status = "disabled";
+	};
+
+	larb19: larb@1b10f000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1b10f000 0 0x1000>;
+		mediatek,larb-id = <19>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_IPE>;
+		status = "disabled";
+	};
+
+	larb20: larb@1b00f000 {
+		compatible = "mediatek,mt6889-smi-larb";
+		reg = <0 0x1b00f000 0 0x1000>;
+		mediatek,larb-id = <20>;
+		mediatek,smi = <&smi_common>;
+		clocks = <&clk26m>, <&clk26m>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_IPE>;
+		status = "disabled";
+	};
+
+	iommu0: iommu@1411a000 {
+		compatible = "mediatek,mt6889-iommu-mm";
+		reg = <0 0x1411a000 0 0x1000>;
+		interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&clk26m>;
+		clock-names = "bclk";
+		#iommu-cells = <1>;
+		mediatek,larbs = <&larb0 &larb1 &larb5 &larb7 &larb11
+				  &larb14 &larb17 &larb19 &larb20>;
+		status = "disabled";
+	};
+
 	apdma: dma-controller@11000a80 {
 		compatible = "mediatek,mt6577-uart-dma";
 		reg = <0 0x11000a80 0 0x80>,
