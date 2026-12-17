@@ -21,8 +21,7 @@
 	};
 
 	chosen {
-		stdout-path = "serial0:921600n8";
-		bootargs = "console=tty0 console=ttyS0,921600n8 earlycon=mtk8250,mmio32,0x11002000 clk_ignore_unused regulator_ignore_unused pd_ignore_unused ignore_loglevel panic=0 printk.devkmsg=on";
+		bootargs = "console=tty0 loglevel=7 ignore_loglevel clk_ignore_unused regulator_ignore_unused pd_ignore_unused swiotlb=0 iommu.passthrough=1 panic=0 printk.devkmsg=on";
 	};
 
 	/* Take over the buffer the bootloader is already scanning out. */
@@ -50,5 +49,32 @@
 };
 
 &watchdog {
+	status = "okay";
+};
+
+&u3phy {
+	status = "okay";
+};
+
+&u2port0 {
+	status = "okay";
+};
+
+&u3port0 {
+	status = "okay";
+};
+
+&ssusb {
+	/*
+	 * Same lesson as chopin: peripheral mode registers the UDC but never
+	 * switches the IPPC port, so a gadget never connects.  OTG with the
+	 * device role as default programs the port, and no vbus-supply keeps
+	 * mtu3 from deferring on the MT6360 charger regulator.
+	 */
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	maximum-speed = "high-speed";
+	vusb33-supply = <&mt6359_vusb_ldo_reg>;
 	status = "okay";
 };
