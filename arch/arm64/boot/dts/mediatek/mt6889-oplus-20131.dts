@@ -202,13 +202,13 @@
 
 &pio {
 	touch_pins: touch-pins {
-		touch-reset {
+		pins-touch-reset {
 			pinmux = <PINMUX_GPIO20__FUNC_GPIO20>;
 			drive-strength = <4>;
 			output-high;
 		};
 
-		touch-irq {
+		pins-touch-irq {
 			pinmux = <PINMUX_GPIO21__FUNC_GPIO21>;
 			input-enable;
 			bias-pull-up;

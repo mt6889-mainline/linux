@@ -27,6 +27,9 @@ properties:
   avdd-supply: true
   vdd-supply: true
 
+  reset-gpios:
+    maxItems: 1
+
 unevaluatedProperties: false
 
 required:
