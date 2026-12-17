@@ -701,8 +701,9 @@
 		clocks = <&clk26m>;
 		clock-names = "bclk";
 		#iommu-cells = <1>;
-		mediatek,larbs = <&larb0 &larb1 &larb5 &larb7 &larb11
-				  &larb14 &larb17 &larb19 &larb20>;
+		mediatek,larbs = <&larb0>, <&larb1>, <&larb5>, <&larb7>,
+				  <&larb11>, <&larb14>, <&larb17>, <&larb19>,
+				  <&larb20>;
 		status = "disabled";
 	};
 
@@ -954,17 +955,15 @@
 	};
 
 	ssusb: usb@11201000 {
-		compatible = "mediatek,mtu3";
+		compatible = "mediatek,mt6889-mtu3", "mediatek,mtu3";
 		reg = <0 0x11201000 0 0x2e00>,
 		      <0 0x11203e00 0 0x100>;
 		reg-names = "mac", "ippc";
 		interrupts = <GIC_SPI 96 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "ssusb_mac";
 		clocks = <&infracfg_ao CLK_INFRA_AO_SSUSB>,
 			 <&infracfg_ao CLK_INFRA_AO_SSUSB_XHCI>;
 		clock-names = "sys_ck", "ref_ck";
 		phys = <&u2port0 PHY_TYPE_USB2>, <&u3port0 PHY_TYPE_USB3>;
-		phy-cells = <1>;
 		dr_mode = "peripheral";
 		#address-cells = <2>;
 		#size-cells = <2>;
@@ -972,7 +971,7 @@
 		status = "disabled";
 
 		usb_host: usb@0 {
-			compatible = "mediatek,mtk-xhci";
+			compatible = "mediatek,mt6889-xhci", "mediatek,mtk-xhci";
 			reg = <0 0 0 0x1000>;
 			reg-names = "mac";
 			interrupts = <GIC_SPI 97 IRQ_TYPE_LEVEL_HIGH>;
