@@ -12,6 +12,7 @@
  */
 
 #include <linux/backlight.h>
+#include <linux/fb.h>
 #include <linux/delay.h>
 #include <drm/drmP.h>
 #include <drm/drm_mipi_dsi.h>
@@ -754,7 +755,6 @@ static const struct drm_display_mode default_mode = {
 	.vsync_start = 2400 + 20,
 	.vsync_end = 2400 + 20 + 2,
 	.vtotal = 2400 + 20 + 2 + 8,
-	.vrefresh = 60,
 
 };
 
@@ -768,7 +768,6 @@ static const struct drm_display_mode performance_mode = {
 	.vsync_start = 2400 + 20,
 	.vsync_end = 2400 + 20 + 2,
 	.vtotal = 2400 + 20 + 2 + 8,
-	.vrefresh = 90,
 };
 
 #if defined(CONFIG_MTK_PANEL_EXT)
@@ -826,15 +825,9 @@ static struct mtk_panel_params ext_params = {
 	.hbm_en_time = 1,
 	.hbm_dis_time = 0,
 	//.oplus_hbm_on_sync_with_flush = 1,
-	.oplus_hbm_off_sync_with_flush = 1,
-	.oplus_need_hbm_wait = 1,
-	.oplus_samsung_panel = 1,
-	.oplus_wait_te_num = 3,
 	.dyn_fps = {
 		.switch_en = 0, .vact_timing_fps = 60,
 	},
-	.vendor = "ANA6705_SAMSUNG",
-	.manufacture = "Samsung2048",
 #ifdef CONFIG_MTK_ROUND_CORNER_SUPPORT
 	.round_corner_en = 1,
 	.corner_pattern_height = ROUND_CORNER_H_TOP,
@@ -902,15 +895,9 @@ static struct mtk_panel_params ext_params_90hz = {
     .hbm_en_time = 2,
 	.hbm_dis_time = 0,
 	//.oplus_hbm_on_sync_with_flush = 1,
-	.oplus_hbm_off_sync_with_flush = 1,
-	.oplus_need_hbm_wait = 1,
-	.oplus_samsung_panel = 1,
-	.oplus_wait_te_num = 3,
     .dyn_fps = {
         .switch_en = 0, .vact_timing_fps = 90,
     },
-	.vendor = "ANA6705_SAMSUNG",
-	.manufacture = "Samsung2048",
 #ifdef CONFIG_MTK_ROUND_CORNER_SUPPORT
 	.round_corner_en = 1,
 	.corner_pattern_height = ROUND_CORNER_H_TOP,
@@ -927,19 +914,18 @@ static struct mtk_panel_params ext_params_90hz = {
 static struct drm_display_mode *get_mode_by_id(struct drm_panel *panel,
 	unsigned int mode)
 {
-	struct drm_display_mode *m;
-	unsigned int i = 0;
-
-	list_for_each_entry(m, &panel->connector->modes, head) {
-		if (i == mode)
-			return m;
-		i++;
+	switch (mode) {
+	case 0:
+		return (struct drm_display_mode *)&default_mode;
+	case 1:
+		return (struct drm_display_mode *)&performance_mode;
+	default:
+		return NULL;
 	}
-	return NULL;
 }
 
 static int mtk_panel_ext_param_set(struct drm_panel *panel,
-			 unsigned int mode)
+	struct drm_connector *connector, unsigned int mode)
 {
 	struct mtk_panel_ext *ext = find_panel_ext(panel);
 	int ret = 0;
@@ -960,9 +946,9 @@ static int mtk_panel_ext_param_set(struct drm_panel *panel,
 	else if (mode == 1)
 		ext->params = &ext_params_90hz;
 
-	if (m->vrefresh == 60)
+	if (drm_mode_vrefresh(m) == 60)
 		ext->params = &ext_params;
-	else if (m->vrefresh == 90)
+	else if (drm_mode_vrefresh(m) == 90)
 		ext->params = &ext_params_90hz;
 	else
 		ret = 1;
@@ -1026,8 +1012,9 @@ static int panel_set_seed(void *dsi, dcs_write_gce cb, void *handle, unsigned in
 	return 0;
 }
 
-static int mode_switch(struct drm_panel *panel, unsigned int cur_mode,
-		unsigned int dst_mode, enum MTK_PANEL_MODE_SWITCH_STAGE stage)
+static int mode_switch(struct drm_panel *panel, struct drm_connector *connector,
+		unsigned int cur_mode, unsigned int dst_mode,
+		enum MTK_PANEL_MODE_SWITCH_STAGE stage)
 {
 	int ret = 0;
 	struct drm_display_mode *m = get_mode_by_id(panel, dst_mode);
@@ -1035,9 +1022,9 @@ static int mode_switch(struct drm_panel *panel, unsigned int cur_mode,
 	if (cur_mode == dst_mode)
 		return ret;
 
-	if (m->vrefresh == 60) { /*switch to 60 */
+	if (drm_mode_vrefresh(m) == 60) { /*switch to 60 */
 		mode_switch_90_to_60(panel, stage);
-	} else if (m->vrefresh == 90) { /*switch to 90 */
+	} else if (drm_mode_vrefresh(m) == 90) { /*switch to 90 */
 		mode_switch_60_to_90(panel, stage);
 	} else
 		ret = 1;
@@ -1071,12 +1058,11 @@ static unsigned long panel_doze_get_mode_flags(struct drm_panel *panel, int doze
 	//DDPINFO("%s doze_en:%d\n", __func__, doze_en);
 	if (doze_en) {
 		mode_flags = MIPI_DSI_MODE_LPM
-		       | MIPI_DSI_MODE_EOT_PACKET
 		       | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 	} else {
 		mode_flags = MIPI_DSI_MODE_VIDEO
 		       | MIPI_DSI_MODE_VIDEO_BURST
-		       | MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_EOT_PACKET
+		       | MIPI_DSI_MODE_LPM
 		       | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 	}
 
@@ -1794,23 +1780,19 @@ static struct mtk_panel_funcs ext_funcs = {
 	//.doze_get_mode_flags = panel_doze_get_mode_flags,
 	.doze_post_disp_on = panel_doze_post_disp_on,
 	//.doze_post_disp_off = panel_doze_post_disp_off,
-	.set_hbm = lcm_set_hbm,
 	.panel_poweron = lcm_panel_poweron,
 	.panel_poweroff = lcm_panel_poweroff,
 	//.panel_disp_off = lcm_panel_disp_off,
 	.hbm_set_cmdq = panel_hbm_set_cmdq,
 	.hbm_get_state = panel_hbm_get_state,
-	.hbm_set_state = panel_hbm_set_state,
 	.hbm_get_wait_state = panel_hbm_get_wait_state,
 	.hbm_set_wait_state = panel_hbm_set_wait_state,
 	//.doze_area_set = panel_doze_area_set,
 	//.panel_no_cv_switch = panel_no_video_cmd_switch_state,
 	.ext_param_set = mtk_panel_ext_param_set,
 	.mode_switch = mode_switch,
-	.esd_backlight_recovery = oplus_esd_backlight_recovery,
 	//.oplus_get_aod_state = lcm_get_aod_state,
 	.set_aod_light_mode = panel_set_aod_light_mode,
-	.set_seed = panel_set_seed,
 };
 #endif
 
@@ -1833,39 +1815,40 @@ struct panel_desc {
 	} delay;
 };
 
-static int lcm_get_modes(struct drm_panel *panel)
+static int lcm_get_modes(struct drm_panel *panel,
+	struct drm_connector *connector)
 {
 	struct drm_display_mode *mode;
 	struct drm_display_mode *mode2;
 
-	mode = drm_mode_duplicate(panel->drm, &default_mode);
+	mode = drm_mode_duplicate(connector->dev, &default_mode);
 	if (!mode) {
-		dev_err(panel->drm->dev, "failed to add mode %ux%ux@%u\n",
+		dev_err(connector->dev->dev, "failed to add mode %ux%ux@%u\n",
 			default_mode.hdisplay, default_mode.vdisplay,
-			default_mode.vrefresh);
+			drm_mode_vrefresh(&default_mode));
 		return -ENOMEM;
 	}
 
 	drm_mode_set_name(mode);
 	mode->type = DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED;
-	drm_mode_probed_add(panel->connector, mode);
+	drm_mode_probed_add(connector, mode);
 
-	mode2 = drm_mode_duplicate(panel->drm, &performance_mode);
+	mode2 = drm_mode_duplicate(connector->dev, &performance_mode);
 	pr_err("debug for lcm_get_modes= %s, en=%u\n", __func__, mode);
 	if (!mode2) {
-		dev_err(panel->drm->dev, "failed to add mode %ux%ux@%u\n",
+		dev_err(connector->dev->dev, "failed to add mode %ux%ux@%u\n",
 			performance_mode.hdisplay,
 			performance_mode.vdisplay,
-			performance_mode.vrefresh);
+			drm_mode_vrefresh(&performance_mode));
 		return -ENOMEM;
 	}
 
 	drm_mode_set_name(mode2);
 	mode2->type = DRM_MODE_TYPE_DRIVER;
-	drm_mode_probed_add(panel->connector, mode2);
+	drm_mode_probed_add(connector, mode2);
 
-	panel->connector->display_info.width_mm = 67;
-	panel->connector->display_info.height_mm = 149;
+	connector->display_info.width_mm = 67;
+	connector->display_info.height_mm = 149;
 
 	return 1;
 }
@@ -1943,8 +1926,6 @@ static const struct drm_panel_funcs lcm_drm_funcs = {
 	.enable = lcm_enable,
 	.get_modes = lcm_get_modes,
 	/*#ifdef OPLUS_BUG_STABILITY*/
-	.oplus_set_power =	lcm_set_power,
-	.oplus_update_power_value = lcm_update_power,
 	/*#endif*/ /*OPLUS_BUG_STABILITY*/
 };
 
@@ -1969,9 +1950,10 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 		pr_info("%s+ skip probe due to not current lcm,dev->of_node is %s\n", __func__,dev->of_node->name);
 		return 0;
 	}
-	ctx = devm_kzalloc(dev, sizeof(struct lcm), GFP_KERNEL);
-	if (!ctx)
-		return -ENOMEM;
+	ctx = devm_drm_panel_alloc(dev, struct lcm, panel, &lcm_drm_funcs,
+				  DRM_MODE_CONNECTOR_DSI);
+	if (IS_ERR(ctx))
+		return PTR_ERR(ctx);
 
 	mipi_dsi_set_drvdata(dsi, ctx);
 
@@ -1980,11 +1962,11 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	dsi->format = MIPI_DSI_FMT_RGB888;
 
 #if (LCM_DSI_CMD_MODE)
-	dsi->mode_flags = MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_EOT_PACKET
+	dsi->mode_flags = MIPI_DSI_MODE_LPM
 			 | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 #else
 	dsi->mode_flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST
-			 | MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_EOT_PACKET
+			 | MIPI_DSI_MODE_LPM
 			 | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 
 #endif
@@ -2014,11 +1996,7 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	ctx->prepared = true;
 	ctx->enabled = true;
 
-	drm_panel_init(&ctx->panel);
-	ctx->panel.dev = dev;
-	ctx->panel.funcs = &lcm_drm_funcs;
-
-	ret = drm_panel_add(&ctx->panel);
+	ret = devm_drm_panel_add(dev, &ctx->panel);
 	if (ret < 0)
 		return ret;
 
@@ -2048,14 +2026,12 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	return ret;
 }
 
-static int lcm_remove(struct mipi_dsi_device *dsi)
+static void lcm_remove(struct mipi_dsi_device *dsi)
 {
 	struct lcm *ctx = mipi_dsi_get_drvdata(dsi);
 
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
-
-	return 0;
 }
 
 static const struct of_device_id lcm_of_match[] = {
