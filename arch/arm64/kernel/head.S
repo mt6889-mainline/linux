@@ -38,6 +38,26 @@
 
 #include "efi-header.S"
 
+/*
+ * MT6889 bring-up marker.  uniLoader stores a magic and a stage number in
+ * the log-store region; when they match, reset the SoC through the watchdog.
+ * Only usable with the MMU off, which covers the pre-C entry path.
+ */
+	.macro	mt6889_stage n
+	ldr	x9, =0x7fffe800
+	ldr	w10, [x9]
+	ldr	w11, =0x4d4b5231
+	cmp	w10, w11
+	b.ne	9990f
+	ldr	w10, [x9, #4]
+	cmp	w10, #\n
+	b.ne	9990f
+	ldr	x9, =0x10007014
+	ldr	w10, =0x1209
+	str	w10, [x9]
+9990:
+	.endm
+
 #if (PAGE_OFFSET & 0x1fffff) != 0
 #error PAGE_OFFSET must be at least 2MB aligned
 #endif
@@ -83,6 +103,7 @@
 	 *  x21        primary_entry() .. start_kernel()        FDT pointer passed at boot in x0
 	 */
 SYM_CODE_START(primary_entry)
+	mt6889_stage 5
 	bl	record_mmu_state
 	bl	preserve_boot_args
 
@@ -127,6 +148,7 @@ SYM_CODE_START(primary_entry)
 	 * the TCR will have been set.
 	 */
 	bl	__cpu_setup			// initialise processor
+	mt6889_stage 6
 	b	__primary_switch
 SYM_CODE_END(primary_entry)
 
@@ -499,6 +521,7 @@ SYM_FUNC_START_LOCAL(__no_granule_support)
 	/* Indicate that this CPU can't boot and is stuck in the kernel */
 	update_early_cpu_boot_status \
 		CPU_STUCK_IN_KERNEL | CPU_STUCK_REASON_NO_GRAN, x1, x2
+	mt6889_stage 9
 1:
 	wfe
 	wfi
@@ -506,6 +529,7 @@ SYM_FUNC_START_LOCAL(__no_granule_support)
 SYM_FUNC_END(__no_granule_support)
 
 SYM_FUNC_START_LOCAL(__primary_switch)
+	mt6889_stage 7
 	adrp	x1, reserved_pg_dir
 	adrp	x2, __pi_init_idmap_pg_dir
 	bl	__enable_mmu

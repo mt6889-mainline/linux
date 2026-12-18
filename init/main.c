@@ -165,9 +165,11 @@ static size_t initargs_offs;
 #endif
 
 static char *execute_command;
+/* MT6889 bring-up marker, see arch/arm64/kernel/setup.c */
+extern void mt6889_boot_marker(int stage);
+
 static char *ramdisk_execute_command = "/init";
 static bool __initdata ramdisk_execute_command_set;
-
 /*
  * Used to generate warnings if static_key manipulation functions are used
  * before jump_label_init is called.
@@ -1187,6 +1189,7 @@ void start_kernel(void)
 	kcsan_init();
 
 	/* Do the rest non-__init'ed, we're now alive */
+	mt6889_boot_marker(10);
 	rest_init();
 
 	/*
@@ -1588,6 +1591,7 @@ static int __ref kernel_init(void *unused)
 	do_sysctl_args();
 
 	if (ramdisk_execute_command) {
+		mt6889_boot_marker(12);
 		ret = run_init_process(ramdisk_execute_command);
 		if (!ret)
 			return 0;
@@ -1673,6 +1677,8 @@ static noinline void __init kernel_init_freeable(void)
 	page_alloc_init_late();
 
 	do_basic_setup();
+
+	mt6889_boot_marker(11);
 
 	kunit_run_all_tests();
 

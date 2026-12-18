@@ -10,6 +10,7 @@
 #include <linux/export.h>
 #include <linux/kernel.h>
 #include <linux/stddef.h>
+#include <linux/io.h>
 #include <linux/ioport.h>
 #include <linux/delay.h>
 #include <linux/initrd.h>
@@ -278,8 +279,25 @@ u64 cpu_logical_map(unsigned int cpu)
 	return __cpu_logical_map[cpu];
 }
 
+/*
+ * MT6889 bring-up marker: uniLoader stores a magic and a stage number in
+ * the log-store reserved region before jumping here.  When the stage
+ * matches, reset the SoC through the watchdog, so a silent hang becomes
+ * an observable reboot instead of a frozen logo.
+ */
+#define MT6889_MARKER_MAGIC	0x4d4b5231
+void mt6889_boot_marker(int stage)
+{
+	u32 *scratch = (u32 *)__va(0x7ffbf000 + 0x3f800);
+
+	if (scratch[0] == MT6889_MARKER_MAGIC && scratch[1] == stage)
+		writel(0x1209, (void __iomem *)__phys_to_virt(0x10007014));
+}
+
 void __init __no_sanitize_address setup_arch(char **cmdline_p)
 {
+	mt6889_boot_marker(1);
+
 	setup_initial_init_mm(_text, _etext, _edata, _end);
 
 	*cmdline_p = boot_command_line;
@@ -290,7 +308,20 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 	early_ioremap_init();
 
 	setup_machine_fdt(__fdt_pointer);
+	mt6889_boot_marker(2);
 
+	/*
+	 * LK applies the dtbo partition on top of the tree carried by the
+	 * boot image and only accepts the stock tree.  The boot image keeps
+	 * the stock DTB and the board tree linked into this image is
+	 * installed here, right after setup_machine_fdt() consumed LK's
+	 * /chosen and /memory into memblock.
+	 *
+	 * early_init_dt_verify() rather than a plain pointer assignment:
+	 * it re-checks the header and recomputes of_fdt_crc32, so the late
+	 * of_fdt_raw_init() does not compare our tree against LK's checksum.
+	 */
+#ifdef CONFIG_MTK_MT6889_EMBEDDED_DTB
 	/*
 	 * LK applies the dtbo partition on top of the tree carried by the
 	 * boot image and only accepts the stock tree.  The boot image keeps
@@ -313,6 +344,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 				     __pa(_binary_mt6889_board_dtb_start));
 		early_init_dt_scan_chosen(boot_command_line);
 	}
+#endif
+	mt6889_boot_marker(3);
 
 	/*
 	 * Initialise the static keys early as they may be enabled by the
@@ -396,6 +429,8 @@ void __init __no_sanitize_address setup_arch(char **cmdline_p)
 			"This indicates a broken bootloader or old kernel\n",
 			boot_args[1], boot_args[2], boot_args[3]);
 	}
+
+	mt6889_boot_marker(4);
 }
 
 static inline bool cpu_can_disable(unsigned int cpu)

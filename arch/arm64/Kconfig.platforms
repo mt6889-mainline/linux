@@ -188,6 +188,19 @@ config ARCH_MEDIATEK
 	  This enables support for MediaTek MT27xx, MT65xx, MT76xx
 	  & MT81xx ARMv8 SoCs
 
+config MTK_MT6889_EMBEDDED_DTB
+	bool "Install the embedded MT6889 board DTB over the bootloader tree"
+	depends on ARCH_MEDIATEK
+	default n
+	help
+	  LK applies its DTBO overlay to the stock device tree in the boot
+	  image and refuses a custom one.  When this is enabled the kernel
+	  replaces the tree LK passed with the MT6889 board tree linked into
+	  the Image, which is what the LK-direct recovery image needs.
+
+	  Say N when the bootloader already hands over the mainline board
+	  tree (for example when booting through uniLoader).
+
 config ARCH_MESON
 	bool "Amlogic Platforms"
 	help
