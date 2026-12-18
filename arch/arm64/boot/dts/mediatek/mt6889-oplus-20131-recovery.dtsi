@@ -49,7 +49,7 @@
 };
 
 &watchdog {
-	status = "okay";
+	status = "disabled";
 };
 
 &u3phy {
@@ -66,19 +66,11 @@
 
 &ssusb {
 	/*
-	 * Same lesson as chopin: peripheral mode registers the UDC but never
-	 * switches the IPPC port, so a gadget never connects.  OTG with the
-	 * device role as default programs the port, and no vbus-supply keeps
-	 * mtu3 from deferring on the MT6360 charger regulator.
+	 * Keep it simple for the first gadget bring-up: device-only mode
+	 * without a role switch or a VBUS regulator.  The USB-C role switch
+	 * comes later; a missing one must not keep the UDC from registering.
 	 */
-	dr_mode = "otg";
-	usb-role-switch;
-	role-switch-default-mode = "peripheral";
+	dr_mode = "peripheral";
 	maximum-speed = "high-speed";
-	vusb33-supply = <&mt6359_vusb_ldo_reg>;
-	status = "okay";
-};
-
-&usb_host {
 	status = "okay";
 };
