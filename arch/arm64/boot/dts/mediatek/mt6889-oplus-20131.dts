@@ -22,6 +22,7 @@
 
 	chosen {
 		stdout-path = "serial0:921600n8";
+		bootargs = "console=tty0 loglevel=7 ignore_loglevel clk_ignore_unused regulator_ignore_unused pd_ignore_unused swiotlb=0 iommu.passthrough=1 panic=0 printk.devkmsg=on";
 	};
 
 
@@ -164,7 +165,7 @@
 };
 
 &watchdog {
-	status = "okay";
+	status = "disabled";
 };
 
 &mali {
@@ -178,6 +179,7 @@
 };
 
 &u2port0 {
+	mediatek,software-role-switch;
 	status = "okay";
 };
 
@@ -187,7 +189,21 @@
 
 &ssusb {
 	vusb33-supply = <&mt6359_vusb_ldo_reg>;
+	/*
+	 * OTG with the device role as default: only the dual-role path
+	 * programs the IPPC port.  No vbus-supply - it would make mtu3 defer
+	 * on the MT6360 charger regulator.
+	 */
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
 	status = "okay";
+
+	port {
+		usb_role_switch: endpoint {
+			remote-endpoint = <&typec_con_hs>;
+		};
+	};
 };
 
 &i2c0 {
@@ -224,6 +240,8 @@
 
 &i2c5 {
 	status = "okay";
+	clock-frequency = <400000>;
+	interrupt-parent = <&gic>;
 
 	mt6360: pmic@34 {
 		compatible = "mediatek,mt6360";
@@ -314,6 +332,18 @@
 				data-role = "dual";
 				power-role = "dual";
 				try-power-role = "sink";
+
+				ports {
+					#address-cells = <1>;
+					#size-cells = <0>;
+
+					port@0 {
+						reg = <0>;
+						typec_con_hs: endpoint {
+							remote-endpoint = <&usb_role_switch>;
+						};
+					};
+				};
 			};
 		};
 	};
