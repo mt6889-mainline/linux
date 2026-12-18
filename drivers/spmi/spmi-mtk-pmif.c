@@ -865,6 +865,9 @@ static const struct of_device_id mtk_spmi_match_table[] = {
 		.compatible = "mediatek,mt6873-spmi",
 		.data = &mt6873_pmif_arb,
 	}, {
+		.compatible = "mediatek,mt6893-spmi",
+		.data = &mt6873_pmif_arb,
+	}, {
 		/*
 		 * The vendor MT6889/MT6893 PMIF uses "mediatek,mt6885-pmif"
 		 * mapped to mt6xxx_pmif_arb, and its mt6xxx_regs /
