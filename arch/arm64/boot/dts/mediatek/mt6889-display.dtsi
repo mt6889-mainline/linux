@@ -13,6 +13,7 @@
  */
 
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
+#include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 
 / {
@@ -207,6 +208,9 @@
 		panel@0 {
 			compatible = "oplus20131_samsung_ana6705_1080p_dsi_cmd,lcm";
 			reg = <0>;
+			pm-enable-gpios = <&pio 41 GPIO_ACTIVE_HIGH>;
+			reset-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+			bias-gpios = <&pio 29 GPIO_ACTIVE_HIGH>;
 			status = "disabled";
 
 			port {
