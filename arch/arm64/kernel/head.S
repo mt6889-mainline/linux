@@ -44,7 +44,7 @@
  * Only usable with the MMU off, which covers the pre-C entry path.
  */
 	.macro	mt6889_stage n
-	ldr	x9, =0x7fffe800
+	ldr	x9, =0x78eff000
 	ldr	w10, [x9]
 	ldr	w11, =0x4d4b5231
 	cmp	w10, w11
