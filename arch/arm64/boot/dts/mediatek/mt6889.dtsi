@@ -1086,3 +1086,5 @@
 		interrupts = <GIC_SPI 433 IRQ_TYPE_LEVEL_HIGH>;
 	};
 };
+
+#include "mt6889-display.dtsi"
