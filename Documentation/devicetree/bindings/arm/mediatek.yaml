@@ -74,6 +74,10 @@ properties:
           - const: mediatek,mt6797
       - items:
           - enum:
+              - oppo,cph2201
+          - const: mediatek,mt6889
+      - items:
+          - enum:
               - bananapi,bpi-r64
               - mediatek,mt7622-rfb1
           - const: mediatek,mt7622

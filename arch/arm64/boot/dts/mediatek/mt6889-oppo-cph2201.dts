@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: (GPL-2.0 OR BSD-2-Clause)
+/*
+ * OPPO Reno5 Pro 5G (CPH2201) - MediaTek MT6889
+ */
+
+/dts-v1/;
+
+#include "mt6889.dtsi"
+
+/ {
+	model = "OPPO Reno5 Pro 5G (CPH2201)";
+	compatible = "oppo,cph2201", "mediatek,mt6889";
+
+	chosen {
+		/* The bootloader leaves the UART running; earlycon needs no driver. */
+		bootargs = "earlycon=mtk8250,mmio32,0x11002000 console=ttyS0,921600n1";
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		/* The bootloader patches in the real DRAM size at boot. */
+		reg = <0 0x40000000 0 0x3e605000>;
+	};
+};
