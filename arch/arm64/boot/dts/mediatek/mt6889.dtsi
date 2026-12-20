@@ -147,5 +147,26 @@
 			      <0 0x0c040000 0 0x200000>;
 			interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
 		};
+
+		pio: pinctrl@10005000 {
+			compatible = "mediatek,mt6889-pinctrl";
+			reg = <0 0x10005000 0 0x1000>,
+			      <0 0x11c20000 0 0x200>,
+			      <0 0x11d10000 0 0x200>,
+			      <0 0x11e20000 0 0x200>,
+			      <0 0x11e70000 0 0x200>,
+			      <0 0x11ea0000 0 0x200>,
+			      <0 0x11f20000 0 0x200>,
+			      <0 0x11f30000 0 0x200>,
+			      <0 0x1000b000 0 0x1000>;
+			reg-names = "base", "rm", "bm", "lm", "lb", "rt",
+				    "lt", "tm", "eint";
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-ranges = <&pio 0 0 220>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
+		};
 	};
 };
