@@ -55,6 +55,16 @@ config DRM_PANEL_AUO_A030JTN01
 	  Say Y here to enable support for the AUO A030JTN01 320x480 3.0" panel
 	  as found in the YLM RS-97 handheld gaming console.
 
+config DRM_PANEL_BOE_NT37800
+	tristate "BOE NT37800 panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y or M here if you want to enable support for the BOE
+	  NT37800 FHD Plus (2400x1080) CMD mode AMOLED panel as
+	  assembled on the OPPO Reno5 Pro 5G.
+
 config DRM_PANEL_BOE_BF060Y8M_AJ0
 	tristate "Boe BF060Y8M-AJ0 panel"
 	depends on OF
@@ -896,6 +906,16 @@ config DRM_PANEL_SAMSUNG_AMS581VF01
 	help
 	  Say Y or M here if you want to enable support for the
 	  Samsung AMS581VF01 FHD Plus (2340x1080@60Hz) CMD mode panel.
+
+config DRM_PANEL_SAMSUNG_ANA6705
+	tristate "Samsung ANA6705 panel"
+	depends on OF
+	depends on DRM_MIPI_DSI
+	depends on BACKLIGHT_CLASS_DEVICE
+	help
+	  Say Y or M here if you want to enable support for the
+	  Samsung ANA6705 FHD Plus (2400x1080) CMD mode AMOLED panel
+	  as assembled on the OPPO Reno5 Pro 5G.
 
 config DRM_PANEL_SAMSUNG_AMS639RQ08
 	tristate "Samsung AMS639RQ08 panel"

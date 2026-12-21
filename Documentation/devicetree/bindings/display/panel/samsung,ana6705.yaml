@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/display/panel/samsung,ana6705.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Samsung ANA6705 6.55" 2400x1080 MIPI-DSI CMD AMOLED panel
+
+maintainers:
+  - Eric Chen <exer@sweetnsour.net>
+
+description:
+  The Samsung ANA6705 is a 6.55 inch 2400x1080 MIPI-DSI command mode
+  AMOLED panel, as assembled on the OPPO Reno5 Pro 5G.
+
+allOf:
+  - $ref: panel-common.yaml#
+
+properties:
+  compatible:
+    const: samsung,ana6705
+
+  reg:
+    maxItems: 1
+
+  vdd-supply:
+    description: Panel source voltage rail
+
+  bias-gpios:
+    description: Panel bias enable
+
+  reset-gpios: true
+  port: true
+
+required:
+  - compatible
+  - reg
+  - vdd-supply
+  - reset-gpios
+  - port
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/gpio/gpio.h>
+
+    dsi {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+        panel@0 {
+            compatible = "samsung,ana6705";
+            reg = <0>;
+            vdd-supply = <&panel_vdd>;
+            reset-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+            port {
+                panel_in: endpoint {
+                    remote-endpoint = <&dsi_out>;
+                };
+            };
+        };
+    };
+
+...
