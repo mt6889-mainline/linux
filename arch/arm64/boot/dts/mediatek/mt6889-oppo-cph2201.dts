@@ -17,6 +17,8 @@
 	chosen {
 		bootargs = "earlycon=mtk8250,mmio32,0x11002000 console=tty0 console=ttyS0,921600n1";
 		stdout-path = &simplefb;
+		#address-cells = <2>;
+		#size-cells = <2>;
 
 		simplefb: framebuffer@7e020000 {
 			compatible = "simple-framebuffer";
@@ -42,9 +44,33 @@
 			reg = <0 0x7e020000 0 0x1be0000>;
 			no-map;
 		};
+
+		consys_mem: consys-reserve-memory {
+			compatible = "mediatek,consys-reserve-memory";
+			no-map;
+			size = <0 0x450000>;
+			alignment = <0 0x100000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+		wifi_mem: wifi-reserve-memory {
+			compatible = "shared-dma-pool";
+			no-map;
+			size = <0 0xf20000>;
+			alignment = <0 0x1000000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
+
+		gps_mem: gps-reserve-memory {
+			compatible = "mediatek,gps-reserve-memory";
+			no-map;
+			size = <0 0x100000>;
+			alignment = <0 0x100000>;
+			alloc-ranges = <0 0x40000000 0 0x80000000>;
+		};
 	};
 
-	memory@40000000 {
+		memory@40000000 {
 		device_type = "memory";
 		/* The bootloader patches in the real DRAM size at boot. */
 		reg = <0 0x40000000 0 0x3e605000>;
