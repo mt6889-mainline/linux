@@ -265,6 +265,23 @@ enum panfrost_hw_issue {
 #define hw_issues_g57_r0p0 (\
 	BIT_ULL(HW_ISSUE_TTRX_3485))
 
+/*
+ * Mali-G77 (Valhall JM).  From the Mali DDK's base issue set for
+ * TTRx: only the workarounds that the mainline driver implements are
+ * listed.  The compiler-side issues belong to Mesa, and TTRX_3485
+ * (dummy job before the first real work) is issued by the vendor's
+ * userspace driver, so the bit is informational for now.
+ */
+#define hw_issues_g77 (\
+	BIT_ULL(HW_ISSUE_TTRX_2968_TTRX_3162) | \
+	BIT_ULL(HW_ISSUE_TTRX_3076))
+
+#define hw_issues_g77_r0p0 (\
+	BIT_ULL(HW_ISSUE_TTRX_3485))
+
+#define hw_issues_g77_r0p1 (\
+	BIT_ULL(HW_ISSUE_TTRX_3485))
+
 static inline bool panfrost_has_hw_issue(const struct panfrost_device *pfdev,
 					 enum panfrost_hw_issue issue)
 {

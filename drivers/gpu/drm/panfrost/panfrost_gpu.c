@@ -241,6 +241,13 @@ static const struct panfrost_model gpu_models[] = {
 	/* MediaTek MT8188 Mali-G57 MC3 */
 	GPU_MODEL(g57, 0x9093,
 		GPU_REV(g57, 0, 0)),
+
+	/* Mali-G77 (Valhall), as found in the MediaTek Dimensity 1000
+	 * family.  The G77 reports product ID 0x9080; an exact ID match
+	 * wins over the masked 0x9000 fallback.
+	 */
+	GPU_MODEL(g77, 0x9080,
+		GPU_REV(g77, 0, 0), GPU_REV(g77, 0, 1)),
 	{0},
 };
 
