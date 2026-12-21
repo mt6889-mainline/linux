@@ -11,6 +11,7 @@
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/phy/phy.h>
+#include <dt-bindings/power/mediatek,mt6893-power.h>
 
 / {
 	compatible = "mediatek,mt6889";
@@ -210,7 +211,7 @@
 		};
 
 		infracfg_ao: clock-controller@10001000 {
-			compatible = "mediatek,mt6889-infracfg_ao";
+			compatible = "mediatek,mt6889-infracfg_ao", "syscon";
 			reg = <0 0x10001000 0 0x1000>;
 			#clock-cells = <1>;
 		};
@@ -233,6 +234,17 @@
 			interrupt-controller;
 			#interrupt-cells = <2>;
 			interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		spm: system-controller@10006000 {
+			compatible = "mediatek,mt6889-scpsys", "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+
+			spm_power: power-controller {
+				compatible = "mediatek,mt6889-power-controller";
+				#power-domain-cells = <1>;
+				mediatek,infracfg = <&infracfg_ao>;
+			};
 		};
 
 		dvfsrc: system-controller@10012000 {

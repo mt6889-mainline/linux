@@ -318,6 +318,14 @@
 };
 
 &gpu {
+	power-domains = <&spm_power MT6893_POWER_DOMAIN_MFG0>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG1>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG2>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG3>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG4>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG5>,
+			<&spm_power MT6893_POWER_DOMAIN_MFG6>;
+	power-domain-names = "mfg0", "mfg1", "mfg2", "mfg3", "mfg4", "mfg5", "mfg6";
 	status = "okay";
 };
 
