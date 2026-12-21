@@ -235,6 +235,11 @@
 			interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
 		};
 
+		dvfsrc: system-controller@10012000 {
+			compatible = "mediatek,mt6889-dvfsrc";
+			reg = <0 0x10012000 0 0x1000>;
+		};
+
 		pwrap: pmic-wrapper@10026000 {
 			compatible = "mediatek,mt6889-pwrap";
 			reg = <0 0x10026000 0 0x1000>;
