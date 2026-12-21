@@ -1298,6 +1298,11 @@ static const struct of_device_id scpsys_of_match[] = {
 		.data = &mt6893_scpsys_data,
 	},
 	{
+		/* MT6889 shares the MT6893 SPM layout. */
+		.compatible = "mediatek,mt6889-power-controller",
+		.data = &mt6893_scpsys_data,
+	},
+	{
 		.compatible = "mediatek,mt8167-power-controller",
 		.data = &mt8167_scpsys_data,
 	},
