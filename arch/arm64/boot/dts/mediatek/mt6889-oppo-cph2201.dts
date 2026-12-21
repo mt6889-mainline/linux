@@ -148,6 +148,7 @@
 		pinctrl-0 = <&touch_reset_pins>, <&touch_irq_pins>;
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2280>;
+		vdd-supply = <&mt6360_ldo2>;
 	};
 };
 
@@ -173,7 +174,7 @@
 	pinctrl-0 = <&i2c5_pins>;
 	status = "okay";
 
-	pmic@34 {
+	mt6360_pmu: pmic@34 {
 		compatible = "mediatek,mt6360";
 		reg = <0x34>;
 		wakeup-source;
@@ -184,6 +185,81 @@
 		#interrupt-cells = <1>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&mt6360_irq_pins>;
+
+		mt6360_adc: adc {
+			compatible = "mediatek,mt6360-adc";
+			#io-channel-cells = <1>;
+		};
+
+		charger {
+			compatible = "mediatek,mt6360-chg";
+			interrupt-parent = <&mt6360_pmu>;
+			interrupts = <48>, <60>;
+			interrupt-names = "attach_i", "chrdet_ext_evt";
+			io-channels = <&mt6360_adc 0>, <&mt6360_adc 1>,
+				      <&mt6360_adc 3>, <&mt6360_adc 4>,
+				      <&mt6360_adc 5>, <&mt6360_adc 6>,
+				      <&mt6360_adc 8>, <&mt6360_adc 10>;
+			io-channel-names = "USBID", "VBUSDIV5", "VSYS", "VBAT",
+					   "IBUS", "IBAT", "TEMP_JC", "TS";
+			richtek,vinovp-microvolt = <11000000>;
+		};
+
+		regulator {
+			compatible = "mediatek,mt6360-regulator";
+
+			buck1 {
+				regulator-name = "VMDLA";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-always-on;
+			};
+
+			buck2 {
+				regulator-name = "VDRAM1";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1300000>;
+				regulator-always-on;
+			};
+
+			ldo1 {
+				regulator-name = "VFP";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3600000>;
+			};
+
+			mt6360_ldo2: ldo2 {
+				regulator-name = "VTP";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3600000>;
+			};
+
+			ldo3 {
+				regulator-name = "VMC";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3600000>;
+			};
+
+			ldo5 {
+				regulator-name = "VMCH";
+				regulator-min-microvolt = <3000000>;
+				regulator-max-microvolt = <3000000>;
+			};
+
+			ldo6 {
+				regulator-name = "VMDDR";
+				regulator-min-microvolt = <500000>;
+				regulator-max-microvolt = <2100000>;
+				regulator-always-on;
+			};
+
+			ldo7 {
+				regulator-name = "VDRAM2";
+				regulator-min-microvolt = <500000>;
+				regulator-max-microvolt = <2100000>;
+				regulator-always-on;
+			};
+		};
 
 		tcpc {
 			compatible = "mediatek,mt6360-tcpc";
