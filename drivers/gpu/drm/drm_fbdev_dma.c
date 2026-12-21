@@ -220,6 +220,15 @@ static int drm_fbdev_dma_driver_fbdev_probe_tail(struct drm_fb_helper *fb_helper
 	}
 	info->fix.smem_len = info->screen_size;
 
+	/*
+	 * The display starts scanning this buffer out as soon as the fbdev
+	 * is registered, before anything has drawn into it.  The GEM DMA
+	 * allocation is not zeroed, so clear it once to avoid showing stale
+	 * allocator contents between the bootloader logo and the first frame.
+	 */
+	if (info->screen_buffer && info->screen_size)
+		memset(info->screen_buffer, 0, info->screen_size);
+
 	return 0;
 }
 
