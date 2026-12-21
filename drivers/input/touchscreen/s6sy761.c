@@ -6,6 +6,7 @@
 
 #include <linux/unaligned.h>
 #include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/input/mt.h>
 #include <linux/input/touchscreen.h>
@@ -98,13 +99,21 @@ enum s6sy761_regulators {
 	S6SY761_REGULATOR_AVDD,
 };
 
+struct s6sy761_variant {
+	u8 event_size;
+	u8 left_event_offset;
+	bool full_coordinates;
+};
+
 struct s6sy761_data {
 	struct i2c_client *client;
 	struct regulator_bulk_data regulators[2];
 	struct input_dev *input;
 	struct touchscreen_properties prop;
+	const struct s6sy761_variant *variant;
+	struct gpio_desc *reset_gpio;
 
-	u8 data[S6SY761_EVENT_SIZE * S6SY761_EVENT_COUNT];
+	u8 data[16 * S6SY761_EVENT_COUNT];
 
 	u16 devid;
 	u8 tx_channel;
@@ -126,8 +135,8 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 		{
 			.addr	= sdata->client->addr,
 			.flags	= I2C_M_RD,
-			.len	= (n_events * S6SY761_EVENT_SIZE),
-			.buf	= sdata->data + S6SY761_EVENT_SIZE,
+			.len	= (n_events * sdata->variant->event_size),
+			.buf	= sdata->data + sdata->variant->event_size,
 		},
 	};
 	int ret;
@@ -142,11 +151,22 @@ static int s6sy761_read_events(struct s6sy761_data *sdata, u16 n_events)
 static void s6sy761_report_coordinates(struct s6sy761_data *sdata,
 				       u8 *event, u8 tid)
 {
-	u8 major = event[4];
-	u8 minor = event[5];
-	u8 z = event[6] & S6SY761_MASK_Z;
-	u16 x = (event[1] << 4) | ((event[3] & S6SY761_MASK_X) >> 4);
-	u16 y = (event[2] << 4) | (event[3] & S6SY761_MASK_Y);
+	u8 major, minor, z;
+	u16 x, y;
+
+	if (sdata->variant->full_coordinates) {
+		x = event[1] | (event[2] << 8);
+		y = event[3] | (event[4] << 8);
+		major = event[5];
+		minor = event[5];
+		z = event[7] & S6SY761_MASK_Z;
+	} else {
+		major = event[4];
+		minor = event[5];
+		z = event[6] & S6SY761_MASK_Z;
+		x = (event[1] << 4) | ((event[3] & S6SY761_MASK_X) >> 4);
+		y = (event[2] << 4) | (event[3] & S6SY761_MASK_Y);
+	}
 
 	input_mt_slot(sdata->input, tid);
 
@@ -228,7 +248,7 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 
 	ret = i2c_smbus_read_i2c_block_data(sdata->client,
 					    S6SY761_READ_ONE_EVENT,
-					    S6SY761_EVENT_SIZE,
+					    sdata->variant->event_size,
 					    sdata->data);
 	if (ret < 0) {
 		dev_err(&sdata->client->dev, "failed to read events\n");
@@ -238,7 +258,8 @@ static irqreturn_t s6sy761_irq_handler(int irq, void *dev)
 	if (!sdata->data[0])
 		return IRQ_HANDLED;
 
-	n_events = sdata->data[7] & S6SY761_MASK_LEFT_EVENTS;
+	n_events = sdata->data[sdata->variant->left_event_offset] &
+		    S6SY761_MASK_LEFT_EVENTS;
 	if (unlikely(n_events > S6SY761_EVENT_COUNT - 1))
 		return IRQ_HANDLED;
 
@@ -290,7 +311,7 @@ ATTRIBUTE_GROUPS(s6sy761_sysfs);
 
 static int s6sy761_power_on(struct s6sy761_data *sdata)
 {
-	u8 buffer[S6SY761_EVENT_SIZE];
+	u8 buffer[16];
 	u8 event;
 	int ret;
 
@@ -299,12 +320,18 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
 	if (ret)
 		return ret;
 
+	if (sdata->reset_gpio) {
+		gpiod_set_value_cansleep(sdata->reset_gpio, 1);
+		msleep(10);
+		gpiod_set_value_cansleep(sdata->reset_gpio, 0);
+	}
+
 	msleep(140);
 
 	/* double check whether the touch is functional */
 	ret = i2c_smbus_read_i2c_block_data(sdata->client,
 					    S6SY761_READ_ONE_EVENT,
-					    S6SY761_EVENT_SIZE,
+					    sdata->variant->event_size,
 					    buffer);
 	if (ret < 0)
 		return ret;
@@ -403,6 +430,9 @@ static int s6sy761_probe(struct i2c_client *client)
 
 	i2c_set_clientdata(client, sdata);
 	sdata->client = client;
+	sdata->variant = of_device_get_match_data(&client->dev);
+	if (!sdata->variant)
+		return -ENODEV;
 
 	sdata->regulators[S6SY761_REGULATOR_VDD].supply = "vdd";
 	sdata->regulators[S6SY761_REGULATOR_AVDD].supply = "avdd";
@@ -411,6 +441,11 @@ static int s6sy761_probe(struct i2c_client *client)
 				      sdata->regulators);
 	if (err)
 		return err;
+
+	sdata->reset_gpio = devm_gpiod_get_optional(&client->dev, "reset",
+						   GPIOD_OUT_LOW);
+	if (IS_ERR(sdata->reset_gpio))
+		return PTR_ERR(sdata->reset_gpio);
 
 	err = devm_add_action_or_reset(&client->dev, s6sy761_power_off, sdata);
 	if (err)
@@ -523,9 +558,21 @@ static const struct dev_pm_ops s6sy761_pm_ops = {
 	RUNTIME_PM_OPS(s6sy761_runtime_suspend, s6sy761_runtime_resume, NULL)
 };
 
+static const struct s6sy761_variant s6sy761_variant = {
+	.event_size = S6SY761_EVENT_SIZE,
+	.left_event_offset = 7,
+};
+
+static const struct s6sy761_variant s6sy792_variant = {
+	.event_size = 16,
+	.left_event_offset = 8,
+	.full_coordinates = true,
+};
+
 #ifdef CONFIG_OF
 static const struct of_device_id s6sy761_of_match[] = {
-	{ .compatible = "samsung,s6sy761", },
+	{ .compatible = "samsung,s6sy761", .data = &s6sy761_variant },
+	{ .compatible = "samsung,s6sy792", .data = &s6sy792_variant },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, s6sy761_of_match);
@@ -533,6 +580,7 @@ MODULE_DEVICE_TABLE(of, s6sy761_of_match);
 
 static const struct i2c_device_id s6sy761_id[] = {
 	{ .name = "s6sy761" },
+	{ .name = "s6sy792" },
 	{ }
 };
 MODULE_DEVICE_TABLE(i2c, s6sy761_id);
