@@ -164,4 +164,8 @@
 	status = "okay";
 };
 
+&gpu {
+	status = "okay";
+};
+
 #include "mt6359p.dtsi"
