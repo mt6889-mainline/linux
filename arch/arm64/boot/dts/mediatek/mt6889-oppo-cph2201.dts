@@ -5,6 +5,7 @@
 
 /dts-v1/;
 
+#include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 
 #include "mt6889.dtsi"
@@ -30,6 +31,48 @@
 			pinmux = <MTK_PIN_NO(92) 1>, <MTK_PIN_NO(93) 1>;
 			bias-pull-up;
 		};
+	};
+
+	i2c0_pins: i2c0-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(204) 1>, <MTK_PIN_NO(205) 1>;
+			drive-strength = <4>;
+		};
+	};
+
+	touch_reset_pins: touch-reset-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(20) 0>;
+			output-high;
+		};
+	};
+
+	touch_irq_pins: touch-irq-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(21) 0>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+};
+
+&i2c0 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;
+	status = "okay";
+
+	touchscreen@5d {
+		compatible = "goodix,gt9886";
+		reg = <0x5d>;
+		interrupt-parent = <&pio>;
+		interrupts = <21 IRQ_TYPE_EDGE_FALLING>;
+		irq-gpios = <&pio 21 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&pio 20 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_reset_pins>, <&touch_irq_pins>;
+		touchscreen-size-x = <1080>;
+		touchscreen-size-y = <2280>;
 	};
 };
 

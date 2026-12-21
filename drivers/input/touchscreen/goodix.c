@@ -1555,6 +1555,7 @@ static const struct of_device_id goodix_of_match[] = {
 	{ .compatible = "goodix,gt9271" },
 	{ .compatible = "goodix,gt928" },
 	{ .compatible = "goodix,gt9286" },
+	{ .compatible = "goodix,gt9886" },
 	{ .compatible = "goodix,gt967" },
 	{ }
 };
