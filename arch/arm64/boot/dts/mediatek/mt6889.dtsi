@@ -692,6 +692,14 @@
 			#clock-cells = <1>;
 		};
 
+		color0: color@14007000 {
+			compatible = "mediatek,mt6889-disp-color";
+			reg = <0 0x14007000 0 0x1000>;
+			interrupts = <GIC_SPI 257 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_COLOR0>;
+			status = "disabled";
+		};
+
 		mmsys: syscon@14000000 {
 			compatible = "mediatek,mt6889-mmsys", "syscon";
 			reg = <0 0x14000000 0 0x1000>;
