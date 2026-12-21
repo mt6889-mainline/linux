@@ -216,6 +216,15 @@
 	status = "okay";
 };
 
+&ufsphy {
+	status = "okay";
+};
+
+&ufshci {
+	vcc-supply = <&mt_pmic_vufs_ldo_reg>;
+	status = "okay";
+};
+
 &gpu {
 	status = "okay";
 };
