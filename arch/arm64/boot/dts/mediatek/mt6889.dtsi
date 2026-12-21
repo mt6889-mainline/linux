@@ -168,8 +168,7 @@
 		};
 
 		pio: pinctrl@10005000 {
-			compatible = "mediatek,mt6889-pinctrl";
-			reg = <0 0x10005000 0 0x1000>,
+			compatible = "mediatek,mt6889-pinctrl";			reg = <0 0x10005000 0 0x1000>,
 			      <0 0x11c20000 0 0x200>,
 			      <0 0x11d10000 0 0x200>,
 			      <0 0x11e20000 0 0x200>,
@@ -186,6 +185,18 @@
 			interrupt-controller;
 			#interrupt-cells = <2>;
 			interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
+		};
+
+		pwrap: pmic-wrapper@10026000 {
+			compatible = "mediatek,mt6889-pwrap";
+			reg = <0 0x10026000 0 0x1000>;
+			reg-names = "pwrap";
+			interrupts = <GIC_SPI 220 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&infracfg_ao CLK_IFRAO_PMIC_AP>,
+				 <&infracfg_ao CLK_IFRAO_PMIC_TMR>;
+			clock-names = "spi", "wrap";
+			assigned-clocks = <&topckgen CLK_TOP_PWRAP_ULPOSC_SEL>;
+			assigned-clock-parents = <&topckgen CLK_TOP_OSC_D10>;
 		};
 
 		uart0: serial@11002000 {

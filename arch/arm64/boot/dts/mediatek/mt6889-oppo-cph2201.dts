@@ -38,3 +38,15 @@
 	pinctrl-0 = <&uart0_pins>;
 	status = "okay";
 };
+
+&pwrap {
+	main_pmic: pmic {
+		compatible = "mediatek,mt6359";
+		interrupt-parent = <&pio>;
+		interrupts = <222 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+	};
+};
+
+#include "mt6359p.dtsi"
