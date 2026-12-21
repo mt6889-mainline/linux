@@ -203,17 +203,11 @@ static const struct mtk_clk_desc mm_desc = {
 	.num_clks = ARRAY_SIZE(mm_clks),
 };
 
-static const struct of_device_id of_match_clk_mt6889_mm[] = {
-	{ .compatible = "mediatek,mt6889-mmsys", .data = &mm_desc },
-	{ /* sentinel */ }
-};
-
 static struct platform_driver clk_mt6889_mm_drv = {
-	.probe = mtk_clk_simple_probe,
-	.remove = mtk_clk_simple_remove,
+	.probe = mtk_clk_pdev_probe,
+	.remove = mtk_clk_pdev_remove,
 	.driver = {
 		.name = "clk-mt6889-mm",
-		.of_match_table = of_match_clk_mt6889_mm,
 	},
 };
 builtin_platform_driver(clk_mt6889_mm_drv);
