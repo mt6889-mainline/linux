@@ -5,6 +5,8 @@
 
 /dts-v1/;
 
+#include <dt-bindings/pinctrl/mt65xx.h>
+
 #include "mt6889.dtsi"
 
 / {
@@ -12,7 +14,6 @@
 	compatible = "oppo,cph2201", "mediatek,mt6889";
 
 	chosen {
-		/* The bootloader leaves the UART running; earlycon needs no driver. */
 		bootargs = "earlycon=mtk8250,mmio32,0x11002000 console=ttyS0,921600n1";
 	};
 
@@ -21,4 +22,19 @@
 		/* The bootloader patches in the real DRAM size at boot. */
 		reg = <0 0x40000000 0 0x3e605000>;
 	};
+};
+
+&pio {
+	uart0_pins: uart0-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(92) 1>, <MTK_PIN_NO(93) 1>;
+			bias-pull-up;
+		};
+	};
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;
+	status = "okay";
 };
