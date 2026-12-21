@@ -137,6 +137,18 @@
 	pinctrl-0 = <&i2c0_pins>;
 	status = "okay";
 
+	touchscreen@48 {
+		compatible = "samsung,s6sy792";
+		reg = <0x48>;
+		interrupt-parent = <&pio>;
+		interrupts = <21 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&pio 20 GPIO_ACTIVE_LOW>;
+		vdd-supply = <&mt6360_ldo2>;
+		avdd-supply = <&mt6360_ldo2>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&touch_reset_pins>, <&touch_irq_pins>;
+	};
+
 	touchscreen@5d {
 		compatible = "goodix,gt9886";
 		reg = <0x5d>;
@@ -149,6 +161,7 @@
 		touchscreen-size-x = <1080>;
 		touchscreen-size-y = <2280>;
 		vdd-supply = <&mt6360_ldo2>;
+		status = "disabled";
 	};
 };
 
@@ -207,6 +220,9 @@
 
 		regulator {
 			compatible = "mediatek,mt6360-regulator";
+			interrupt-parent = <&mt6360_pmu>;
+			interrupts = <114>, <122>;
+			interrupt-names = "ldo2_oc_evt", "ldo2_pgb_evt";
 
 			buck1 {
 				regulator-name = "VMDLA";
