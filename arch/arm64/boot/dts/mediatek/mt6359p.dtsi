@@ -6,7 +6,28 @@
  * (Copyright (c) 2019 MediaTek Inc.).
  */
 
+#include <dt-bindings/input/linux-event-codes.h>
+
 &main_pmic {
+	keys: keys {
+		compatible = "mediatek,mt6359-keys";
+		interrupt-parent = <&main_pmic>;
+		interrupts = <48 IRQ_TYPE_LEVEL_HIGH>,
+			     <49 IRQ_TYPE_LEVEL_HIGH>,
+			     <50 IRQ_TYPE_LEVEL_HIGH>,
+			     <51 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "pwrkey", "homekey", "pwrkey_r", "homekey_r";
+
+		pwrkey {
+			linux,keycodes = <KEY_POWER>;
+			wakeup-source;
+		};
+
+		homekey {
+			linux,keycodes = <KEY_HOME>;
+		};
+	};
+
 	regulators: regulators {
 		compatible = "mediatek,mt6359-regulator";
 		mt_pmic_vs1_buck_reg: buck_vs1 {
