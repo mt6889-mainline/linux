@@ -216,5 +216,77 @@
 			clock-names = "baud", "bus";
 			status = "disabled";
 		};
+
+		scp_adsp: clock-controller@10724000 {
+			compatible = "mediatek,mt6889-scp-adsp";
+			reg = <0 0x10724000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_c: clock-controller@11008000 {
+			compatible = "mediatek,mt6889-imp-iic-wrap-c";
+			reg = <0 0x11008000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		audsys: clock-controller@11210000 {
+			compatible = "mediatek,mt6889-audsys";
+			reg = <0 0x11210000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_e: clock-controller@11cb2000 {
+			compatible = "mediatek,mt6889-imp-iic-wrap-e";
+			reg = <0 0x11cb2000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_s: clock-controller@11d05000 {
+			compatible = "mediatek,mt6889-imp-iic-wrap-s";
+			reg = <0 0x11d05000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		imp_iic_wrap_n: clock-controller@11f02000 {
+			compatible = "mediatek,mt6889-imp-iic-wrap-n";
+			reg = <0 0x11f02000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		mfgcfg: clock-controller@13fbf000 {
+			compatible = "mediatek,mt6889-mfgcfg";
+			reg = <0 0x13fbf000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		mmsys: clock-controller@14000000 {
+			compatible = "mediatek,mt6889-mmsys";
+			reg = <0 0x14000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		vdecsys_soc: clock-controller@1600f000 {
+			compatible = "mediatek,mt6889-vdecsys-soc";
+			reg = <0 0x1600f000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		vdecsys: clock-controller@1602f000 {
+			compatible = "mediatek,mt6889-vdecsys";
+			reg = <0 0x1602f000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		vencsys_c0: clock-controller@17000000 {
+			compatible = "mediatek,mt6889-vencsys-c0";
+			reg = <0 0x17000000 0 0x1000>;
+			#clock-cells = <1>;
+		};
+
+		vencsys_c1: clock-controller@17800000 {
+			compatible = "mediatek,mt6889-vencsys-c1";
+			reg = <0 0x17800000 0 0x1000>;
+			#clock-cells = <1>;
+		};
 	};
 };
