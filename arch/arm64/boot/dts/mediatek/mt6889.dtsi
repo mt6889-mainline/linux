@@ -335,6 +335,150 @@
 			status = "disabled";
 		};
 
+		i2c1: i2c@11d00000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11d00000 0 0x1000>;
+			interrupts = <GIC_SPI 113 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_s CLK_IMPS_AP_I2C1_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c2: i2c@11d01000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11d01000 0 0x1000>;
+			interrupts = <GIC_SPI 114 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_s CLK_IMPS_AP_I2C2_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c3: i2c@11cb0000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11cb0000 0 0x1000>;
+			interrupts = <GIC_SPI 115 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_e CLK_IMPE_AP_I2C3_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c4: i2c@11d02000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11d02000 0 0x1000>;
+			interrupts = <GIC_SPI 116 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_s CLK_IMPS_AP_I2C4_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c6: i2c@11f01000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11f01000 0 0x1000>;
+			interrupts = <GIC_SPI 118 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_n CLK_IMPN_AP_I2C6_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c7: i2c@11d03000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11d03000 0 0x1000>;
+			interrupts = <GIC_SPI 119 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_s CLK_IMPS_AP_I2C7_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c8: i2c@11d04000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11d04000 0 0x1000>;
+			interrupts = <GIC_SPI 120 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_s CLK_IMPS_AP_I2C8_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c9: i2c@11cb1000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11cb1000 0 0x1000>;
+			interrupts = <GIC_SPI 121 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_e CLK_IMPE_AP_I2C9_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c10: i2c@11017000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11017000 0 0x1000>;
+			interrupts = <GIC_SPI 122 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_c CLK_IMPC_AP_I2C10_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c11: i2c@1101a000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x1101a000 0 0x1000>;
+			interrupts = <GIC_SPI 123 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_c CLK_IMPC_AP_I2C11_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c12: i2c@1101b000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x1101b000 0 0x1000>;
+			interrupts = <GIC_SPI 124 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_c CLK_IMPC_AP_I2C12_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		i2c13: i2c@11007000 {
+			compatible = "mediatek,mt6889-i2c";
+			reg = <0 0x11007000 0 0x1000>;
+			interrupts = <GIC_SPI 125 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&imp_iic_wrap_c CLK_IMPC_AP_I2C13_RO>,
+				 <&infracfg_ao CLK_IFRAO_AP_DMA_PS>;
+			clock-names = "main", "dma";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
 		usb_phy: t-phy@11e40000 {
 			compatible = "mediatek,mt6889-tphy", "mediatek,generic-tphy-v2";
 			reg = <0 0x11e40000 0 0x10000>;
