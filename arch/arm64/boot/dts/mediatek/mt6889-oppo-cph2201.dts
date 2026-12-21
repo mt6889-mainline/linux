@@ -54,6 +54,29 @@
 			bias-pull-up;
 		};
 	};
+
+	i2c5_pins: i2c5-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(202) 1>, <MTK_PIN_NO(203) 1>;
+			drive-strength = <4>;
+		};
+	};
+
+	mt6360_irq_pins: mt6360-irq-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(24) 0>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	mt6360_typec_irq_pins: mt6360-typec-irq-pins {
+		pins {
+			pinmux = <MTK_PIN_NO(25) 0>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
 };
 
 &i2c0 {
@@ -90,6 +113,55 @@
 		interrupt-controller;
 		#interrupt-cells = <2>;
 	};
+};
+
+&i2c5 {
+	clock-frequency = <400000>;
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c5_pins>;
+	status = "okay";
+
+	pmic@34 {
+		compatible = "mediatek,mt6360";
+		reg = <0x34>;
+		wakeup-source;
+		interrupt-parent = <&pio>;
+		interrupts = <24 IRQ_TYPE_LEVEL_LOW>;
+		interrupt-names = "IRQB";
+		interrupt-controller;
+		#interrupt-cells = <1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&mt6360_irq_pins>;
+
+		tcpc {
+			compatible = "mediatek,mt6360-tcpc";
+			interrupts-extended = <&pio 25 IRQ_TYPE_LEVEL_LOW>;
+			interrupt-names = "PD_IRQB";
+			pinctrl-names = "default";
+			pinctrl-0 = <&mt6360_typec_irq_pins>;
+			status = "okay";
+		};
+	};
+};
+
+&usb_phy {
+	status = "okay";
+};
+
+&u2port0 {
+	status = "okay";
+};
+
+&u3port0 {
+	status = "okay";
+};
+
+&ssusb {
+	status = "okay";
+};
+
+&usb_host {
+	status = "okay";
 };
 
 #include "mt6359p.dtsi"
