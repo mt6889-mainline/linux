@@ -15,7 +15,33 @@
 	compatible = "oppo,cph2201", "mediatek,mt6889";
 
 	chosen {
-		bootargs = "earlycon=mtk8250,mmio32,0x11002000 console=ttyS0,921600n1";
+		bootargs = "earlycon=mtk8250,mmio32,0x11002000 console=tty0 console=ttyS0,921600n1";
+		stdout-path = &simplefb;
+
+		simplefb: framebuffer@7e020000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x7e020000 0 0x1be0000>;
+			width = <1080>;
+			height = <2400>;
+			stride = <4320>;
+			format = "a8b8g8r8";
+		};
+	};
+
+	/*
+	 * The bootloader sets up the panel and scans out of this buffer, so
+	 * the kernel can take it over as-is until the DRM display stack is
+	 * brought up.
+	 */
+	reserved-memory {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		framebuffer@7e020000 {
+			reg = <0 0x7e020000 0 0x1be0000>;
+			no-map;
+		};
 	};
 
 	memory@40000000 {
