@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-def check_boot(log, require_input):
+def check_boot(log, require_input, require_s2idle=False):
     missing = []
 
     def check(label, passed):
@@ -37,11 +37,43 @@ def check_boot(log, require_input):
     check('CPU thermal maps', len(sensors) == 8 and sensors <= bound)
     check('unused power domain shutdown enabled',
           'PM: genpd: Disabling unused power domains' in log)
-    check('G77 identification', 'CPH2201 Panfrost product 0x9080 shader mask 0x660067' in log)
-    check('GPU runtime suspend', 'CPH2201 Panfrost runtime suspended' in log)
-    check('GPU timestamp', 'CPH2201 Panfrost buffer and timestamp passed' in log)
-    check('GPU job after suspend', found(r'CPH2201 Panfrost runtime suspended[\s\S]*'
-                                          r'CPH2201 Panfrost WRITE_VALUE passed$'))
+    check('RTC alarm', 'CPH2201 RTC alarm interrupt received' in log)
+    sleep = log.split('CPH2201 device suspend test returned')
+    check('device suspend and resume', len(sleep) == 2 and
+          'PM: suspend exit' in sleep[0] and not found(r'PM: .*failed|CPH2201 .*suspend test failed'))
+    if require_s2idle or 'CPH2201 s2idle' in log:
+        wake = re.search(r'PM: suspend entry \(s2idle\)[\s\S]*?PM: suspend exit[\s\S]*?'
+                         r'CPH2201 s2idle RTC wake after (\d+) ms IRQ ([1-9]\d*)$',
+                         sleep[-1], re.MULTILINE)
+        check('suspend-to-idle and RTC wake', len(sleep) == 2 and wake is not None and
+              3000 <= int(wake[1]) <= 7000 and 's2idle wake check failed' not in log)
+    else:
+        print('SKIP  suspend-to-idle (use TEST_S2IDLE=1 for the timed image)')
+    sensors = set(re.findall(r'CPH2201 thermal_zone(\d+)/type gpu[01]-thermal', log))
+    check('GPU cooling device and thermal maps', '/type devfreq-13000000.gpu' in log and
+          len(sensors) == 2 and sensors <= bound)
+    before, marker, after = log.partition('CPH2201 checking post-cleanup devices')
+    check('unused regulator shutdown', bool(marker) and 'regulator_ignore_unused' not in log and
+          'Not disabling unused regulators' not in log and found(r': disabling$'))
+    for phase, part in [('initial', before), ('post-cleanup', after)]:
+        check(f'{phase} G77 identification',
+              'CPH2201 Panfrost product 0x9080 shader mask 0x660067' in part)
+        jobs = part.partition('CPH2201 Panfrost runtime suspended')[2]
+        check(f'{phase} GPU runtime suspend and timestamp',
+              'CPH2201 Panfrost buffer and timestamp passed' in jobs)
+        check(f'{phase} GPU jobs after suspend', jobs.count('Panfrost WRITE_VALUE passed') >= 3
+              and not re.search(r'CPH2201 (?:Panfrost|GPU) .*failed', part))
+        for governor, target in [('performance', 675000000), ('powersave', 350000000)]:
+            rate = re.search(rf'CPH2201 GPU {governor} target {target} Hz clock (\d+) Hz$',
+                             jobs, re.MULTILINE)
+            check(f'{phase} GPU {governor} clock', rate is not None and
+                  abs(int(rate[1]) - target) <= 1000)
+    for rail, uv in [('vdram1', 600000), ('vdram2', 1800000), ('vmc', 3000000),
+                     ('vufs', 1800000), ('vemc_1', 3000000)]:
+        check(f'post-cleanup {rail}', f'CPH2201 {rail} {uv} uV enabled' in after)
+    check('post-cleanup UFS and gauge', all(f'sd{lun}/device/model KLUEG8UHDB-C2D1' in after
+                                             for lun in 'abc') and
+          re.search(r'bq28z610-0/voltage_now [1-9]\d+', after) is not None)
     for driver, count in [('mt6360-regulator', 1), ('mt6360-adc', 1),
                           ('mtk-power-controller', 1), ('mtk-mmsys', 1),
                           ('mtk-dvfsrc', 1), ('emi-icc-mt6885', 1),
@@ -75,5 +107,7 @@ if __name__ == '__main__':
     parser.add_argument('log', type=Path)
     parser.add_argument('--require-input', action='store_true',
                         help='require a tap and both volume keys during this boot')
+    parser.add_argument('--require-s2idle', action='store_true',
+                        help='require an actual timed RTC wake after the device sleep test')
     args = parser.parse_args()
-    raise SystemExit(not check_boot(args.log.read_text(), args.require_input))
+    raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle))
