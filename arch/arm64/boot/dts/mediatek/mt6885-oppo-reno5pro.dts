@@ -50,6 +50,27 @@
 		};
 	};
 
+	/* Both MFG supplies stay at 750 mV throughout this subset. */
+	gpu_opps: opp-table-gpu {
+		compatible = "operating-points-v2";
+
+		opp-350000000 {
+			opp-hz = /bits/ 64 <350000000>;
+		};
+
+		opp-492000000 {
+			opp-hz = /bits/ 64 <492000000>;
+		};
+
+		opp-614000000 {
+			opp-hz = /bits/ 64 <614000000>;
+		};
+
+		opp-675000000 {
+			opp-hz = /bits/ 64 <675000000>;
+		};
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -148,6 +169,7 @@
 };
 
 &gpu {
+	operating-points-v2 = <&gpu_opps>;
 	status = "okay";
 };
 
