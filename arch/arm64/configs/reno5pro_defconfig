@@ -16,7 +16,7 @@ CONFIG_ARM64_VA_BITS_39=y
 # CONFIG_EFI is not set
 # CONFIG_ACPI is not set
 # CONFIG_KVM is not set
-CONFIG_CMDLINE="console=tty0 consoleblank=0 fbcon=font:TER16x32 clk_ignore_unused loglevel=7 panic=12 printk.devkmsg=on rdinit=/init"
+CONFIG_CMDLINE="console=tty0 consoleblank=0 fbcon=font:TER16x32 clk_ignore_unused mem_sleep_default=s2idle loglevel=7 panic=12 printk.devkmsg=on rdinit=/init"
 CONFIG_CMDLINE_FORCE=y
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
