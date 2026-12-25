@@ -559,6 +559,7 @@ static void check_sleep(void)
 
 static void report_hardware(void)
 {
+	report_driver("mtk_cmdq");
 	report_driver("clk-mt6885-mfg");
 	report_driver("panfrost");
 	check_gpu();

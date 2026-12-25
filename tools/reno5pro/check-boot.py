@@ -23,6 +23,12 @@ def check_boot(log, require_input, require_s2idle=False):
     check('display', '8 Tux matches' in log and 'frame done 1' in log and
           found(r'[1-9]\d* console frames sent') and 'stopping refresh' not in log and
           'DSI refresh stopped' not in log)
+    frames = re.search(r' (\d+) console frames sent, (\d+) GCE completions$', log, re.MULTILINE)
+    check('DSI completion interrupts', frames is not None and int(frames[1]) >= 5 and
+          frames[1] == frames[2] and 'using polling' not in log)
+    check('unused clock shutdown', 'clk: Disabling unused clocks' in log and
+          'clk_ignore_unused' not in log)
+    check('default suspend-to-idle', 'CPH2201 sleep modes [s2idle]' in log)
     check('CPU power-down on all cores', all(
         found(rf'CPH2201 cpu{cpu} cpu-off-[lb] entries [1-9]\d* rejected \d+$')
         for cpu in range(8)))
@@ -75,7 +81,7 @@ def check_boot(log, require_input, require_s2idle=False):
                                              for lun in 'abc') and
           re.search(r'bq28z610-0/voltage_now [1-9]\d+', after) is not None)
     for driver, count in [('mt6360-regulator', 1), ('mt6360-adc', 1),
-                          ('mtk-power-controller', 1), ('mtk-mmsys', 1),
+                          ('mtk-power-controller', 1), ('mtk-mmsys', 1), ('mtk_cmdq', 1),
                           ('mtk-dvfsrc', 1), ('emi-icc-mt6885', 1),
                           ('clk-mt6893-mm', 1), ('mtk-smi-common', 1),
                           ('mtk-smi-larb', 2), ('clk-mt6893-aud', 1),
