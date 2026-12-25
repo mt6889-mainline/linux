@@ -89,6 +89,7 @@ struct cmdq {
 	const struct gce_plat	*pdata;
 	struct cmdq_thread	*thread;
 	struct clk_bulk_data	*clocks;
+	unsigned int		num_clks;
 	bool			suspended;
 };
 
@@ -96,6 +97,8 @@ struct gce_plat {
 	u32 thread_nr;
 	u8 shift;
 	dma_addr_t mminfra_offset;
+	bool idle_sw_control;
+	bool has_timer;
 	bool control_by_sw;
 	bool sw_ddr_en;
 	bool gce_vm;
@@ -174,7 +177,10 @@ static void cmdq_gctl_value_toggle(struct cmdq *cmdq, bool ddr_enable)
 {
 	u32 val = cmdq->pdata->control_by_sw ? GCE_CTRL_BY_SW : 0;
 
-	if (!cmdq->pdata->control_by_sw && !cmdq->pdata->sw_ddr_en)
+	/* MT6885 lets hardware request DDR only while the engine is active. */
+	if (cmdq->pdata->idle_sw_control)
+		val = ddr_enable ? 0 : GCE_CTRL_BY_SW;
+	else if (!cmdq->pdata->control_by_sw && !cmdq->pdata->sw_ddr_en)
 		return;
 
 	if (cmdq->pdata->sw_ddr_en && ddr_enable)
@@ -212,7 +218,7 @@ static void cmdq_init(struct cmdq *cmdq)
 {
 	int i;
 
-	WARN_ON(clk_bulk_enable(cmdq->pdata->gce_num, cmdq->clocks));
+	WARN_ON(clk_bulk_enable(cmdq->num_clks, cmdq->clocks));
 
 	cmdq_vm_init(cmdq);
 	cmdq_gctl_value_toggle(cmdq, true);
@@ -220,7 +226,9 @@ static void cmdq_init(struct cmdq *cmdq)
 	writel(CMDQ_THR_ACTIVE_SLOT_CYCLES, cmdq->base + CMDQ_THR_SLOT_CYCLES);
 	for (i = 0; i <= CMDQ_MAX_EVENT; i++)
 		writel(i, cmdq->base + CMDQ_SYNC_TOKEN_UPDATE);
-	clk_bulk_disable(cmdq->pdata->gce_num, cmdq->clocks);
+	if (cmdq->pdata->idle_sw_control)
+		cmdq_gctl_value_toggle(cmdq, false);
+	clk_bulk_disable(cmdq->num_clks, cmdq->clocks);
 }
 
 static int cmdq_thread_reset(struct cmdq *cmdq, struct cmdq_thread *thread)
@@ -384,7 +392,7 @@ static int cmdq_runtime_resume(struct device *dev)
 	struct cmdq *cmdq = dev_get_drvdata(dev);
 	int ret;
 
-	ret = clk_bulk_enable(cmdq->pdata->gce_num, cmdq->clocks);
+	ret = clk_bulk_enable(cmdq->num_clks, cmdq->clocks);
 	if (ret)
 		return ret;
 
@@ -397,7 +405,7 @@ static int cmdq_runtime_suspend(struct device *dev)
 	struct cmdq *cmdq = dev_get_drvdata(dev);
 
 	cmdq_gctl_value_toggle(cmdq, false);
-	clk_bulk_disable(cmdq->pdata->gce_num, cmdq->clocks);
+	clk_bulk_disable(cmdq->num_clks, cmdq->clocks);
 	return 0;
 }
 
@@ -441,7 +449,7 @@ static void cmdq_remove(struct platform_device *pdev)
 	if (!IS_ENABLED(CONFIG_PM))
 		cmdq_runtime_suspend(&pdev->dev);
 
-	clk_bulk_unprepare(cmdq->pdata->gce_num, cmdq->clocks);
+	clk_bulk_unprepare(cmdq->num_clks, cmdq->clocks);
 }
 
 static int cmdq_mbox_send_data(struct mbox_chan *chan, void *data)
@@ -644,10 +652,17 @@ static int cmdq_get_clocks(struct device *dev, struct cmdq *cmdq)
 	struct device_node *parent = dev->of_node->parent;
 	struct clk_bulk_data *clks;
 
-	cmdq->clocks = devm_kzalloc_objs(dev, *cmdq->clocks,
-					 cmdq->pdata->gce_num);
+	cmdq->num_clks = cmdq->pdata->gce_num + cmdq->pdata->has_timer;
+	cmdq->clocks = devm_kzalloc_objs(dev, *cmdq->clocks, cmdq->num_clks);
 	if (!cmdq->clocks)
 		return -ENOMEM;
+
+	/* Each MT6885 engine has its own gate and a shared timer gate. */
+	if (cmdq->pdata->has_timer) {
+		cmdq->clocks[0].id = gce_name;
+		cmdq->clocks[1].id = "gce-timer";
+		return devm_clk_bulk_get(dev, cmdq->num_clks, cmdq->clocks);
+	}
 
 	if (cmdq->pdata->gce_num == 1) {
 		clks = &cmdq->clocks[0];
@@ -751,7 +766,7 @@ static int cmdq_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, cmdq);
 
-	WARN_ON(clk_bulk_prepare(cmdq->pdata->gce_num, cmdq->clocks));
+	WARN_ON(clk_bulk_prepare(cmdq->num_clks, cmdq->clocks));
 
 	cmdq_init(cmdq);
 
@@ -797,6 +812,14 @@ static const struct gce_plat gce_plat_mt6779 = {
 	.shift = 3,
 	.control_by_sw = false,
 	.gce_num = 1
+};
+
+static const struct gce_plat gce_plat_mt6885 = {
+	.thread_nr = 24,
+	.shift = 3,
+	.idle_sw_control = true,
+	.has_timer = true,
+	.gce_num = 1,
 };
 
 static const struct gce_plat gce_plat_mt8173 = {
@@ -854,6 +877,7 @@ static const struct gce_plat gce_plat_mt8196 = {
 
 static const struct of_device_id cmdq_of_ids[] = {
 	{.compatible = "mediatek,mt6779-gce", .data = (void *)&gce_plat_mt6779},
+	{.compatible = "mediatek,mt6885-gce", .data = &gce_plat_mt6885},
 	{.compatible = "mediatek,mt8173-gce", .data = (void *)&gce_plat_mt8173},
 	{.compatible = "mediatek,mt8183-gce", .data = (void *)&gce_plat_mt8183},
 	{.compatible = "mediatek,mt8186-gce", .data = (void *)&gce_plat_mt8186},
