@@ -82,6 +82,10 @@
 	};
 };
 
+&gpu {
+	status = "okay";
+};
+
 &i2c0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c0_pins>;
@@ -145,6 +149,15 @@
 		compatible = "ti,bq28z610";
 		reg = <0x55>;
 	};
+};
+
+/* Bring up GPU SRAM before the core rail, reverse on power-down. */
+&mfg0 {
+	domain-supply = <&mt6359_vsram_others_ldo_reg>;
+};
+
+&mfg1 {
+	domain-supply = <&mt6315_7_vbuck1>;
 };
 
 &mt6359_vemc_ldo_reg {
