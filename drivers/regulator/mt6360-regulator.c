@@ -33,7 +33,7 @@ struct mt6360_irq_mapping {
 };
 
 struct mt6360_regulator_desc {
-	const struct regulator_desc desc;
+	struct regulator_desc desc;
 	unsigned int mode_reg;
 	unsigned int mode_mask;
 	unsigned int state_reg;
@@ -328,7 +328,7 @@ static unsigned int mt6360_regulator_of_map_mode(unsigned int hw_mode)
 		.supply_name = #_sname,					\
 		.id =  MT6360_REGULATOR_##_name,			\
 		.of_match = of_match_ptr(match),			\
-		.regulators_node = of_match_ptr("regulator"),		\
+		.regulators_node = of_match_ptr("regulators"),		\
 		.of_map_mode = mt6360_regulator_of_map_mode,		\
 		.owner = THIS_MODULE,					\
 		.ops = &mt6360_regulator_ops,				\
@@ -406,6 +406,8 @@ static int mt6360_regulator_probe(struct platform_device *pdev)
 {
 	struct mt6360_regulator_data *mrd;
 	struct regulator_config config = {};
+	struct device_node *np;
+	bool legacy;
 	int i, ret;
 
 	mrd = devm_kzalloc_obj(&pdev->dev, *mrd);
@@ -424,9 +426,28 @@ static int mt6360_regulator_probe(struct platform_device *pdev)
 	config.driver_data = mrd;
 	config.regmap = mrd->regmap;
 
+	/* Older device trees used a singular container name. */
+	np = of_get_child_by_name(config.dev->of_node, "regulators");
+	legacy = false;
+	if (!np) {
+		np = of_get_child_by_name(config.dev->of_node, "regulator");
+		legacy = !!np;
+	}
+	of_node_put(np);
+
 	for (i = 0; i < ARRAY_SIZE(mt6360_regulator_descs); i++) {
 		const struct mt6360_regulator_desc *rdesc = mt6360_regulator_descs + i;
 		struct regulator_dev *rdev;
+
+		if (legacy) {
+			struct mt6360_regulator_desc *copy;
+
+			copy = devm_kmemdup(&pdev->dev, rdesc, sizeof(*rdesc), GFP_KERNEL);
+			if (!copy)
+				return -ENOMEM;
+			copy->desc.regulators_node = "regulator";
+			rdesc = copy;
+		}
 
 		rdev = devm_regulator_register(&pdev->dev, &rdesc->desc, &config);
 		if (IS_ERR(rdev)) {
