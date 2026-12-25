@@ -733,9 +733,26 @@ static const struct dvfsrc_opp_desc dvfsrc_opp_mt6893_desc[] = {
 	}
 };
 
+static const u32 mt68xx_bw_max[DVFSRC_BW_MAX] = {
+	[DVFSRC_BW_AVG] = 0xff,
+	[DVFSRC_BW_PEAK] = 0xff,
+	[DVFSRC_BW_HRT] = 0x3ff,
+};
+
+static u32 dvfsrc_calc_dram_bw_mt68xx(struct mtk_dvfsrc *dvfsrc,
+				     enum mtk_dvfsrc_bw_type type, u64 bw)
+{
+	/* MT6873 family HRT requests use 30 MB/s units, rounded up. */
+	if (type == DVFSRC_BW_HRT)
+		return min_t(u64, div_u64(div_u64(bw, 1000) + 29, 30), mt68xx_bw_max[type]);
+
+	return dvfsrc_calc_dram_bw_v1(dvfsrc, type, bw);
+}
+
 static const struct dvfsrc_soc_data mt6893_data = {
 	.opps_desc = dvfsrc_opp_mt6893_desc,
 	.regs = dvfsrc_mt8195_regs,
+	.calc_dram_bw = dvfsrc_calc_dram_bw_mt68xx,
 	.get_target_level = dvfsrc_get_target_level_v2,
 	.get_current_level = dvfsrc_get_current_level_v2,
 	.get_vcore_level = dvfsrc_get_vcore_level_v2,
@@ -747,7 +764,7 @@ static const struct dvfsrc_soc_data mt6893_data = {
 	.set_vscp_level = dvfsrc_set_vscp_level_v2,
 	.wait_for_opp_level = dvfsrc_wait_for_opp_level_v2,
 	.wait_for_vcore_level = dvfsrc_wait_for_vcore_level_v1,
-	.bw_max_constraints = dvfsrc_bw_max_constr_v2,
+	.bw_max_constraints = mt68xx_bw_max,
 	.bw_min_constraints = dvfsrc_bw_min_constr_none,
 };
 
