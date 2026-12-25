@@ -181,6 +181,26 @@ static int lk_display_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static int lk_display_suspend(struct device *dev)
+{
+	struct lk_display *d = dev_get_drvdata(dev);
+
+	disable_delayed_work_sync(&d->refresh);
+	return 0;
+}
+
+static int lk_display_resume(struct device *dev)
+{
+	struct lk_display *d = dev_get_drvdata(dev);
+
+	/* The refresh worker rechecks the inherited power and overlay state. */
+	enable_delayed_work(&d->refresh);
+	schedule_delayed_work(&d->refresh, msecs_to_jiffies(80));
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(lk_display_pm, lk_display_suspend, lk_display_resume);
+
 static void lk_display_shutdown(struct platform_device *pdev)
 {
 	struct lk_display *d = platform_get_drvdata(pdev);
@@ -202,6 +222,7 @@ static struct platform_driver lk_display_driver = {
 	.driver = {
 		.name = "reno5pro-lk",
 		.of_match_table = lk_display_match,
+		.pm = pm_sleep_ptr(&lk_display_pm),
 	},
 };
 builtin_platform_driver(lk_display_driver);
