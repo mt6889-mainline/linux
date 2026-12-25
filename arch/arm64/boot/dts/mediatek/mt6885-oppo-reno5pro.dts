@@ -3,6 +3,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
+#include <dt-bindings/spmi/spmi.h>
 #include "mt6885.dtsi"
 #include "mt6359.dtsi"
 
@@ -290,6 +291,54 @@
 
 		home-key {
 			linux,keycodes = <KEY_VOLUMEUP>;
+		};
+	};
+};
+
+&spmi {
+	status = "okay";
+
+	pmic@6 {
+		compatible = "mediatek,mt6315-regulator";
+		reg = <6 SPMI_USID>;
+
+		regulators {
+			mt6315_6_vbuck1: vbuck1 {
+				regulator-name = "6_vbuck1";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1193750>;
+				regulator-enable-ramp-delay = <256>;
+				regulator-always-on;
+			};
+
+			mt6315_6_vbuck3: vbuck3 {
+				regulator-name = "6_vbuck3";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1193750>;
+				regulator-enable-ramp-delay = <256>;
+				regulator-always-on;
+			};
+		};
+	};
+
+	pmic@7 {
+		compatible = "mediatek,mt6315-regulator";
+		reg = <7 SPMI_USID>;
+
+		regulators {
+			mt6315_7_vbuck1: vbuck1 {
+				regulator-name = "7_vbuck1";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1193750>;
+				regulator-enable-ramp-delay = <256>;
+			};
+
+			mt6315_7_vbuck3: vbuck3 {
+				regulator-name = "7_vbuck3";
+				regulator-min-microvolt = <300000>;
+				regulator-max-microvolt = <1193750>;
+				regulator-enable-ramp-delay = <256>;
+			};
 		};
 	};
 };
