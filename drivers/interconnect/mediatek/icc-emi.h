@@ -29,9 +29,12 @@ struct mtk_icc_node {
 	u16 links[] __counted_by(num_links);
 };
 
+struct icc_node;
+
 struct mtk_icc_desc {
 	struct mtk_icc_node **nodes;
 	size_t num_nodes;
+	int (*get_bw)(struct icc_node *node, u32 *avg, u32 *peak);
 };
 
 int mtk_emi_icc_probe(struct platform_device *pdev);
