@@ -204,6 +204,17 @@
 			#clock-cells = <1>;
 		};
 
+		dvfsrc: system-controller@10012000 {
+			compatible = "mediatek,mt6885-dvfsrc";
+			reg = <0 0x10012000 0 0x1000>;
+			clocks = <&topckgen CLK_TOP_DVFSRC_SEL>;
+
+			emi: interconnect {
+				compatible = "mediatek,mt6885-emi";
+				#interconnect-cells = <1>;
+			};
+		};
+
 		pwrap: pwrap@10026000 {
 			compatible = "mediatek,mt6885-pwrap", "mediatek,mt6873-pwrap";
 			reg = <0 0x10026000 0 0x1000>,
