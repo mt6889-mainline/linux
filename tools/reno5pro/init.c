@@ -227,8 +227,75 @@ static void report_pcm(void)
 	}
 }
 
+static int read_value(const char *path, char *value, size_t size)
+{
+	int fd = open(path, O_RDONLY);
+	int n;
+
+	if (fd < 0)
+		return -1;
+	n = read(fd, value, size - 1);
+	close(fd);
+	if (n <= 0)
+		return -1;
+	value[n - (value[n - 1] == '\n')] = 0;
+	return 0;
+}
+
+static void report_idle(void)
+{
+	char path[128], name[32], usage[32], rejected[32], line[160];
+
+	for (int cpu = 0; cpu < 8; cpu++) {
+		for (int state = 1; state < 4; state++) {
+			snprintf(path, sizeof(path),
+				 "/sys/devices/system/cpu/cpu%d/cpuidle/state%d", cpu, state);
+			if (chdir(path))
+				break;
+			if (read_value("name", name, sizeof(name)) ||
+			    read_value("usage", usage, sizeof(usage)) ||
+			    read_value("rejected", rejected, sizeof(rejected)))
+				continue;
+			snprintf(line, sizeof(line), "CPH2201 cpu%d %s entries %s rejected %s\n",
+				 cpu, name, usage, rejected);
+			put("/dev/kmsg", line);
+		}
+	}
+	chdir("/");
+}
+
+static void report_rails(void)
+{
+	struct dirent ent, *result;
+	char path[320], name[48], voltage[32], state[32], line[160];
+	DIR *dir = opendir("/sys/class/regulator");
+
+	if (!dir)
+		return;
+	while (!readdir_r(dir, &ent, &result) && result) {
+		if (ent.d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/regulator/%s", ent.d_name);
+		if (chdir(path) || read_value("name", name, sizeof(name)))
+			continue;
+		if (!strstr(name, "vbuck") && strncmp(name, "vsram", 5) &&
+		    strncmp(name, "vproc", 5) && strcmp(name, "vcore") && strcmp(name, "vgpu11"))
+			continue;
+		if (read_value("microvolts", voltage, sizeof(voltage)) ||
+		    read_value("state", state, sizeof(state)))
+			continue;
+		snprintf(line, sizeof(line), "CPH2201 %s %s uV %s\n", name, voltage, state);
+		put("/dev/kmsg", line);
+	}
+	closedir(dir);
+	chdir("/");
+}
+
 static void report_hardware(void)
 {
+	report_driver("spmi-mtk");
+	report_rails();
+	report_idle();
 	report_driver("mt6360-regulator");
 	report_driver("mt6360-adc");
 	report_vbus();
