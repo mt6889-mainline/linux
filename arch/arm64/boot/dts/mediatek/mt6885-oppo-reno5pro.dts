@@ -422,6 +422,7 @@
 };
 
 &ufshci {
+	vcc-supply = <&mt6359_vemc_1_ldo_reg>;
 	limit-hs-gear = <2>;
 	mediatek,ufs-broken-vcc;
 	status = "okay";
