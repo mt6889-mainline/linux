@@ -2096,18 +2096,25 @@ static int mt8192_afe_runtime_resume(struct device *dev)
 	struct mt8192_afe_private *afe_priv = afe->platform_priv;
 	int ret;
 
+	/* MT6893 gates share the AFE register map. Make gate writes live. */
+	if (afe->regmap && !afe_priv->pm_runtime_bypass_reg_ctl)
+		regcache_cache_only(afe->regmap, false);
+
 	ret = mt8192_afe_enable_clock(afe);
-	if (ret)
+	if (ret) {
+		if (afe->regmap && !afe_priv->pm_runtime_bypass_reg_ctl)
+			regcache_cache_only(afe->regmap, true);
 		return ret;
+	}
 
 	if (!afe->regmap || afe_priv->pm_runtime_bypass_reg_ctl)
 		goto skip_regmap;
 
-	regcache_cache_only(afe->regmap, false);
 	ret = regcache_sync(afe->regmap);
 	if (ret) {
 		regcache_cache_only(afe->regmap, true);
 		mt8192_afe_disable_clock(afe);
+		return ret;
 	}
 
 	/* enable audio sys DCM for power saving */
@@ -2195,7 +2202,10 @@ static int mt8192_afe_pcm_dev_probe(struct platform_device *pdev)
 		return ret;
 
 	/* reset controller to reset audio regs before regmap cache */
-	rstc = devm_reset_control_get_exclusive(dev, "audiosys");
+	if (of_device_is_compatible(dev->of_node, "mediatek,mt6893-audio"))
+		rstc = devm_reset_control_get_optional_exclusive(dev, "audiosys");
+	else
+		rstc = devm_reset_control_get_exclusive(dev, "audiosys");
 	if (IS_ERR(rstc))
 		return dev_err_probe(dev, PTR_ERR(rstc), "could not get audiosys reset\n");
 
@@ -2317,6 +2327,7 @@ static void mt8192_afe_pcm_dev_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id mt8192_afe_pcm_dt_match[] = {
+	{ .compatible = "mediatek,mt6893-audio", },
 	{ .compatible = "mediatek,mt8192-audio", },
 	{},
 };
