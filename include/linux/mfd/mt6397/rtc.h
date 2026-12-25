@@ -75,6 +75,7 @@ struct mtk_rtc_data {
 };
 
 struct mt6397_rtc {
+	unsigned int		year_offset;
 	struct rtc_device       *rtc_dev;
 
 	/* Protect register access from multiple tasks */
