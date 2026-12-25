@@ -11,6 +11,9 @@
 #define MCU_SRC		GENMASK(10, 9)
 #define MCU_SRC_PLL	1
 #define MCU_DIV		GENMASK(21, 17)
+#define MCU_DIV_ONE	8
+#define MCU_DIV_HALF	10
+#define MCU_MAX_CORES	4
 
 struct mt6885_mcu_clk {
 	struct clk_hw hw;
@@ -34,6 +37,61 @@ static unsigned long mt6885_mcu_rate(struct clk_hw *hw, unsigned long parent)
 		return parent * (30 - div) / 6;
 	return 0;
 }
+
+/* Change only the post-PLL dividers. LK owns the PLLs and rail settings. */
+static int mt6885_cpu_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	unsigned long parent = req->best_parent_rate;
+	unsigned long half = parent / 2;
+
+	if (!parent || req->max_rate < half || req->min_rate > parent)
+		return -EINVAL;
+	if (req->max_rate < parent && req->min_rate > half)
+		return -EINVAL;
+	if (req->max_rate < parent || (req->min_rate <= half && req->rate <= half))
+		req->rate = half;
+	else
+		req->rate = parent;
+	return 0;
+}
+
+static int mt6885_cpu_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent)
+{
+	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
+	u32 before[MCU_MAX_CORES], div;
+	int i;
+
+	if (rate != parent && rate != parent / 2)
+		return -EINVAL;
+	div = rate == parent ? MCU_DIV_ONE : MCU_DIV_HALF;
+	for (i = 0; i < clk->count; i++) {
+		before[i] = readl(clk->base + 4 * i);
+		if (FIELD_GET(MCU_SRC, before[i]) != MCU_SRC_PLL ||
+		    FIELD_GET(MCU_DIV, before[i]) != FIELD_GET(MCU_DIV, before[0]))
+			return -EBUSY;
+	}
+
+	/* The four big cores have individual dividers but share a policy. */
+	for (i = 0; i < clk->count; i++) {
+		void __iomem *reg = clk->base + 4 * i;
+
+		writel((before[i] & ~MCU_DIV) | FIELD_PREP(MCU_DIV, div), reg);
+		if (FIELD_GET(MCU_DIV, readl(reg)) != div)
+			goto rollback;
+	}
+	return 0;
+
+rollback:
+	for (; i >= 0; i--)
+		writel(before[i], clk->base + 4 * i);
+	return -EIO;
+}
+
+static const struct clk_ops mt6885_cpu_ops = {
+	.recalc_rate = mt6885_mcu_rate,
+	.determine_rate = mt6885_cpu_determine_rate,
+	.set_rate = mt6885_cpu_set_rate,
+};
 
 static const struct clk_ops mt6885_mcu_ops = {
 	.recalc_rate = mt6885_mcu_rate,
@@ -87,6 +145,10 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 			return -ENOMEM;
 		clk->base = base + desc[i].offset;
 		clk->count = desc[i].count;
+		/* Never run faster than a divided clock inherited from LK. */
+		if (i != CLK_MCU_ARMPLL_BUS_SEL &&
+		    FIELD_GET(MCU_DIV, readl(clk->base)) == MCU_DIV_ONE)
+			init.ops = &mt6885_cpu_ops;
 		clk->hw.init = &init;
 		rate = clk_get_rate(inputs[desc[i].first].clk);
 		for (j = 0; j < clk->count; j++) {
