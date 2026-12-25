@@ -1803,3 +1803,12 @@ source "drivers/video/fbdev/omap2/Kconfig"
 source "drivers/video/fbdev/mmp/Kconfig"
 
 source "drivers/video/fbdev/core/Kconfig"
+
+config FB_RENO5PRO_LK
+	bool "Refresh the Reno5 Pro LK command-mode display"
+	depends on MTK_RENO5PRO_LK && FB_SIMPLE=y && FRAMEBUFFER_CONSOLE
+	help
+	  Send a frame after console output on the CPH2201 Samsung panel.
+	  This relies on LK leaving the dual-pipe path and DSI clocks on.
+	  No panel power sequencing or modesetting is provided. Only use
+	  this for the dedicated RAM console with the stock bootloader.
