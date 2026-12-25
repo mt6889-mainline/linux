@@ -326,6 +326,14 @@ config SND_SOC_MT8192_MT6359
 	tristate
 	select SND_SOC_MT6359
 
+config SND_SOC_MT6885_MT6359
+	tristate "OPPO Reno5 Pro MT6885 with MT6359 codec"
+	depends on SND_SOC_MT8192 && MTK_PMIC_WRAP
+	select SND_SOC_MT8192_MT6359
+	help
+	  Connect the MT6885 primary playback and capture interfaces to
+	  the MT6359 codec over MTKAIF on the OPPO Reno5 Pro.
+
 config SND_SOC_MT8192_MT6359_RT1015_RT5682
 	tristate "ASoC Audio driver for MT8192 with MT6359 RT1015 RT5682 codec"
 	depends on I2C && GPIOLIB
