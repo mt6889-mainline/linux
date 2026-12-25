@@ -164,10 +164,26 @@ static void report_driver(const char *driver)
 	closedir(dir);
 }
 
+static void report_pcm(void)
+{
+	char text[256];
+	int n, fd = open("/proc/asound/pcm", O_RDONLY);
+
+	if (fd < 0)
+		return;
+	n = read(fd, text, sizeof(text) - 1);
+	close(fd);
+	if (n > 0) {
+		text[n] = 0;
+		put("/dev/kmsg", text);
+	}
+}
+
 static void report_hardware(void)
 {
 	report_driver("mt6360-regulator");
-	report_class("iio", "name");
+	report_driver("mt6360-adc");
+	report_driver("mt6885-mt6359");
 	report_driver("mtk-power-controller");
 	report_driver("mtk-mmsys");
 	report_driver("clk-mt6893-mm");
@@ -176,6 +192,7 @@ static void report_hardware(void)
 	report_driver("clk-mt6893-aud");
 	report_driver("mt8192-audio");
 	report_class("sound", "id");
+	report_pcm();
 	report_class("rtc", "date");
 	report_class("input", "name");
 	report_class("power_supply", "capacity");
