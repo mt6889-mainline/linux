@@ -33,7 +33,7 @@ struct s6sy792 {
 	struct touchscreen_properties prop;
 };
 
-static void s6sy792_report(struct s6sy792 *ts, const u8 *event)
+static void s6sy792_report(struct s6sy792 *ts, const u8 *event, unsigned long *seen)
 {
 	unsigned int id = FIELD_GET(S6SY792_CONTACT_ID, event[0]);
 	unsigned int action = FIELD_GET(S6SY792_ACTION, event[0]);
@@ -43,6 +43,13 @@ static void s6sy792_report(struct s6sy792 *ts, const u8 *event)
 	    !id || id > S6SY792_MAX_CONTACTS)
 		return;
 
+	/* The FIFO may contain a short press and release in one interrupt. */
+	if (*seen & BIT(id - 1)) {
+		input_mt_sync_frame(input);
+		input_sync(input);
+		*seen = 0;
+	}
+	*seen |= BIT(id - 1);
 	input_mt_slot(input, id - 1);
 	if (!input_mt_report_slot_state(input, MT_TOOL_FINGER, action != S6SY792_RELEASE))
 		return;
@@ -56,6 +63,7 @@ static void s6sy792_report(struct s6sy792 *ts, const u8 *event)
 static irqreturn_t s6sy792_irq(int irq, void *data)
 {
 	struct s6sy792 *ts = data;
+	unsigned long seen = 0;
 	u8 event[16];
 	int i, ret;
 
@@ -68,7 +76,7 @@ static irqreturn_t s6sy792_irq(int irq, void *data)
 		}
 		if (!event[0])
 			break;
-		s6sy792_report(ts, event);
+		s6sy792_report(ts, event, &seen);
 		if (!(event[8] & S6SY792_LEFT))
 			break;
 	}
