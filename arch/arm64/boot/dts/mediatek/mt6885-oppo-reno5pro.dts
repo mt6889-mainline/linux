@@ -217,6 +217,16 @@
 		regulators {
 			compatible = "mediatek,mt6360-regulator";
 
+			buck1 {
+				regulator-name = "vmdla";
+				regulator-always-on;
+			};
+
+			buck2 {
+				regulator-name = "vdram1";
+				regulator-always-on;
+			};
+
 			vtp: ldo2 {
 				regulator-name = "vtp";
 				regulator-min-microvolt = <3000000>;
@@ -228,6 +238,11 @@
 				regulator-min-microvolt = <1200000>;
 				regulator-max-microvolt = <3600000>;
 				regulator-boot-on;
+			};
+
+			ldo7 {
+				regulator-name = "vdram2";
+				regulator-always-on;
 			};
 		};
 	};
@@ -252,6 +267,33 @@
 
 &mfg1 {
 	domain-supply = <&mt6315_7_vbuck1>;
+};
+
+/* Firmware owns the core and memory supplies on this board. */
+&mt6359_vgpu11_buck_reg {
+	regulator-always-on;
+};
+
+&mt6359_vpu_buck_reg {
+	regulator-always-on;
+};
+
+/* Keep the firmware-managed PMIC reference and battery interface live. */
+&mt6359_vrf12_ldo_reg {
+	regulator-always-on;
+};
+
+&mt6359_vbif28_ldo_reg {
+	regulator-always-on;
+};
+
+/* The UFS PHY and I/O rails remain on across suspend to idle. */
+&mt6359_va09_ldo_reg {
+	regulator-always-on;
+};
+
+&mt6359_vufs_ldo_reg {
+	regulator-always-on;
 };
 
 &mt6359_vemc_ldo_reg {
@@ -445,6 +487,7 @@
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <256>;
+				regulator-always-on;
 			};
 		};
 	};
