@@ -232,6 +232,10 @@ static inline int panfrost_model_cmp(struct panfrost_device *pfdev, s32 id)
 {
 	s32 match_id = pfdev->features.id;
 
+	/* Some Valhall models include the architecture minor in the ID. */
+	if (match_id == id)
+		return 0;
+
 	if (match_id & 0xf000)
 		match_id &= 0xf00f;
 	return match_id - id;
