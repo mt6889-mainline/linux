@@ -243,6 +243,42 @@ static int read_value(const char *path, char *value, size_t size)
 	return 0;
 }
 
+static void check_cpufreq(int cpu)
+{
+	char path[96], governor[32], low[32], high[32], line[192], transitions[32];
+	char min[32], max[32], restored[32];
+	int failed;
+
+	snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpufreq/policy%d", cpu);
+	if (chdir(path))
+		return;
+	if (read_value("scaling_governor", governor, sizeof(governor)) ||
+	    read_value("cpuinfo_min_freq", min, sizeof(min)) ||
+	    read_value("cpuinfo_max_freq", max, sizeof(max)))
+		goto out;
+	if (TIMEOUT) {
+		failed = put("scaling_governor", "powersave") ||
+			 read_value("cpuinfo_cur_freq", low, sizeof(low)) ||
+			 put("scaling_governor", "performance") ||
+			 read_value("cpuinfo_cur_freq", high, sizeof(high));
+		if (put("scaling_governor", governor) ||
+		    read_value("scaling_governor", restored, sizeof(restored)) ||
+		    strcmp(governor, restored) || failed || strcmp(low, min) ||
+		    strcmp(high, max) || !strcmp(low, high)) {
+			put("/dev/kmsg", "CPH2201 CPUFreq transition failed\n");
+			goto out;
+		}
+	}
+	if (!read_value("stats/total_trans", transitions, sizeof(transitions))) {
+		snprintf(line, sizeof(line),
+			 "CPH2201 policy%d %s %s-%s kHz governor %s transitions %s\n",
+			 cpu, TIMEOUT ? "verified" : "range", min, max, governor, transitions);
+		put("/dev/kmsg", line);
+	}
+out:
+	chdir("/");
+}
+
 static void report_idle(void)
 {
 	char path[128], name[32], usage[32], rejected[32], line[160];
@@ -399,6 +435,10 @@ static void report_hardware(void)
 	report_driver("spmi-mtk");
 	report_rails();
 	report_idle();
+	check_cpufreq(0);
+	check_cpufreq(4);
+	report_class("thermal", "type");
+	report_class("thermal", "cdev0_trip_point");
 	report_driver("mt6360-regulator");
 	report_driver("mt6360-adc");
 	report_vbus();
