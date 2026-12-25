@@ -218,6 +218,48 @@
 				#power-domain-cells = <1>;
 				mediatek,infracfg = <&infracfg>;
 
+				mfg0: power-domain@MT6893_POWER_DOMAIN_MFG0 {
+					reg = <MT6893_POWER_DOMAIN_MFG0>;
+					clocks = <&topckgen CLK_TOP_MFG_SEL>;
+					clock-names = "mfg";
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
+
+					mfg1: power-domain@MT6893_POWER_DOMAIN_MFG1 {
+						reg = <MT6893_POWER_DOMAIN_MFG1>;
+						mediatek,infracfg = <&infracfg>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+						#power-domain-cells = <1>;
+
+						power-domain@MT6893_POWER_DOMAIN_MFG2 {
+							reg = <MT6893_POWER_DOMAIN_MFG2>;
+							#power-domain-cells = <0>;
+						};
+
+						power-domain@MT6893_POWER_DOMAIN_MFG3 {
+							reg = <MT6893_POWER_DOMAIN_MFG3>;
+							#power-domain-cells = <0>;
+						};
+
+						power-domain@MT6893_POWER_DOMAIN_MFG4 {
+							reg = <MT6893_POWER_DOMAIN_MFG4>;
+							#power-domain-cells = <0>;
+						};
+
+						power-domain@MT6893_POWER_DOMAIN_MFG5 {
+							reg = <MT6893_POWER_DOMAIN_MFG5>;
+							#power-domain-cells = <0>;
+						};
+
+						power-domain@MT6893_POWER_DOMAIN_MFG6 {
+							reg = <MT6893_POWER_DOMAIN_MFG6>;
+							#power-domain-cells = <0>;
+						};
+					};
+				};
+
 				power-domain@11 {
 					reg = <MT6893_POWER_DOMAIN_AUDIO>;
 					clocks = <&topckgen CLK_TOP_AUD_INTBUS_SEL>,
@@ -518,6 +560,30 @@
 			clock-names = "unipro", "mp";
 			#phy-cells = <0>;
 			status = "disabled";
+		};
+
+		gpu: gpu@13000000 {
+			compatible = "mediatek,mt6885-mali", "arm,mali-valhall-jm";
+			reg = <0 0x13000000 0 0x4000>;
+			interrupts = <GIC_SPI 364 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 363 IRQ_TYPE_LEVEL_HIGH>,
+				     <GIC_SPI 362 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "job", "mmu", "gpu";
+			clocks = <&mfgcfg>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_MFG2>,
+					<&spm MT6893_POWER_DOMAIN_MFG3>,
+					<&spm MT6893_POWER_DOMAIN_MFG4>,
+					<&spm MT6893_POWER_DOMAIN_MFG5>,
+					<&spm MT6893_POWER_DOMAIN_MFG6>;
+			power-domain-names = "core0", "core1", "core2", "core3", "core4";
+			status = "disabled";
+		};
+
+		mfgcfg: clock-controller@13fbf000 {
+			compatible = "mediatek,mt6885-mfgcfg";
+			reg = <0 0x13fbf000 0 0x1000>;
+			clocks = <&topckgen CLK_TOP_MFG_SEL>;
+			#clock-cells = <0>;
 		};
 
 		mmsys: syscon@14116000 {
