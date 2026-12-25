@@ -538,6 +538,13 @@ config TOUCHSCREEN_S6SY761
 	  To compile this driver as module, choose M here: the
 	  module will be called s6sy761.
 
+config TOUCHSCREEN_S6SY792
+	tristate "Samsung S6SY792 touchscreen"
+	depends on I2C && GPIOLIB
+	help
+	  Enable multitouch reporting on Samsung S6SY792 I2C controllers
+	  with a 16-byte event format. The module is called s6sy792.
+
 config TOUCHSCREEN_GUNZE
 	tristate "Gunze AHL-51S touchscreen"
 	select SERIO
