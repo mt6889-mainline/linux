@@ -23,6 +23,9 @@ properties:
           - mediatek,mt6873-spmi
           - mediatek,mt8195-spmi
       - items:
+          - const: mediatek,mt6885-spmi
+          - const: mediatek,mt6873-spmi
+      - items:
           - enum:
               - mediatek,mt8186-spmi
               - mediatek,mt8188-spmi
