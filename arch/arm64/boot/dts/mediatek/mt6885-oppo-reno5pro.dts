@@ -84,7 +84,7 @@
 &i2c5 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c5_pins>;
-	clock-frequency = <400000>;
+	clock-frequency = <3400000>;
 	mediatek,use-push-pull;
 	status = "okay";
 
