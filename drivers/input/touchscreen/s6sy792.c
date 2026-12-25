@@ -109,6 +109,7 @@ static int s6sy792_probe(struct i2c_client *client)
 	if (!ts)
 		return -ENOMEM;
 	ts->client = client;
+	i2c_set_clientdata(client, ts);
 	input = devm_input_allocate_device(dev);
 	if (!input)
 		return -ENOMEM;
@@ -163,6 +164,38 @@ static int s6sy792_probe(struct i2c_client *client)
 					 IRQF_ONESHOT, dev_name(dev), ts);
 }
 
+static int s6sy792_suspend(struct device *dev)
+{
+	struct s6sy792 *ts = dev_get_drvdata(dev);
+	struct i2c_client *client = ts->client;
+	int ret;
+
+	disable_irq(client->irq);
+	ret = i2c_smbus_write_byte(client, S6SY792_SENSE_OFF);
+	if (ret) {
+		enable_irq(client->irq);
+		return ret;
+	}
+	input_mt_drop_unused(ts->input);
+	input_mt_sync_frame(ts->input);
+	input_sync(ts->input);
+	return 0;
+}
+
+static int s6sy792_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	int ret;
+
+	ret = i2c_smbus_write_byte(client, S6SY792_CLEAR_FIFO);
+	if (!ret)
+		ret = i2c_smbus_write_byte(client, S6SY792_SENSE_ON);
+	enable_irq(client->irq);
+	return ret;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(s6sy792_pm, s6sy792_suspend, s6sy792_resume);
+
 static const struct of_device_id s6sy792_of_match[] = {
 	{ .compatible = "samsung,s6sy792" },
 	{ }
@@ -173,6 +206,7 @@ static struct i2c_driver s6sy792_driver = {
 	.driver = {
 		.name = "s6sy792",
 		.of_match_table = s6sy792_of_match,
+		.pm = pm_sleep_ptr(&s6sy792_pm),
 	},
 	.probe = s6sy792_probe,
 };
