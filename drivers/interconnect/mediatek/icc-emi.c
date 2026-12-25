@@ -101,6 +101,7 @@ int mtk_emi_icc_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	provider->dev = dev;
+	provider->get_bw = desc->get_bw;
 	provider->set = mtk_emi_icc_set;
 	provider->aggregate = mtk_emi_icc_aggregate;
 	provider->xlate = of_icc_xlate_onecell;
