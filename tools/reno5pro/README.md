@@ -99,8 +99,9 @@ phone binaries and generated images private.
 The OPPO 4.19 tree and Chopin Linux 7.3.3 at `db705ec9e` were used as
 references. The CPH2201 handoff check matched all 30 fixed reservations,
 DRAM ranges and initrd bounds. Linux saw 12 GiB of RAM and brought all
-eight CPUs online. The phone booted through LK four times. All four boots
-ran Bash, uname and dmesg successfully.
+eight CPUs online. Boot 17 ran Bash, uname and dmesg successfully and
+returned to LK after sending 30 console frames. The original Android boot
+partition was restored and verified against the saved SHA-256 digest.
 
 On the Samsung ANA6705, LK reports the start of the reserved framebuffer
 at `0x77110000` and leaves two 540-pixel overlays reading the third page
@@ -119,30 +120,31 @@ of `drivers/video/logo/logo_linux_clut224.ppm` is `0x642ef53e`. The font is
 Terminus 16 by 32. The VT displays kernel messages and the initramfs check
 result. Bash input is on USB serial.
 
-The timed display image tested on the phone had SHA-256
-`e45712057b22ebcfa1f08506c919c73f3f969f07e04d8ddd1289c5b655b045e6`.
-The untimed image has the same kernel and differs only in `/init` inside
-the ramdisk. It was checked offline. USB ACM enumerated on the Arch host,
-but the host account lacked permission to open `/dev/ttyACM0`, so interactive
-input remains unverified. The original boot partition was restored after
-testing and its SHA-256 matched the saved backup.
+## Boot 17 hardware checks
 
-```text
-[    0.008256] smp: Brought up 1 node, 8 CPUs
-[    0.035886] Console: switching to colour frame buffer device 67x75
-[    0.141779] reno5pro-lk 1400e000.display-refresh: DSI transfer complete, status 0x16, frame done 1
-[    0.230954] Linux 7.4.0-reno5pro CPUs 0-7
-[    0.235820] CPH2201 fb0: 8 Tux matches, first 642ef53e, 54109 lit VT pixels
-[    6.200485] Linux (none) 7.4.0-reno5pro #6 SMP PREEMPT_DYNAMIC Sat Dec 26 05:14:45 +08 2026 aarch64 Android
-[    6.208232] CPH2201 Bash/uname/dmesg status
-[    6.208241] 0
-[   51.267752] reno5pro-lk 1400e000.display-refresh: 5 console frames sent
-[   51.272540] reboot: Restarting system with command 'bootloader'
-```
+The timed image had SHA-256
+`959a07aee8242c387dc0d8fe9c2122005ca4720e19d5fc81cc1fc5678b3df4b0`.
+The untimed shell image was verified offline. USB ACM enumerated on the
+Arch host. Interactive USB input remains unverified.
+
+* A tap and both volume keys generated input events. The RTC, battery
+  gauge, USB voltage and thermal sensors returned readings.
+* UFS enumerated three logical units including the 256 GB user unit.
+  These checks do not mount filesystems or test writes.
+* Panfrost reported product 0x9080 with shader mask 0x660067. After
+  runtime suspend, the GPU timestamp advanced and a WRITE_VALUE job
+  wrote the expected pattern into a private buffer. Only the timed
+  image submits this job. Mesa rendering remains untested.
+* All eight cores entered their PSCI power-down states. Linux enabled
+  unused power domain shutdown. The clock driver reads the CPU and CCI
+  dividers set by LK. CPU, GPU and DRAM frequency scaling remain inactive.
+  Keep unused clocks and regulators on while supplies are incomplete.
+* The MT6885 and MT6359 sound card registered playback and capture with
+  238 controls. Speaker output and microphone capture remain untested.
 
 LK places the kernel at 0x40080000, which produces a nonfatal alignment
-warning. This target has no full DRM, storage, modem, Wi-Fi, battery or
-thermal management support. Use it for short, attended boot tests.
+warning. Charging and system suspend are incomplete. Use this target for
+short, attended tests.
 
 ## Collect a console after returning to Android
 
@@ -155,5 +157,9 @@ records. The extractor expects a complete 20 MiB snapshot.
 umask 077
 snapshot=$(mktemp .work/device/expdb.XXXXXXXX)
 adb -s "$(cat .work/device/serial)" exec-out su -c 'cat /dev/block/by-name/expdb' >"$snapshot"
-python3 "$T/extract-log.py" "$snapshot"
+python3 "$T/extract-log.py" "$snapshot" > "$snapshot.log"
+python3 "$T/check-boot.py" --require-input "$snapshot.log"
 ```
+
+For the full timed check, tap the screen and press both volume keys after
+hardware detection. Omit `--require-input` to skip missing manual events.
