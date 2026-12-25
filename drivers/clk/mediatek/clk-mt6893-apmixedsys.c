@@ -76,7 +76,7 @@ static const struct mtk_pll_data plls[] = {
 	    0, BIT(0), 32, 0x31c, 0x040, 0x00c, 0, 0x320),
 	PLL(CLK_APMIXED_APLL2, "apll2", 0x32c, 0x33c, 0,
 	    0, BIT(0), 32, 0x330, 0x044, 0x00c, 5, 0x334),
-	PLL(CLK_APMIXED_MPLL, "mpll", 0x32c, 0x39c, 0,
+	PLL(CLK_APMIXED_MPLL, "mpll", 0x390, 0x39c, 0,
 	    PLL_AO, BIT(0), 22, 0x394, 0, 0, 0, 0x394),
 	PLL(CLK_APMIXED_APUPLL, "apupll", 0x3a0, 0x3ac, 0,
 	    0, BIT(0), 22, 0x3a4, 0, 0, 0, 0x3a4),
