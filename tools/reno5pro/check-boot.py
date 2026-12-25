@@ -23,6 +23,16 @@ def check_boot(log, require_input):
     check('display', '8 Tux matches' in log and 'frame done 1' in log and
           found(r'[1-9]\d* console frames sent') and 'stopping refresh' not in log and
           'DSI refresh stopped' not in log)
+    check('CPU power-down on all cores', all(
+        found(rf'CPH2201 cpu{cpu} cpu-off-[lb] entries [1-9]\d* rejected \d+$')
+        for cpu in range(8)))
+    check('unused power domain shutdown enabled',
+          'PM: genpd: Disabling unused power domains' in log)
+    check('G77 identification', 'CPH2201 Panfrost product 0x9080 shader mask 0x660067' in log)
+    check('GPU runtime suspend', 'CPH2201 Panfrost runtime suspended' in log)
+    check('GPU timestamp', 'CPH2201 Panfrost buffer and timestamp passed' in log)
+    check('GPU job after suspend', found(r'CPH2201 Panfrost runtime suspended[\s\S]*'
+                                          r'CPH2201 Panfrost WRITE_VALUE passed$'))
     for driver, count in [('mt6360-regulator', 1), ('mt6360-adc', 1),
                           ('mtk-power-controller', 1), ('mtk-mmsys', 1),
                           ('mtk-dvfsrc', 1), ('emi-icc-mt6885', 1),
