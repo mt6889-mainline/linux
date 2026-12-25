@@ -2,8 +2,10 @@
 /* Refresh LK's dual-pipe, command-mode ANA6705 after console updates. */
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/vt_kern.h>
 #include <linux/workqueue.h>
 
@@ -41,8 +43,8 @@ struct lk_display {
 	void __iomem *mutex;
 	void __iomem *left;
 	void __iomem *right;
-	void __iomem *mmsys;
-	void __iomem *spm;
+	struct regmap *mmsys;
+	struct regmap *spm;
 	struct delayed_work refresh;
 	struct notifier_block vt;
 	bool stopped;
@@ -51,10 +53,16 @@ struct lk_display {
 
 static bool lk_powered(struct lk_display *d)
 {
-	return (readl(d->spm + SPM_PWR_STATUS) & DISP_POWER) &&
-	       (readl(d->spm + SPM_PWR_STATUS_2ND) & DISP_POWER) &&
-	       !(readl(d->mmsys + MM_CG0) & MM_PATH_GATES) &&
-	       !(readl(d->mmsys + MM_CG2) & BIT(0));
+	u32 val;
+
+	if (regmap_read(d->spm, SPM_PWR_STATUS, &val) || !(val & DISP_POWER))
+		return false;
+	if (regmap_read(d->spm, SPM_PWR_STATUS_2ND, &val) || !(val & DISP_POWER))
+		return false;
+	if (regmap_read(d->mmsys, MM_CG0, &val) || (val & MM_PATH_GATES))
+		return false;
+
+	return !regmap_read(d->mmsys, MM_CG2, &val) && !(val & BIT(0));
 }
 
 static bool lk_overlay(void __iomem *ovl, u32 addr)
@@ -144,11 +152,14 @@ static int lk_display_probe(struct platform_device *pdev)
 	d->mutex = devm_platform_ioremap_resource_byname(pdev, "mutex");
 	d->left = devm_platform_ioremap_resource_byname(pdev, "left");
 	d->right = devm_platform_ioremap_resource_byname(pdev, "right");
-	d->mmsys = devm_platform_ioremap_resource_byname(pdev, "mmsys");
-	d->spm = devm_platform_ioremap_resource_byname(pdev, "spm");
-	if (IS_ERR(d->dsi) || IS_ERR(d->mutex) || IS_ERR(d->left) ||
-	    IS_ERR(d->right) || IS_ERR(d->mmsys) || IS_ERR(d->spm))
+	if (IS_ERR(d->dsi) || IS_ERR(d->mutex) || IS_ERR(d->left) || IS_ERR(d->right))
 		return -ENODEV;
+	d->mmsys = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,mmsys");
+	if (IS_ERR(d->mmsys))
+		return dev_err_probe(dev, PTR_ERR(d->mmsys), "failed to get MMSYS\n");
+	d->spm = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,spm");
+	if (IS_ERR(d->spm))
+		return dev_err_probe(dev, PTR_ERR(d->spm), "failed to get SPM\n");
 	if (!lk_powered(d))
 		return dev_err_probe(dev, -ENODEV, "LK display power or clocks off\n");
 	dev_info(dev, "LK left %#x right %#x size %#x pitch %#x src %#x/%#x\n",

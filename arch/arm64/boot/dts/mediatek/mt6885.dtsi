@@ -168,6 +168,11 @@
 			interrupts = <GIC_SPI 212 IRQ_TYPE_LEVEL_HIGH>;
 		};
 
+		spm_syscon: syscon@10006000 {
+			compatible = "mediatek,mt6893-scpsys", "syscon", "simple-mfd";
+			reg = <0 0x10006000 0 0x1000>;
+		};
+
 		watchdog: watchdog@10007000 {
 			compatible = "mediatek,mt6589-wdt", "syscon", "simple-mfd";
 			reg = <0 0x10007000 0 0x1000>;
@@ -327,6 +332,12 @@
 			clock-names = "unipro", "mp";
 			#phy-cells = <0>;
 			status = "disabled";
+		};
+
+		mmsys: syscon@14116000 {
+			compatible = "mediatek,mt6893-mmsys", "syscon";
+			reg = <0 0x14116000 0 0x1000>;
+			#clock-cells = <1>;
 		};
 	};
 
