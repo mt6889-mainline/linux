@@ -670,8 +670,10 @@ static const struct mtk_mux top_mtk_muxes[] = {
 	/* CLK_CFG_5 */
 	MUX_GATE_CLR_SET_UPD(CLK_TOP_IPU_IF_SEL, "ipu_if_sel",
 			     ipu_if_parents, 0x060, 0x064, 0x068, 0, 4, 7, 0x04, 20),
-	MUX_GATE_CLR_SET_UPD(CLK_TOP_MFG_SEL, "mfg_sel",
-			     mfg_parents, 0x060, 0x064, 0x068, 8, 2, 15, 0x04, 21),
+	/* The rate notifier temporarily bypasses the selected PLL via clk26m. */
+	MUX_GATE_CLR_SET_UPD_FLAGS(CLK_TOP_MFG_SEL, "mfg_sel", mfg_parents,
+				   0x060, 0x064, 0x068, 8, 2, 15, 0x04, 21,
+				   CLK_SET_RATE_PARENT | CLK_SET_RATE_NO_REPARENT),
 	MUX_GATE_CLR_SET_UPD(CLK_TOP_CAMTG_SEL, "camtg_sel",
 			     camtg_parents, 0x060, 0x064, 0x068, 16, 3, 23, 0x04, 22),
 	MUX_GATE_CLR_SET_UPD(CLK_TOP_CAMTG2_SEL, "camtg2_sel",
