@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+set -euo pipefail
+source "$(dirname "$0")/env.sh"
+cd "$ROOT"
+LC_ALL=C python3 linux-7.4/tools/reno5pro/phone-tools.py
+r=$(mktemp -d "$ROOT/.work/ramdisk.XXXXXXXX")
+trap 'rm -rf -- "$r"' EXIT
+chmod 0755 "$r"
+mkdir -p "$r"/{proc,dev,sys,run,etc/terminfo/v}
+cp -a .work/phone-tools/{system,bin} "$r/"
+cp /usr/share/terminfo/v/vt100 "$r/etc/terminfo/v/"
+mkdir -p "$r/linkerconfig"
+cat >"$r/linkerconfig/ld.config.txt" <<'END'
+dir.ram = /bin
+[ram]
+namespace.default.isolated = false
+namespace.default.search.paths = /system/lib64
+END
+clang/bin/clang --target=aarch64-linux-gnu -fuse-ld=lld -Os -static -nostdlib -nostdinc \
+    -fno-stack-protector -fno-asynchronous-unwind-tables -ffreestanding -Wall \
+    -isystem linux-7.4/tools/include/nolibc -isystem .work/kernel/usr/include \
+    -DTIMEOUT="$1" -o "$r/init" linux-7.4/tools/reno5pro/init.c
+(
+    cd "$r"
+    find . -print0 | sort -z | cpio --quiet --null -o --format=newc --owner=0:0 | gzip -n -9
+) >"$2"

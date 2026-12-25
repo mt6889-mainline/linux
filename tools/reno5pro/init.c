@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM-only PID 1. No block device is opened. */
+#include <nolibc.h>
+#include <asm/termbits.h>
+#include <linux/input.h>
+
+static char *env[] = {
+	"PATH=/bin", "HOME=/", "TERM=vt100", "LD_LIBRARY_PATH=/system/lib64",
+	"TERMINFO=/etc/terminfo", "TMPDIR=/run", "PS1=reno5pro# ", "HISTFILE=/dev/null", NULL
+};
+
+static int put(const char *path, const char *s)
+{
+	int fd = open(path, O_WRONLY);
+	int len = strlen(s), ret;
+
+	if (fd < 0)
+		return -1;
+	ret = write(fd, s, len);
+	close(fd);
+	return ret == len ? 0 : -1;
+}
+
+static int gadget(const char *product, const char *status)
+{
+	struct dirent ent, *result;
+	DIR *dir;
+
+	if (mount("configfs", "/sys/kernel/config", "configfs", 0, NULL) ||
+	    chdir("/sys/kernel/config/usb_gadget") || mkdir("reno", 0755) ||
+	    chdir("reno") || put("idVendor", "0x0525") || put("idProduct", "0xa4a7") ||
+	    mkdir("strings/0x409", 0755) || put("strings/0x409/manufacturer", status) ||
+	    put("strings/0x409/product", product) || put("strings/0x409/serialnumber", "CPH2201") ||
+	    mkdir("configs/c.1", 0755) || mkdir("functions/acm.usb0", 0755) ||
+	    symlink("/sys/kernel/config/usb_gadget/reno/functions/acm.usb0",
+		    "configs/c.1/acm.usb0"))
+		return -1;
+	for (int i = 0; i < 100; i++) {
+		dir = opendir("/sys/class/udc");
+		if (dir) {
+			while (!readdir_r(dir, &ent, &result) && result) {
+				if (ent.d_name[0] != '.' && !put("UDC", ent.d_name)) {
+					closedir(dir);
+					return 0;
+				}
+			}
+			closedir(dir);
+		}
+		msleep(100);
+	}
+	return -1;
+}
+
+static int run_shell(void)
+{
+	char *const args[] = { "bash", "--noprofile", "--norc", "-i", NULL };
+	struct termios t;
+	int fd;
+
+	setsid();
+	fd = open("/dev/ttyGS0", O_RDWR | O_NOCTTY);
+	if (fd < 0)
+		return 1;
+	ioctl(fd, TIOCSCTTY, 0);
+	if (!ioctl(fd, TCGETS, &t)) {
+		t.c_iflag = ICRNL;
+		t.c_oflag = OPOST | ONLCR;
+		t.c_lflag = ISIG | ICANON | ECHO | ECHOE | ECHOK;
+		ioctl(fd, TCSETS, &t);
+	}
+	for (int i = 0; i < 3; i++)
+		dup2(fd, i);
+	if (fd > 2)
+		close(fd);
+	puts("CPH2201 RAM console. Try uname -a and dmesg. Exit returns to LK.");
+	execve("/bin/bash", args, env);
+	return 127;
+}
+
+/* FNV-1a over each 80x80 ARGB logo, followed by a sample of the VT. */
+static void check_display(void)
+{
+	unsigned int line[1088], hash[8], ink = 0, logos = 0;
+	int fd = open("/dev/fb0", O_RDONLY);
+	char report[128];
+
+	if (fd < 0)
+		return;
+	for (int i = 0; i < 8; i++)
+		hash[i] = 2166136261U;
+	for (int y = 0; y < 480; y++) {
+		if (read(fd, line, sizeof(line)) != sizeof(line)) {
+			close(fd);
+			return;
+		}
+		if (y < 80) {
+			for (int i = 0; i < 8; i++)
+				for (int x = 0; x < 80; x++)
+					hash[i] = (hash[i] ^ line[88 * i + x]) * 16777619U;
+		} else if (y >= 96) {
+			for (int x = 0; x < 1072; x++)
+				ink += !!(line[x] & 0xffffff);
+		}
+	}
+	close(fd);
+	for (int i = 0; i < 8; i++)
+		logos += hash[i] == 0x642ef53eU;
+	snprintf(report, sizeof(report),
+		 "CPH2201 fb0: %u Tux matches, first %x, %u lit VT pixels\n",
+		 logos, hash[0], ink);
+	put("/dev/kmsg", report);
+}
+
+/* Read sysfs only. Block devices and filesystems stay untouched. */
+static void report_class(const char *class, const char *attr)
+{
+	struct dirent ent, *result;
+	char path[384], value[80], line[192];
+	DIR *dir;
+	int fd, n;
+
+	snprintf(path, sizeof(path), "/sys/class/%s", class);
+	dir = opendir(path);
+	if (!dir)
+		return;
+	while (!readdir_r(dir, &ent, &result) && result) {
+		if (ent.d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/%s/%s/%s", class, ent.d_name, attr);
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			continue;
+		n = read(fd, value, sizeof(value) - 1);
+		close(fd);
+		if (n <= 0)
+			continue;
+		value[n] = 0;
+		snprintf(line, sizeof(line), "CPH2201 %s/%s %s", ent.d_name, attr, value);
+		put("/dev/kmsg", line);
+	}
+	closedir(dir);
+}
+
+static void report_hardware(void)
+{
+	report_class("rtc", "date");
+	report_class("input", "name");
+	report_class("power_supply", "capacity");
+	report_class("power_supply", "voltage_now");
+	report_class("power_supply", "temp");
+	report_class("thermal", "temp");
+	report_class("block", "device/model");
+	report_class("i2c-adapter", "name");
+}
+
+/* Report only the first press of each kind during a timed test. */
+static void check_input(void)
+{
+	static int fds[8], seen;
+	static int opened;
+	struct input_event ev;
+	char path[32];
+
+	for (int i = 0; i < 8; i++) {
+		if (!opened) {
+			snprintf(path, sizeof(path), "/dev/input/event%d", i);
+			fds[i] = open(path, O_RDONLY | O_NONBLOCK);
+		}
+		if (fds[i] < 0)
+			continue;
+		for (int n = 0; n < 256 && read(fds[i], &ev, sizeof(ev)) == sizeof(ev); n++) {
+			if (ev.type != EV_KEY || ev.value != 1)
+				continue;
+			if (ev.code == BTN_TOUCH && !(seen & 1)) {
+				put("/dev/kmsg", "CPH2201 touch press received\n");
+				seen |= 1;
+			} else if (ev.code == KEY_VOLUMEUP && !(seen & 2)) {
+				put("/dev/kmsg", "CPH2201 volume up received\n");
+				seen |= 2;
+			} else if (ev.code == KEY_VOLUMEDOWN && !(seen & 4)) {
+				put("/dev/kmsg", "CPH2201 volume down received\n");
+				seen |= 4;
+			}
+		}
+	}
+	opened = 1;
+}
+
+int main(void)
+{
+	struct utsname u;
+	char product[120], cpus[32] = "?";
+	int fd, status = -1, n, ret;
+	pid_t pid;
+
+	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
+	mount("proc", "/proc", "proc", 0, NULL);
+	mount("sysfs", "/sys", "sysfs", 0, NULL);
+	fd = open("/dev/kmsg", O_WRONLY);
+	if (fd >= 0) {
+		dup2(fd, 1);
+		dup2(fd, 2);
+	}
+	uname(&u);
+	fd = open("/sys/devices/system/cpu/online", O_RDONLY);
+	if (fd >= 0) {
+		n = read(fd, cpus, sizeof(cpus) - 1);
+		if (n > 0)
+			cpus[n - (cpus[n-1] == '\n')] = 0;
+		close(fd);
+	}
+	snprintf(product, sizeof(product), "Linux %s CPUs %s", u.release, cpus);
+	printf("CPH2201 initramfs PID 1: %s\n", product);
+	put("/dev/tty1", "\n\033[1;36mOPPO Reno5 Pro 5G   |   RAM console\033[0m\n");
+	put("/dev/tty1", product);
+	put("/dev/tty1", "\n");
+	check_display();
+	pid = fork();
+	if (!pid) {
+		char *const args[] = {
+			"bash", "--norc", "-c", "uname -a && dmesg >/dev/null", NULL
+		};
+
+		execve("/bin/bash", args, env);
+		return 127;
+	}
+	if (pid > 0)
+		waitpid(pid, &status, 0);
+	printf("CPH2201 Bash/uname/dmesg status %d\n", status);
+	if (!status)
+		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
+	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
+	chdir("/");
+	if (!ret) {
+		if (TIMEOUT)
+			put("/dev/tty1", "Tap screen and press each volume key once.\n");
+		pid = fork();
+		if (!pid)
+			return run_shell();
+		for (int i = 0; pid > 0 && (!TIMEOUT || i < TIMEOUT * 10); i++) {
+			if (TIMEOUT)
+				check_input();
+			if (i == 30)
+				report_hardware();
+			if (waitpid(-1, &status, WNOHANG) == pid) {
+				if (status)
+					sleep(10);
+				break;
+			}
+			msleep(100);
+		}
+	} else {
+		printf("CPH2201 USB setup failed, errno %d\n", errno);
+		sleep(3);
+		report_hardware();
+		sleep(2);
+	}
+	puts("CPH2201 requesting LK bootloader");
+	_sys_reboot(LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+		    LINUX_REBOOT_CMD_RESTART2, "bootloader");
+	for (;;)
+		sleep(10);
+}
