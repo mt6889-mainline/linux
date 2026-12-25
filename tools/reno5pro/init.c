@@ -692,6 +692,13 @@ int main(void)
 				check_input();
 			if (i == 30)
 				report_hardware();
+			if (TIMEOUT && i == 310) {
+				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
+				check_gpu();
+				report_rails();
+				report_class("block", "device/model");
+				report_class("power_supply", "voltage_now");
+			}
 			if (TIMEOUT && !(i % 50)) {
 				snprintf(line, sizeof(line),
 					 "Linux running. Returning to fastboot in %d seconds.\n",
