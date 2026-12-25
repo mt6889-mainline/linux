@@ -136,7 +136,7 @@
 		pins {
 			pinmux = <(MTK_PIN_NO(204) | 1)>, <(MTK_PIN_NO(205) | 1)>;
 			input-enable;
-			bias-disable;
+			bias-pull-up;
 		};
 	};
 
@@ -144,7 +144,7 @@
 		pins {
 			pinmux = <(MTK_PIN_NO(202) | 1)>, <(MTK_PIN_NO(203) | 1)>;
 			input-enable;
-			bias-disable;
+			bias-pull-up;
 		};
 	};
 
