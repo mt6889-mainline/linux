@@ -55,6 +55,8 @@
 #include <asm/xen/hypervisor.h>
 #include <asm/mmu_context.h>
 
+#include "reno5pro.h"
+
 static int num_standard_resources;
 static struct resource *standard_resources;
 
@@ -173,8 +175,10 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 	void *dt_virt = fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL);
 	const char *name;
 
-	if (dt_virt)
+	if (dt_virt) {
 		memblock_reserve(dt_phys, size);
+		reno5pro_fixup_fdt(dt_virt);
+	}
 
 	/*
 	 * dt_virt is a fixmap address, hence __pa(dt_virt) can't be used.

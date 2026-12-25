@@ -197,6 +197,17 @@ config ARCH_MEDIATEK
 	  This enables support for MediaTek MT27xx, MT65xx, MT76xx
 	  & MT81xx ARMv8 SoCs
 
+config MTK_RENO5PRO_LK
+	bool "OPPO Reno5 Pro CPH2201 LK handoff"
+	depends on ARCH_MEDIATEK
+	select MFD_SYSCON
+	help
+	  Embed the Reno5 Pro board tree for LK firmware that requires
+	  a vendor device tree and Android overlays in the boot image.
+	  Import memory reservations and initrd bounds from LK and enable
+	  the RAM log console. Only use this option for
+	  dedicated CPH2201 images as LK identifies only the SoC family.
+
 config ARCH_MESON
 	bool "Amlogic Platforms"
 	help
