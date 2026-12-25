@@ -469,6 +469,13 @@ config COMMON_CLK_MT7988
 	  This driver supports MediaTek MT7988 basic clocks and clocks
 	  required for various periperals found on this SoC.
 
+config COMMON_CLK_MT6893
+	tristate "Clock support for MediaTek MT6893 and MT6885"
+	select COMMON_CLK_MEDIATEK
+	help
+	  Enable the PLLs, top clock generator, infrastructure gates and
+	  resets, and I2C wrapper clocks on MT6893 and MT6885.
+
 config COMMON_CLK_MT8135
 	tristate "Clock driver for MediaTek MT8135"
 	depends on (ARCH_MEDIATEK && ARM) || COMPILE_TEST
