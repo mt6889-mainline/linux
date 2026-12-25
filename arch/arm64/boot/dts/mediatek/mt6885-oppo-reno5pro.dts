@@ -17,6 +17,39 @@
 		i2c7 = &i2c7;
 	};
 
+	/* LK programs the PLLs. Both divider settings use the boot voltage. */
+	little_opps: opp-table-little {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-895499573 {
+			opp-hz = /bits/ 64 <895499573>;
+			clock-latency-ns = <100000>;
+			opp-suspend;
+		};
+
+		opp-1790999146 {
+			opp-hz = /bits/ 64 <1790999146>;
+			clock-latency-ns = <100000>;
+		};
+	};
+
+	big_opps: opp-table-big {
+		compatible = "operating-points-v2";
+		opp-shared;
+
+		opp-364999954 {
+			opp-hz = /bits/ 64 <364999954>;
+			clock-latency-ns = <100000>;
+			opp-suspend;
+		};
+
+		opp-729999909 {
+			opp-hz = /bits/ 64 <729999909>;
+			clock-latency-ns = <100000>;
+		};
+	};
+
 	gpio-keys {
 		compatible = "gpio-keys";
 
@@ -80,6 +113,38 @@
 		pinctrl-8 = <&aud_dat_miso_ch34_off>;
 		pinctrl-9 = <&aud_dat_miso_ch34_on>;
 	};
+};
+
+&cpu0 {
+	operating-points-v2 = <&little_opps>;
+};
+
+&cpu1 {
+	operating-points-v2 = <&little_opps>;
+};
+
+&cpu2 {
+	operating-points-v2 = <&little_opps>;
+};
+
+&cpu3 {
+	operating-points-v2 = <&little_opps>;
+};
+
+&cpu4 {
+	operating-points-v2 = <&big_opps>;
+};
+
+&cpu5 {
+	operating-points-v2 = <&big_opps>;
+};
+
+&cpu6 {
+	operating-points-v2 = <&big_opps>;
+};
+
+&cpu7 {
+	operating-points-v2 = <&big_opps>;
 };
 
 &gpu {
