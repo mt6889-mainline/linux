@@ -229,9 +229,11 @@ static void check_input(void)
 				seen |= 1;
 			} else if (ev.code == KEY_VOLUMEUP && !(seen & 2)) {
 				put("/dev/kmsg", "CPH2201 volume up received\n");
+				put("/dev/tty1", "Volume up detected.\n");
 				seen |= 2;
 			} else if (ev.code == KEY_VOLUMEDOWN && !(seen & 4)) {
 				put("/dev/kmsg", "CPH2201 volume down received\n");
+				put("/dev/tty1", "Volume down detected.\n");
 				seen |= 4;
 			}
 		}
@@ -287,6 +289,7 @@ int main(void)
 	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
 	chdir("/");
 	if (!ret) {
+		put("/dev/tty1", "USB serial ready. Open the ACM port on the host for Bash.\n");
 		if (TIMEOUT)
 			put("/dev/tty1", "Tap screen and press each volume key once.\n");
 		pid = fork();
@@ -297,6 +300,14 @@ int main(void)
 				check_input();
 			if (i == 30)
 				report_hardware();
+			if (TIMEOUT && !(i % 50)) {
+				snprintf(line, sizeof(line),
+					 "Linux running. Returning to fastboot in %d seconds.\n",
+					 TIMEOUT - i / 10);
+				put("/dev/tty1", line);
+			} else if (!TIMEOUT && i == 350) {
+				put("/dev/tty1", "USB Bash ready. Type exit to return to fastboot.\n");
+			}
 			if (waitpid(-1, &status, WNOHANG) == pid) {
 				if (status)
 					sleep(10);
