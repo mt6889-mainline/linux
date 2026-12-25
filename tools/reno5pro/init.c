@@ -165,6 +165,38 @@ static void report_driver(const char *driver)
 	closedir(dir);
 }
 
+static void report_vbus(void)
+{
+	char path[96], value[64], line[96];
+	int fd, n;
+
+	for (int i = 0; i < 16; i++) {
+		snprintf(path, sizeof(path), "/sys/bus/iio/devices/iio:device%d/name", i);
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			continue;
+		n = read(fd, value, sizeof(value) - 1);
+		close(fd);
+		if (n < 10 || memcmp(value, "mt6360-adc", 10))
+			continue;
+		snprintf(path, sizeof(path),
+			 "/sys/bus/iio/devices/iio:device%d/in_voltage1_raw", i);
+		fd = open(path, O_RDONLY);
+		if (fd < 0)
+			return;
+		n = read(fd, value, sizeof(value) - 1);
+		close(fd);
+		if (n <= 0)
+			return;
+		value[n] = 0;
+		/* MT6360 VBUSDIV5 has a 6250 uV step. */
+		snprintf(line, sizeof(line), "CPH2201 MT6360 VBUS %d mV\n",
+			 atoi(value) * 6250 / 1000);
+		put("/dev/kmsg", line);
+		return;
+	}
+}
+
 static void check_mixer(void)
 {
 	struct snd_ctl_elem_list elems = { 0 };
@@ -199,6 +231,7 @@ static void report_hardware(void)
 {
 	report_driver("mt6360-regulator");
 	report_driver("mt6360-adc");
+	report_vbus();
 	report_driver("mt6885-mt6359");
 	report_driver("mtk-power-controller");
 	report_driver("mtk-mmsys");
