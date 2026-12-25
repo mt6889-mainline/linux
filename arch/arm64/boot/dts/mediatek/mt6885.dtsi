@@ -3,6 +3,7 @@
 #include <dt-bindings/reset/mediatek,mt6893-resets.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
 #include <dt-bindings/phy/phy.h>
+#include <dt-bindings/power/mediatek,mt6893-power.h>
 #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
 
 / {
@@ -171,6 +172,23 @@
 		spm_syscon: syscon@10006000 {
 			compatible = "mediatek,mt6893-scpsys", "syscon", "simple-mfd";
 			reg = <0 0x10006000 0 0x1000>;
+
+			spm: power-controller {
+				compatible = "mediatek,mt6893-power-controller";
+				#address-cells = <1>;
+				#size-cells = <0>;
+				#power-domain-cells = <1>;
+				mediatek,infracfg = <&infracfg>;
+
+				power-domain@11 {
+					reg = <MT6893_POWER_DOMAIN_AUDIO>;
+					clocks = <&topckgen CLK_TOP_AUD_INTBUS_SEL>,
+						 <&infracfg CLK_INFRA_AO_AUDIO_26M_BCLK>,
+						 <&infracfg CLK_INFRA_AO_AUDIO>;
+					clock-names = "audio", "audio1", "audio2";
+					#power-domain-cells = <0>;
+				};
+			};
 		};
 
 		watchdog: watchdog@10007000 {
