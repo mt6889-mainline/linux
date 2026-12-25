@@ -4,22 +4,39 @@
 $id: http://devicetree.org/schemas/input/touchscreen/samsung,s6sy761.yaml#
 $schema: http://devicetree.org/meta-schemas/core.yaml#
 
-title: Samsung S6SY761 touchscreen controller
+title: Samsung S6SY761 and S6SY792 touchscreen controllers
 
 maintainers:
   - Andi Shyti <andi.shyti@kernel.org>
 
 allOf:
   - $ref: touchscreen.yaml#
+  - if:
+      properties:
+        compatible:
+          const: samsung,s6sy792
+    then:
+      required:
+        - reset-gpios
+        - touchscreen-size-x
+        - touchscreen-size-y
+    else:
+      properties:
+        reset-gpios: false
 
 properties:
   compatible:
-    const: samsung,s6sy761
+    enum:
+      - samsung,s6sy761
+      - samsung,s6sy792
 
   reg:
     maxItems: 1
 
   interrupts:
+    maxItems: 1
+
+  reset-gpios:
     maxItems: 1
 
   avdd-supply: true
