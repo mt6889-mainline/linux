@@ -42,7 +42,7 @@ static int panfrost_devfreq_target(struct device *dev, unsigned long *freq,
 
 	err = dev_pm_opp_set_rate(dev, *freq);
 	if (!err)
-		pfdev->pfdevfreq.current_frequency = *freq;
+		pfdev->pfdevfreq.current_frequency = clk_get_rate(pfdev->clock);
 
 	return err;
 }
@@ -177,7 +177,7 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	 * chance by the time someone opens the device's fdinfo file, current
 	 * frequency hasn't been updated yet, so let's just do an early set.
 	 */
-	pfdevfreq->current_frequency = cur_freq;
+	pfdevfreq->current_frequency = clk_get_rate(pfdev->clock);
 
 	/*
 	 * Set the recommend OPP this will enable and configure the regulator
