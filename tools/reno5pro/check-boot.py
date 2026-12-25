@@ -26,6 +26,15 @@ def check_boot(log, require_input):
     check('CPU power-down on all cores', all(
         found(rf'CPH2201 cpu{cpu} cpu-off-[lb] entries [1-9]\d* rejected \d+$')
         for cpu in range(8)))
+    for cpu in (0, 4):
+        match = re.search(rf'CPH2201 policy{cpu} verified (\d+)-(\d+) kHz '
+                          r'governor schedutil transitions ([1-9]\d*)$', log, re.MULTILINE)
+        check(f'CPU{cpu} cluster clock transitions', match is not None and
+              0 < int(match[1]) < int(match[2]) and int(match[3]) >= 2)
+        check(f'CPU{cpu} cluster cooling device', f'/type cpufreq-cpu{cpu}' in log)
+    sensors = set(re.findall(r'CPH2201 thermal_zone(\d+)/type (?:little|big)-cpu[0-3]-thermal', log))
+    bound = set(re.findall(r'CPH2201 thermal_zone(\d+)/cdev0_trip_point 0$', log, re.MULTILINE))
+    check('CPU thermal maps', len(sensors) == 8 and sensors <= bound)
     check('unused power domain shutdown enabled',
           'PM: genpd: Disabling unused power domains' in log)
     check('G77 identification', 'CPH2201 Panfrost product 0x9080 shader mask 0x660067' in log)
