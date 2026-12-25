@@ -355,6 +355,28 @@
 			status = "disabled";
 		};
 
+		gce_d: mailbox@10228000 {
+			compatible = "mediatek,mt6885-gce";
+			reg = <0 0x10228000 0 0x4000>;
+			interrupts = <GIC_SPI 203 IRQ_TYPE_LEVEL_HIGH>;
+			#mbox-cells = <2>;
+			clocks = <&infracfg CLK_INFRA_AO_GCE>,
+				 <&infracfg CLK_INFRA_AO_GCE_26M>;
+			clock-names = "gce", "gce-timer";
+			status = "disabled";
+		};
+
+		gce_m: mailbox@10318000 {
+			compatible = "mediatek,mt6885-gce";
+			reg = <0 0x10318000 0 0x4000>;
+			interrupts = <GIC_SPI 205 IRQ_TYPE_LEVEL_HIGH>;
+			#mbox-cells = <2>;
+			clocks = <&infracfg CLK_INFRA_AO_GCE2>,
+				 <&infracfg CLK_INFRA_AO_GCE_26M>;
+			clock-names = "gce", "gce-timer";
+			status = "disabled";
+		};
+
 		imp_c: clock-controller@11008000 {
 			compatible = "mediatek,mt6893-imp-iic-wrap-c";
 			reg = <0 0x11008000 0 0x1000>;
