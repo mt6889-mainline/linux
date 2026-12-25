@@ -186,6 +186,8 @@ static void report_hardware(void)
 	report_driver("mt6885-mt6359");
 	report_driver("mtk-power-controller");
 	report_driver("mtk-mmsys");
+	report_driver("mtk-dvfsrc");
+	report_driver("emi-icc-mt6885");
 	report_driver("clk-mt6893-mm");
 	report_driver("mtk-smi-common");
 	report_driver("mtk-smi-larb");
@@ -223,6 +225,7 @@ static void check_input(void)
 				continue;
 			if (ev.code == BTN_TOUCH && !(seen & 1)) {
 				put("/dev/kmsg", "CPH2201 touch press received\n");
+				put("/dev/tty1", "Touch detected.\n");
 				seen |= 1;
 			} else if (ev.code == KEY_VOLUMEUP && !(seen & 2)) {
 				put("/dev/kmsg", "CPH2201 volume up received\n");
