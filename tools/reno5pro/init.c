@@ -3,6 +3,7 @@
 #include <nolibc.h>
 #include <asm/termbits.h>
 #include <linux/input.h>
+#include <sound/asound.h>
 
 static char *env[] = {
 	"PATH=/bin", "HOME=/", "TERM=vt100", "LD_LIBRARY_PATH=/system/lib64",
@@ -164,6 +165,21 @@ static void report_driver(const char *driver)
 	closedir(dir);
 }
 
+static void check_mixer(void)
+{
+	struct snd_ctl_elem_list elems = { 0 };
+	char msg[96];
+	int fd = open("/dev/snd/controlC0", O_RDONLY);
+
+	if (fd < 0)
+		return;
+	if (!ioctl(fd, SNDRV_CTL_IOCTL_ELEM_LIST, &elems)) {
+		snprintf(msg, sizeof(msg), "CPH2201 ALSA controlC0: %u controls\n", elems.count);
+		put("/dev/kmsg", msg);
+	}
+	close(fd);
+}
+
 static void report_pcm(void)
 {
 	char text[256];
@@ -195,6 +211,7 @@ static void report_hardware(void)
 	report_driver("mt8192-audio");
 	report_class("sound", "id");
 	report_pcm();
+	check_mixer();
 	report_class("rtc", "date");
 	report_class("input", "name");
 	report_class("power_supply", "capacity");
