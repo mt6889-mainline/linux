@@ -56,6 +56,7 @@ static void  fb_set_logo_truepalette(struct fb_info *info,
 	};
 	unsigned char redmask, greenmask, bluemask;
 	int redshift, greenshift, blueshift;
+	u32 alpha = 0;
 	int i;
 	const unsigned char *clut = logo->clut;
 
@@ -71,8 +72,13 @@ static void  fb_set_logo_truepalette(struct fb_info *info,
 	greenshift = info->var.green.offset - (8 - info->var.green.length);
 	blueshift  = info->var.blue.offset  - (8 - info->var.blue.length);
 
+	/* Keep the logo opaque on scanout layers that blend pixel alpha. */
+	if (info->var.transp.length && info->var.transp.length <= 32 &&
+	    info->var.transp.offset < 32)
+		alpha = (~0U >> (32 - info->var.transp.length)) << info->var.transp.offset;
+
 	for (i = 0; i < logo->clutsize; i++) {
-		palette[i+32] = (safe_shift((clut[0] & redmask), redshift) |
+		palette[i+32] = alpha | (safe_shift((clut[0] & redmask), redshift) |
 				 safe_shift((clut[1] & greenmask), greenshift) |
 				 safe_shift((clut[2] & bluemask), blueshift));
 		clut += 3;
