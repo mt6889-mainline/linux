@@ -200,6 +200,10 @@
 	operating-points-v2 = <&big_opps>;
 };
 
+&gce_d {
+	status = "okay";
+};
+
 &gpu {
 	operating-points-v2 = <&gpu_opps>;
 	status = "okay";
@@ -571,6 +575,7 @@
 		      <0 0x14001000 0 0x1000>,
 		      <0 0x14101000 0 0x1000>;
 		reg-names = "dsi", "mutex", "left", "right";
+		mboxes = <&gce_d 0 4>;
 		panel-supply = <&vmc>;
 		mediatek,mmsys = <&mmsys>;
 		mediatek,spm = <&spm_syscon>;
