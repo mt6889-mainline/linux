@@ -349,6 +349,7 @@ static void check_gpu_job(int fd, const struct drm_panfrost_create_bo *bo)
 		goto fail;
 
 	/* A single 64-bit job and a separate result in the same private BO. */
+	job[0] = 0;
 	job[4] = (1U << 16) | (2U << 1) | 1U;
 	job[8] = dst;
 	job[9] = dst >> 32;
@@ -375,6 +376,40 @@ unmap:
 fail:
 	snprintf(line, sizeof(line), "CPH2201 Panfrost job failed errno %d\n", errno);
 	put("/dev/kmsg", line);
+}
+
+static void check_gpu_rates(int fd, const struct drm_panfrost_create_bo *bo)
+{
+	const char *governors[] = { "performance", "powersave" };
+	char path[64], governor[48], power[16], freq[32], info[2048], line[160];
+	const char *clock;
+
+	if (chdir("/sys/class/devfreq/13000000.gpu"))
+		return;
+	if (read_value("governor", governor, sizeof(governor)) ||
+	    read_value("device/power/control", power, sizeof(power)) ||
+	    put("device/power/control", "on"))
+		goto out;
+	snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
+	for (int i = 0; i < 2; i++) {
+		if (put("governor", governors[i]) || read_value("cur_freq", freq, sizeof(freq)))
+			break;
+		check_gpu_job(fd, bo);
+		if (read_value(path, info, sizeof(info)))
+			break;
+		clock = strstr(info, "drm-curfreq-");
+		if (!clock || !(clock = strchr(clock, '\t')))
+			break;
+		snprintf(line, sizeof(line), "CPH2201 GPU %s target %s Hz clock %lu Hz\n",
+			 governors[i], freq, strtoul(clock + 1, NULL, 10));
+		put("/dev/kmsg", line);
+	}
+	if (put("governor", governor))
+		put("/dev/kmsg", "CPH2201 GPU governor restore failed\n");
+	if (put("device/power/control", power))
+		put("/dev/kmsg", "CPH2201 GPU runtime PM restore failed\n");
+out:
+	chdir("/");
 }
 
 static void check_gpu(void)
@@ -415,8 +450,10 @@ static void check_gpu(void)
 		put("/dev/kmsg", "CPH2201 Panfrost buffer and timestamp passed\n");
 	else
 		put("/dev/kmsg", "CPH2201 Panfrost timestamp stalled\n");
-	if (TIMEOUT)
+	if (TIMEOUT) {
 		check_gpu_job(fd, &bo);
+		check_gpu_rates(fd, &bo);
+	}
 	goto out;
 fail:
 	snprintf(line, sizeof(line), "CPH2201 Panfrost ioctl failed errno %d\n", errno);
