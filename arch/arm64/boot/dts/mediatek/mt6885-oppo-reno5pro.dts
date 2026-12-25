@@ -104,6 +104,8 @@
 				 <&mmsys CLK_MM_DISP_COLOR1>,
 				 <&mmsys CLK_MM_DISP_CCORR0>,
 				 <&mmsys CLK_MM_DISP_CCORR1>,
+				 <&mmsys CLK_MM_MDP_AAL4>,
+				 <&mmsys CLK_MM_MDP_AAL5>,
 				 <&mmsys CLK_MM_DISP_AAL0>,
 				 <&mmsys CLK_MM_DISP_AAL1>,
 				 <&mmsys CLK_MM_DISP_GAMMA0>,
