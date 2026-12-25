@@ -56,6 +56,9 @@
 #define DVFSRC_POLL_TIMEOUT_US		1000
 #define STARTUP_TIME_US			1
 
+#define MT6885_SPM_FW_STATUS		5
+#define MT6885_SPM_FW_TYPE		6
+
 #define MTK_SIP_DVFSRC_INIT		0x0
 #define MTK_SIP_DVFSRC_START		0x1
 
@@ -687,7 +690,21 @@ static int mtk_dvfsrc_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(dvfsrc->clk),
 				     "Couldn't get and enable DVFSRC clock\n");
 
-	/* LK owns the voltage table and the running display's bandwidth floor. */
+	/* The MT6885 firmware has a different ABI from the 0x506 service. */
+	if (of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6885-dvfsrc")) {
+		unsigned long status;
+
+		arm_smccc_smc(MTK_SIP_SPM_VCOREFS_ARGS, MT6885_SPM_FW_STATUS,
+			      0, 0, 0, 0, 0, 0, &ares);
+		status = ares.a0;
+		arm_smccc_smc(MTK_SIP_SPM_VCOREFS_ARGS, MT6885_SPM_FW_TYPE,
+			      0, 0, 0, 0, 0, 0, &ares);
+		dev_info(&pdev->dev, "SPM firmware status %ld type %ld level %#x target %#x\n",
+			 status, ares.a0, dvfsrc_readl(dvfsrc, DVFSRC_LEVEL),
+			 dvfsrc_readl(dvfsrc, DVFSRC_TARGET_LEVEL));
+	}
+
+	/* Preserve firmware bandwidth votes, including any display floor. */
 	if (dvfsrc->dvd->firmware_managed) {
 		dvfsrc->boot_bw[DVFSRC_BW_AVG] = dvfsrc_readl(dvfsrc, DVFSRC_SW_BW);
 		dvfsrc->boot_bw[DVFSRC_BW_PEAK] = dvfsrc_readl(dvfsrc, DVFSRC_SW_PEAK_BW);
