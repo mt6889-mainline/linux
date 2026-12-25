@@ -5,6 +5,7 @@
 #include <dt-bindings/phy/phy.h>
 #include <dt-bindings/power/mediatek,mt6893-power.h>
 #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+#include <dt-bindings/thermal/thermal.h>
 
 / {
 	#address-cells = <2>;
@@ -654,10 +655,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU0>;
 
 			trips {
+				cpu4_passive: big-cpu0-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				big-cpu0-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu4_passive>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -668,10 +682,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU1>;
 
 			trips {
+				cpu5_passive: big-cpu1-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				big-cpu1-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu5_passive>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -682,10 +709,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU2>;
 
 			trips {
+				cpu6_passive: big-cpu2-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				big-cpu2-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu6_passive>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -696,10 +736,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU3>;
 
 			trips {
+				cpu7_passive: big-cpu3-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				big-cpu3-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu7_passive>;
+					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -710,10 +763,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU0>;
 
 			trips {
+				cpu0_passive: little-cpu0-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				little-cpu0-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu0_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -724,10 +790,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU1>;
 
 			trips {
+				cpu1_passive: little-cpu1-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				little-cpu1-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu1_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -738,10 +817,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU2>;
 
 			trips {
+				cpu2_passive: little-cpu2-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				little-cpu2-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu2_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
@@ -752,10 +844,23 @@
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU3>;
 
 			trips {
+				cpu3_passive: little-cpu3-passive {
+					temperature = <80000>;
+					hysteresis = <5000>;
+					type = "passive";
+				};
+
 				little-cpu3-critical {
 					temperature = <105000>;
 					hysteresis = <2000>;
 					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu3_passive>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
 				};
 			};
 		};
