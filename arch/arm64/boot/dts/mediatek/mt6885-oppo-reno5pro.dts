@@ -222,6 +222,13 @@
 				regulator-min-microvolt = <3000000>;
 				regulator-max-microvolt = <3000000>;
 			};
+
+			vmc: ldo3 {
+				regulator-name = "vmc";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <3600000>;
+				regulator-boot-on;
+			};
 		};
 	};
 };
@@ -489,6 +496,7 @@
 		      <0 0x14001000 0 0x1000>,
 		      <0 0x14101000 0 0x1000>;
 		reg-names = "dsi", "mutex", "left", "right";
+		panel-supply = <&vmc>;
 		mediatek,mmsys = <&mmsys>;
 		mediatek,spm = <&spm_syscon>;
 		status = "disabled";
