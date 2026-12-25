@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Refresh LK's dual-pipe, command-mode ANA6705 after console updates. */
+#include <linux/completion.h>
+#include <linux/dma-mapping.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
+#include <linux/mailbox_controller.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mtk-cmdq.h>
 #include <linux/vt_kern.h>
 #include <linux/workqueue.h>
 
@@ -25,6 +30,7 @@
 #define MUTEX_EN		0x020
 #define MUTEX_SOF		0x02c
 #define MUTEX_MOD		0x030
+#define MUTEX_MOD1		0x034
 #define DSI_START		0x000
 #define DSI_INTSTA		0x00c
 #define DSI_CMD_DONE		BIT(1)
@@ -48,6 +54,11 @@ struct lk_display {
 	struct regmap *spm;
 	struct delayed_work refresh;
 	struct notifier_block vt;
+	struct cmdq_client gce;
+	struct cmdq_pkt pkt;
+	struct completion frame_done;
+	int gce_status;
+	unsigned int irq_frames;
 	bool stopped;
 	unsigned int frames;
 };
@@ -86,6 +97,104 @@ static bool lk_ready(struct lk_display *d)
 	       !(readl(d->dsi + DSI_INTSTA) & DSI_BUSY);
 }
 
+/* MT6885 GCE-D event for the command-mode DSI0 end of frame. */
+#define MT6885_DSI0_FRAME_DONE	57
+
+static void lk_gce_done(struct mbox_client *client, void *message)
+{
+	struct lk_display *d = container_of(client, struct lk_display, gce.client);
+	struct cmdq_cb_data *data = message;
+
+	d->gce_status = data->sta;
+	complete(&d->frame_done);
+}
+
+static void lk_gce_release(void *data)
+{
+	struct lk_display *d = data;
+
+	if (!d->gce.chan)
+		return;
+	/* The mailbox shutdown drains the thread before the DMA unmap. */
+	mbox_free_channel(d->gce.chan);
+	cmdq_pkt_destroy(&d->gce, &d->pkt);
+	d->gce.chan = NULL;
+}
+
+static int lk_gce_init(struct lk_display *d)
+{
+	struct mbox_client *client = &d->gce.client;
+	struct cmdq_pkt *pkt = &d->pkt;
+	struct mbox_chan *chan;
+	struct device *dev;
+	int ret;
+
+	init_completion(&d->frame_done);
+	client->dev = d->dev;
+	client->knows_txdone = true;
+	client->rx_callback = lk_gce_done;
+	chan = mbox_request_channel(client, 0);
+	if (IS_ERR(chan))
+		return PTR_ERR(chan);
+	d->gce.chan = chan;
+	dev = chan->mbox->dev;
+	ret = cmdq_pkt_create(&d->gce, pkt, 4 * CMDQ_INST_SIZE);
+	if (ret) {
+		mbox_free_channel(chan);
+		d->gce.chan = NULL;
+		return ret;
+	}
+	/* Only observe DSI. LK still owns the routing and panel state. */
+	dma_sync_single_for_cpu(dev, pkt->pa_base, pkt->buf_size, DMA_TO_DEVICE);
+	ret = cmdq_pkt_clear_event(pkt, MT6885_DSI0_FRAME_DONE);
+	if (!ret)
+		ret = cmdq_pkt_wfe(pkt, MT6885_DSI0_FRAME_DONE, true);
+	if (!ret)
+		ret = cmdq_pkt_eoc(pkt);
+	if (!ret)
+		ret = cmdq_pkt_jump_rel(pkt, CMDQ_JUMP_PASS, pkt->priv.shift_pa);
+	if (ret) {
+		lk_gce_release(d);
+		return ret;
+	}
+	dma_sync_single_for_device(dev, pkt->pa_base, pkt->buf_size, DMA_TO_DEVICE);
+	return devm_add_action_or_reset(d->dev, lk_gce_release, d);
+}
+
+static void lk_gce_arm(struct lk_display *d)
+{
+	struct device *dev = d->gce.chan->mbox->dev;
+	int ret;
+
+	reinit_completion(&d->frame_done);
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret >= 0) {
+		ret = mbox_send_message(d->gce.chan, &d->pkt);
+		if (ret >= 0) {
+			mbox_client_txdone(d->gce.chan, 0);
+			return;
+		}
+		pm_runtime_put_autosuspend(dev);
+	}
+	dev_warn(d->dev, "GCE submit failed (%d), using polling\n", ret);
+	lk_gce_release(d);
+}
+
+static void lk_gce_wait(struct lk_display *d)
+{
+	struct device *dev = d->gce.chan->mbox->dev;
+
+	if (!wait_for_completion_timeout(&d->frame_done, msecs_to_jiffies(80)) ||
+	    d->gce_status) {
+		dev_warn(d->dev, "GCE frame event missing, using polling\n");
+		lk_gce_release(d);
+	} else {
+		d->irq_frames++;
+	}
+	pm_runtime_mark_last_busy(dev);
+	pm_runtime_put_autosuspend(dev);
+}
+
 static void lk_refresh(struct work_struct *work)
 {
 	struct lk_display *d = container_of(to_delayed_work(work), struct lk_display, refresh);
@@ -107,7 +216,11 @@ static void lk_refresh(struct work_struct *work)
 	writel(1, d->mutex + MUTEX_EN);
 	writel(DSI_WRITE_MEMORY_START, dsi + DSI_CMDQ0);
 	writel(1, dsi + DSI_CMDQ_SIZE);
+	if (d->gce.chan)
+		lk_gce_arm(d);
 	writel(1, dsi + DSI_START);
+	if (d->gce.chan)
+		lk_gce_wait(d);
 	ret = readl_poll_timeout(dsi + DSI_INTSTA, status,
 				 !(status & DSI_BUSY) && (status & DSI_CMD_DONE), 200, 80000);
 	if (ret || (status & DSI_UNDERRUN)) {
@@ -170,11 +283,19 @@ static int lk_display_probe(struct platform_device *pdev)
 		 readl(d->left + OVL_L0_ADDR), readl(d->right + OVL_L0_ADDR),
 		 readl(d->left + OVL_L0_SIZE), readl(d->left + OVL_L0_PITCH),
 		 readl(d->left + OVL_SRC_CON), readl(d->right + OVL_SRC_CON));
-	dev_info(dev, "mutex %#x sof %#x DSI ctl %#x mode %#x txrx %#x status %#x cmd %#x\n",
-		 readl(d->mutex + MUTEX_MOD), readl(d->mutex + MUTEX_SOF),
+	dev_info(dev, "mutex %#x/%#x sof %#x DSI ctl %#x mode %#x txrx %#x status %#x cmd %#x\n",
+		 readl(d->mutex + MUTEX_MOD), readl(d->mutex + MUTEX_MOD1),
+		 readl(d->mutex + MUTEX_SOF),
 		 readl(d->dsi + DSI_CON_CTRL), readl(d->dsi + DSI_MODE_CTRL),
 		 readl(d->dsi + DSI_TXRX_CTRL), readl(d->dsi + DSI_INTSTA),
 		 readl(d->dsi + DSI_CMDQ0));
+	if (of_property_present(dev->of_node, "mboxes")) {
+		ret = lk_gce_init(d);
+		if (ret == -EPROBE_DEFER)
+			return ret;
+		if (ret)
+			dev_warn(dev, "GCE unavailable (%d), using polling\n", ret);
+	}
 	INIT_DELAYED_WORK(&d->refresh, lk_refresh);
 	d->vt.notifier_call = lk_vt_update;
 	platform_set_drvdata(pdev, d);
@@ -211,7 +332,8 @@ static void lk_display_shutdown(struct platform_device *pdev)
 
 	unregister_vt_notifier(&d->vt);
 	cancel_delayed_work_sync(&d->refresh);
-	dev_info(d->dev, "%u console frames sent\n", d->frames);
+	dev_info(d->dev, "%u console frames sent, %u GCE completions\n",
+		 d->frames, d->irq_frames);
 }
 
 static const struct of_device_id lk_display_match[] = {
