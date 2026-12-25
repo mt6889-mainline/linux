@@ -88,5 +88,7 @@ ifeq ($(CONFIG_DEBUG_EFI),y)
 AFLAGS_head.o += -DVMLINUX_PATH="\"$(abspath vmlinux)\""
 endif
 
+obj-$(CONFIG_MTK_RENO5PRO_LK) += reno5pro.o reno5pro-board.dtb.o
+
 # for cleaning
 subdir- += vdso vdso32
