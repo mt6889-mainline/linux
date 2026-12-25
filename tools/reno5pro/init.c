@@ -141,8 +141,39 @@ static void report_class(const char *class, const char *attr)
 	closedir(dir);
 }
 
+static void report_driver(const char *driver)
+{
+	struct dirent ent, *result;
+	char path[384], line[384];
+	DIR *dir;
+
+	snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s", driver);
+	dir = opendir(path);
+	if (!dir)
+		return;
+	while (!readdir_r(dir, &ent, &result) && result) {
+		if (ent.d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/%s/driver",
+			 driver, ent.d_name);
+		if (access(path, F_OK))
+			continue;
+		snprintf(line, sizeof(line), "CPH2201 %s bound to %s\n", driver, ent.d_name);
+		put("/dev/kmsg", line);
+	}
+	closedir(dir);
+}
+
 static void report_hardware(void)
 {
+	report_driver("mtk-power-controller");
+	report_driver("mtk-mmsys");
+	report_driver("clk-mt6893-mm");
+	report_driver("mtk-smi-common");
+	report_driver("mtk-smi-larb");
+	report_driver("clk-mt6893-aud");
+	report_driver("mt8192-audio");
+	report_class("sound", "id");
 	report_class("rtc", "date");
 	report_class("input", "name");
 	report_class("power_supply", "capacity");
@@ -189,7 +220,7 @@ static void check_input(void)
 int main(void)
 {
 	struct utsname u;
-	char product[120], cpus[32] = "?";
+	char product[120], line[160], cpus[32] = "?";
 	int fd, status = -1, n, ret;
 	pid_t pid;
 
@@ -210,7 +241,8 @@ int main(void)
 		close(fd);
 	}
 	snprintf(product, sizeof(product), "Linux %s CPUs %s", u.release, cpus);
-	printf("CPH2201 initramfs PID 1: %s\n", product);
+	snprintf(line, sizeof(line), "CPH2201 initramfs PID 1: %s\n", product);
+	put("/dev/kmsg", line);
 	put("/dev/tty1", "\n\033[1;36mOPPO Reno5 Pro 5G   |   RAM console\033[0m\n");
 	put("/dev/tty1", product);
 	put("/dev/tty1", "\n");
@@ -226,7 +258,8 @@ int main(void)
 	}
 	if (pid > 0)
 		waitpid(pid, &status, 0);
-	printf("CPH2201 Bash/uname/dmesg status %d\n", status);
+	snprintf(line, sizeof(line), "CPH2201 Bash/uname/dmesg status %d\n", status);
+	put("/dev/kmsg", line);
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
 	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
