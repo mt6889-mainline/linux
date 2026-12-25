@@ -171,6 +171,18 @@
 			interrupts = <GIC_PPI 9 IRQ_TYPE_LEVEL_HIGH>;
 		};
 
+		mcusys: clock-controller@c53a000 {
+			compatible = "mediatek,mt6885-mcucfg";
+			reg = <0 0x0c53a000 0 0x1000>;
+			clocks = <&apmixed CLK_APMIXED_ARMPLL_LL>,
+				 <&apmixed CLK_APMIXED_ARMPLL_BL0>,
+				 <&apmixed CLK_APMIXED_ARMPLL_BL1>,
+				 <&apmixed CLK_APMIXED_ARMPLL_BL2>,
+				 <&apmixed CLK_APMIXED_ARMPLL_BL3>,
+				 <&apmixed CLK_APMIXED_CCIPLL>;
+			#clock-cells = <1>;
+		};
+
 		topckgen: clock-controller@10000000 {
 			compatible = "mediatek,mt6885-topckgen",
 				     "mediatek,mt6893-topckgen", "syscon";
