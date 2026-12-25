@@ -97,6 +97,11 @@
 		#address-cells = <0>;
 		#interrupt-cells = <1>;
 
+		adc {
+			compatible = "mediatek,mt6360-adc";
+			#io-channel-cells = <1>;
+		};
+
 		regulators {
 			compatible = "mediatek,mt6360-regulator";
 

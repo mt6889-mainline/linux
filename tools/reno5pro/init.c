@@ -166,6 +166,8 @@ static void report_driver(const char *driver)
 
 static void report_hardware(void)
 {
+	report_driver("mt6360-regulator");
+	report_class("iio", "name");
 	report_driver("mtk-power-controller");
 	report_driver("mtk-mmsys");
 	report_driver("clk-mt6893-mm");
