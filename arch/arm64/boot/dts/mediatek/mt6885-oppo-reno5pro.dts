@@ -93,6 +93,36 @@
 			height = <2400>;
 			stride = <4352>;
 			format = "a8r8g8b8";
+			/* LK uses both halves of mutex 0 and a single DSC output. */
+			clocks = <&mmsys CLK_MM_DISP_OVL0_2L>,
+				 <&mmsys CLK_MM_DISP_OVL1_2L>,
+				 <&mmsys CLK_MM_DISP_OVL0>,
+				 <&mmsys CLK_MM_DISP_OVL1>,
+				 <&mmsys CLK_MM_DISP_RDMA0>,
+				 <&mmsys CLK_MM_DISP_RDMA1>,
+				 <&mmsys CLK_MM_DISP_COLOR0>,
+				 <&mmsys CLK_MM_DISP_COLOR1>,
+				 <&mmsys CLK_MM_DISP_CCORR0>,
+				 <&mmsys CLK_MM_DISP_CCORR1>,
+				 <&mmsys CLK_MM_DISP_AAL0>,
+				 <&mmsys CLK_MM_DISP_AAL1>,
+				 <&mmsys CLK_MM_DISP_GAMMA0>,
+				 <&mmsys CLK_MM_DISP_GAMMA1>,
+				 <&mmsys CLK_MM_DISP_POSTMASK0>,
+				 <&mmsys CLK_MM_DISP_POSTMASK1>,
+				 <&mmsys CLK_MM_DISP_DITHER0>,
+				 <&mmsys CLK_MM_DISP_DITHER1>,
+				 <&mmsys CLK_MM_DISP_DSC_WRAP>,
+				 <&mmsys CLK_MM_DISP_MUTEX>,
+				 <&mmsys CLK_MM_DSI0_MM_CLK>,
+				 <&mmsys CLK_MM_DSI0_INTF_CLK>,
+				 <&mmsys CLK_MM_SMI_COMMON>,
+				 <&mmsys CLK_MM_SMI_GALS>,
+				 <&mmsys CLK_MM_SMI_INFRA>,
+				 <&mmsys CLK_MM_SMI_IOMMU>,
+				 <&mmsys CLK_MM_CK_26_MHZ>,
+				 <&mmsys CLK_MM_CK_32_KHZ>,
+				 <&infracfg CLK_INFRA_AO_DISP_PWM>;
 			status = "disabled";
 		};
 	};
