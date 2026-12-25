@@ -18,6 +18,9 @@
 #define MFG_FREE_RUN		(GENMASK(10, 8) | BIT(19))
 #define MFG_QCHANNEL_CON	0xb4
 #define MFG_QCHANNEL_EN		BIT(4)
+#define MFG_TIMESTAMP		0x130
+#define MFG_TIMESTAMP_EN	BIT(0)
+#define MFG_TIMESTAMP_SOC	BIT(1)
 
 struct mt6885_mfg {
 	struct clk_hw hw;
@@ -42,6 +45,7 @@ static int mt6885_mfg_enable(struct clk_hw *hw)
 	writel(val | MFG_QCHANNEL_EN, base + MFG_QCHANNEL_CON);
 	val = readl(base + MFG_ASYNC_CON_1);
 	writel(val | MFG_AXI_SOC_IN_EN, base + MFG_ASYNC_CON_1);
+	writel(MFG_TIMESTAMP_SOC | MFG_TIMESTAMP_EN, base + MFG_TIMESTAMP);
 
 	return 0;
 }
