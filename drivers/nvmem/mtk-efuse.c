@@ -13,6 +13,7 @@
 
 struct mtk_efuse_pdata {
 	bool uses_post_processing;
+	bool word_access;
 };
 
 struct mtk_efuse_priv {
@@ -31,6 +32,21 @@ static int mtk_reg_read(void *context,
 		*val = readb(addr + i);
 
 	return 0;
+}
+
+static int mtk_chipid_read(void *context, unsigned int reg, void *val, size_t bytes)
+{
+	struct mtk_efuse_priv *priv = context;
+	u32 word;
+
+	while (bytes >= sizeof(word)) {
+		word = readl(priv->base + reg);
+		memcpy(val, &word, sizeof(word));
+		bytes -= sizeof(word);
+		reg += sizeof(word);
+		val += sizeof(word);
+	}
+	return bytes ? -EINVAL : 0;
 }
 
 static int mtk_efuse_gpu_speedbin_pp(void *context, const char *id, int index,
@@ -79,9 +95,9 @@ static int mtk_efuse_probe(struct platform_device *pdev)
 
 	pdata = device_get_match_data(dev);
 	econfig.add_legacy_fixed_of_cells = true;
-	econfig.stride = 1;
-	econfig.word_size = 1;
-	econfig.reg_read = mtk_reg_read;
+	econfig.stride = pdata->word_access ? sizeof(u32) : 1;
+	econfig.word_size = econfig.stride;
+	econfig.reg_read = pdata->word_access ? mtk_chipid_read : mtk_reg_read;
 	econfig.size = resource_size(res);
 	econfig.priv = priv;
 	econfig.dev = dev;
@@ -100,6 +116,10 @@ static int mtk_efuse_probe(struct platform_device *pdev)
 	return 0;
 }
 
+static const struct mtk_efuse_pdata mtk_mt6885_chipid_pdata = {
+	.word_access = true,
+};
+
 static const struct mtk_efuse_pdata mtk_mt8186_efuse_pdata = {
 	.uses_post_processing = true,
 };
@@ -109,6 +129,7 @@ static const struct mtk_efuse_pdata mtk_efuse_pdata = {
 };
 
 static const struct of_device_id mtk_efuse_of_match[] = {
+	{ .compatible = "mediatek,mt6885-chipid", .data = &mtk_mt6885_chipid_pdata },
 	{ .compatible = "mediatek,mt8173-efuse", .data = &mtk_efuse_pdata },
 	{ .compatible = "mediatek,mt8186-efuse", .data = &mtk_mt8186_efuse_pdata },
 	{ .compatible = "mediatek,efuse", .data = &mtk_efuse_pdata },
