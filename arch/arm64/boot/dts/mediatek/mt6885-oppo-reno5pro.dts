@@ -227,10 +227,10 @@
 		reg = <0 0x1400e000 0 0x1000>,
 		      <0 0x14117000 0 0x1000>,
 		      <0 0x14001000 0 0x1000>,
-		      <0 0x14101000 0 0x1000>,
-		      <0 0x14116000 0 0x1000>,
-		      <0 0x10006000 0 0x1000>;
-		reg-names = "dsi", "mutex", "left", "right", "mmsys", "spm";
+		      <0 0x14101000 0 0x1000>;
+		reg-names = "dsi", "mutex", "left", "right";
+		mediatek,mmsys = <&mmsys>;
+		mediatek,spm = <&spm_syscon>;
 		status = "disabled";
 	};
 };
