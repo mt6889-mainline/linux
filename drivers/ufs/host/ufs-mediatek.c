@@ -1357,6 +1357,7 @@ static int ufs_mtk_negotiate_pwr_mode(struct ufs_hba *hba,
 	ufshcd_init_host_params(&host_params);
 	host_params.hs_rx_gear = UFS_HS_G5;
 	host_params.hs_tx_gear = UFS_HS_G5;
+	ufshcd_parse_gear_limits(hba, &host_params);
 
 	if (dev_max_params->pwr_rx == SLOW_MODE ||
 	    dev_max_params->pwr_tx == SLOW_MODE)
@@ -1441,8 +1442,9 @@ static int ufs_mtk_pre_pwr_change(struct ufs_hba *hba,
 		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_HSSERIES),
 			       dev_req_params->hs_rate);
 
-		ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXHSADAPTTYPE),
-			       PA_NO_ADAPT);
+		if (host->hw_ver.major >= 3)
+			ufshcd_dme_set(hba, UIC_ARG_MIB(PA_TXHSADAPTTYPE),
+				       PA_NO_ADAPT);
 
 		if (!(hba->quirks & UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING)) {
 			ufshcd_dme_set(hba, UIC_ARG_MIB(PA_PWRMODEUSERDATA0),
@@ -1475,6 +1477,10 @@ static int ufs_mtk_pre_pwr_change(struct ufs_hba *hba,
 		}
 	}
 
+	/* PA_TXHSADAPTTYPE was introduced with UniPro 1.8. */
+	if (host->hw_ver.major < 3)
+		return ret;
+
 	/* if already configured to the requested pwr_mode, skip adapt */
 	if (dev_req_params->gear_rx == hba->pwr_info.gear_rx &&
 	    dev_req_params->gear_tx == hba->pwr_info.gear_tx &&
@@ -1488,15 +1494,8 @@ static int ufs_mtk_pre_pwr_change(struct ufs_hba *hba,
 
 	if (dev_req_params->pwr_rx == FAST_MODE ||
 	    dev_req_params->pwr_rx == FASTAUTO_MODE) {
-		if (host->hw_ver.major >= 3) {
-			ret = ufshcd_dme_configure_adapt(hba,
-						   dev_req_params->gear_tx,
-						   PA_INITIAL_ADAPT);
-		} else {
-			ret = ufshcd_dme_configure_adapt(hba,
-				   dev_req_params->gear_tx,
-				   PA_NO_ADAPT);
-		}
+		ret = ufshcd_dme_configure_adapt(hba, dev_req_params->gear_tx,
+						 PA_INITIAL_ADAPT);
 	} else {
 		ret = ufshcd_dme_configure_adapt(hba,
 			   dev_req_params->gear_tx,
