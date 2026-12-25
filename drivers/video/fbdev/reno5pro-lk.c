@@ -6,6 +6,7 @@
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 #include <linux/vt_kern.h>
 #include <linux/workqueue.h>
 
@@ -160,6 +161,9 @@ static int lk_display_probe(struct platform_device *pdev)
 	d->spm = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,spm");
 	if (IS_ERR(d->spm))
 		return dev_err_probe(dev, PTR_ERR(d->spm), "failed to get SPM\n");
+	ret = devm_regulator_get_enable(dev, "panel");
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to enable panel supply\n");
 	if (!lk_powered(d))
 		return dev_err_probe(dev, -ENODEV, "LK display power or clocks off\n");
 	dev_info(dev, "LK left %#x right %#x size %#x pitch %#x src %#x/%#x\n",
