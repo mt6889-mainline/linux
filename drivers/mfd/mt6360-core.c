@@ -356,7 +356,7 @@ static int mt6360_check_vendor_info(struct mt6360_ddata *ddata)
 		return ret;
 
 	if ((info & CHIP_VEN_MASK) != CHIP_VEN_MT6360) {
-		dev_err(ddata->dev, "Device not supported\n");
+		dev_err(ddata->dev, "Unsupported device ID %#x\n", info);
 		return -ENODEV;
 	}
 
