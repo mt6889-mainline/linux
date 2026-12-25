@@ -4,6 +4,7 @@
 #include <asm/termbits.h>
 #include <linux/input.h>
 #include <sound/asound.h>
+#include <drm/panfrost_drm.h>
 
 static char *env[] = {
 	"PATH=/bin", "HOME=/", "TERM=vt100", "LD_LIBRARY_PATH=/system/lib64",
@@ -291,8 +292,110 @@ static void report_rails(void)
 	chdir("/");
 }
 
+/* Valhall JM WRITE_VALUE, as described in Mesa's panfrost/genxml/v7.xml. */
+static void check_gpu_job(int fd, const struct drm_panfrost_create_bo *bo)
+{
+	struct drm_panfrost_mmap_bo map = { .handle = bo->handle };
+	struct drm_panfrost_submit submit = {
+		.jc = bo->offset,
+		.bo_handles = (uintptr_t)&bo->handle,
+		.bo_handle_count = 1,
+	};
+	struct drm_panfrost_wait_bo wait = { .handle = bo->handle };
+	const unsigned int pattern = 0x68859080;
+	unsigned long long dst = bo->offset + 128;
+	volatile unsigned int *job;
+	struct timespec now;
+	char line[128];
+
+	if (ioctl(fd, DRM_IOCTL_PANFROST_MMAP_BO, &map))
+		goto fail;
+	job = mmap(NULL, bo->size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, map.offset);
+	if (job == MAP_FAILED)
+		goto fail;
+
+	/* A single 64-bit job and a separate result in the same private BO. */
+	job[4] = (1U << 16) | (2U << 1) | 1U;
+	job[8] = dst;
+	job[9] = dst >> 32;
+	job[10] = 6; /* Immediate 32 */
+	job[12] = pattern;
+	job[32] = 0;
+	if (clock_gettime(CLOCK_MONOTONIC, &now))
+		goto unmap;
+	wait.timeout_ns = (now.tv_sec + 2LL) * 1000000000 + now.tv_nsec;
+	if (ioctl(fd, DRM_IOCTL_PANFROST_SUBMIT, &submit) ||
+	    ioctl(fd, DRM_IOCTL_PANFROST_WAIT_BO, &wait))
+		goto unmap;
+	if (job[0] == 1 && job[32] == pattern)
+		put("/dev/kmsg", "CPH2201 Panfrost WRITE_VALUE passed\n");
+	else {
+		snprintf(line, sizeof(line), "CPH2201 Panfrost job status %#x result %#x\n",
+			 job[0], job[32]);
+		put("/dev/kmsg", line);
+	}
+	munmap((void *)job, bo->size);
+	return;
+unmap:
+	munmap((void *)job, bo->size);
+fail:
+	snprintf(line, sizeof(line), "CPH2201 Panfrost job failed errno %d\n", errno);
+	put("/dev/kmsg", line);
+}
+
+static void check_gpu(void)
+{
+	struct drm_panfrost_get_param id = { .param = DRM_PANFROST_PARAM_GPU_PROD_ID };
+	struct drm_panfrost_get_param cores = { .param = DRM_PANFROST_PARAM_SHADER_PRESENT };
+	struct drm_panfrost_get_param ts = { .param = DRM_PANFROST_PARAM_SYSTEM_TIMESTAMP };
+	struct drm_panfrost_create_bo bo = { .size = 4096, .flags = PANFROST_BO_NOEXEC };
+	char line[160], state[32];
+	unsigned long long first;
+	int fd = open("/dev/dri/renderD128", O_RDWR);
+
+	if (fd < 0) {
+		put("/dev/kmsg", "CPH2201 no DRM render node\n");
+		return;
+	}
+	if (ioctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &id) ||
+	    ioctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &cores))
+		goto fail;
+	snprintf(line, sizeof(line), "CPH2201 Panfrost product %#x shader mask %#x\n",
+		 (unsigned int)id.value, (unsigned int)cores.value);
+	put("/dev/kmsg", line);
+	if (id.value != 0x9080)
+		goto out;
+	if (ioctl(fd, DRM_IOCTL_PANFROST_CREATE_BO, &bo) || !bo.offset ||
+	    ioctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &ts))
+		goto fail;
+	first = ts.value;
+	msleep(250);
+	if (!read_value("/sys/class/drm/renderD128/device/power/runtime_status",
+			state, sizeof(state))) {
+		snprintf(line, sizeof(line), "CPH2201 Panfrost runtime %s\n", state);
+		put("/dev/kmsg", line);
+	}
+	if (ioctl(fd, DRM_IOCTL_PANFROST_GET_PARAM, &ts))
+		goto fail;
+	if (first && ts.value > first)
+		put("/dev/kmsg", "CPH2201 Panfrost buffer and timestamp passed\n");
+	else
+		put("/dev/kmsg", "CPH2201 Panfrost timestamp stalled\n");
+	if (TIMEOUT)
+		check_gpu_job(fd, &bo);
+	goto out;
+fail:
+	snprintf(line, sizeof(line), "CPH2201 Panfrost ioctl failed errno %d\n", errno);
+	put("/dev/kmsg", line);
+out:
+	close(fd);
+}
+
 static void report_hardware(void)
 {
+	report_driver("clk-mt6885-mfg");
+	report_driver("panfrost");
+	check_gpu();
 	report_driver("spmi-mtk");
 	report_rails();
 	report_idle();
