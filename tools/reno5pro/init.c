@@ -450,6 +450,49 @@ out:
 	return ret;
 }
 
+/* CLOCK_MONOTONIC excludes sleep, CLOCK_BOOTTIME includes it. */
+static long sleep_ms(void)
+{
+	struct timespec boot, mono;
+
+	if (clock_gettime(CLOCK_BOOTTIME, &boot) || clock_gettime(CLOCK_MONOTONIC, &mono))
+		return -1;
+	return (boot.tv_sec - mono.tv_sec) * 1000 + (boot.tv_nsec - mono.tv_nsec) / 1000000;
+}
+
+static void check_s2idle(void)
+{
+	char line[128], model[64], irq[32] = "unknown";
+	unsigned long event;
+	long before, after;
+	int fd, ret;
+
+	if (read_value("/sys/block/sdc/device/model", model, sizeof(model)) ||
+	    !strstr(model, "KLUEG8UHDB-C2D1"))
+		return;
+	fd = open("/dev/rtc0", O_RDONLY | O_NONBLOCK);
+	if (fd < 0)
+		return;
+	before = sleep_ms();
+	if (before < 0 || put("/sys/class/rtc/rtc0/wakealarm", "+5"))
+		goto out;
+	ret = put("/sys/power/state", "freeze");
+	after = sleep_ms();
+	read_value("/sys/power/pm_wakeup_irq", irq, sizeof(irq));
+	msleep(100);
+	if (ret || after - before < 3000 ||
+	    read(fd, &event, sizeof(event)) != sizeof(event) || !(event & RTC_AF)) {
+		put("/sys/class/rtc/rtc0/wakealarm", "0");
+		put("/dev/kmsg", "CPH2201 s2idle wake check failed\n");
+	} else {
+		snprintf(line, sizeof(line), "CPH2201 s2idle RTC wake after %ld ms IRQ %s\n",
+			 after - before, irq);
+		put("/dev/kmsg", line);
+	}
+out:
+	close(fd);
+}
+
 static void check_sleep(void)
 {
 	char line[128], modes[64];
@@ -459,18 +502,22 @@ static void check_sleep(void)
 		snprintf(line, sizeof(line), "CPH2201 sleep modes %s\n", modes);
 		put("/dev/kmsg", line);
 	}
-	if (check_alarm())
+	if (check_alarm()) {
 		put("/dev/kmsg", "CPH2201 RTC alarm unavailable\n");
-	else
-		put("/dev/kmsg", "CPH2201 RTC alarm interrupt received\n");
+		return;
+	}
+	put("/dev/kmsg", "CPH2201 RTC alarm interrupt received\n");
 	/* Exercise driver callbacks without actually entering sleep. */
 	if (put("/sys/power/pm_test", "devices"))
 		return;
 	ret = put("/sys/power/state", "freeze");
-	if (put("/sys/power/pm_test", "none") || ret)
+	if (put("/sys/power/pm_test", "none") || ret) {
 		put("/dev/kmsg", "CPH2201 device suspend test failed\n");
-	else
-		put("/dev/kmsg", "CPH2201 device suspend test returned\n");
+		return;
+	}
+	put("/dev/kmsg", "CPH2201 device suspend test returned\n");
+	if (TEST_S2IDLE)
+		check_s2idle();
 }
 
 static void report_hardware(void)

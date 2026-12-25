@@ -20,7 +20,7 @@ END
 clang/bin/clang --target=aarch64-linux-gnu -fuse-ld=lld -Os -static -nostdlib -nostdinc \
     -fno-stack-protector -fno-asynchronous-unwind-tables -ffreestanding -Wall \
     -isystem linux-7.4/tools/include/nolibc -isystem .work/kernel/usr/include \
-    -DTIMEOUT="$1" -o "$r/init" linux-7.4/tools/reno5pro/init.c
+    -DTIMEOUT="$1" -DTEST_S2IDLE="${TEST_S2IDLE:-0}" -o "$r/init" linux-7.4/tools/reno5pro/init.c
 (
     cd "$r"
     find . -print0 | sort -z | cpio --quiet --null -o --format=newc --owner=0:0 | gzip -n -9
