@@ -17,6 +17,8 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 
 /* DVFSRC_BASIC_CONTROL */
+#define DVFSRC_V2_ENABLE		BIT(0)
+#define DVFSRC_V2_OUTPUT_ENABLE		BIT(8)
 #define DVFSRC_V4_BASIC_CTRL_OPP_COUNT	GENMASK(26, 20)
 
 /* DVFSRC_LEVEL */
@@ -85,12 +87,14 @@ struct mtk_dvfsrc {
 	const struct dvfsrc_opp_desc *curr_opps;
 	void __iomem *regs;
 	int dram_type;
+	u32 boot_bw[DVFSRC_BW_MAX];
 };
 
 struct dvfsrc_soc_data {
 	const int *regs;
 	const u8 *bw_units;
 	const bool has_emi_ddr;
+	bool firmware_managed;
 	const struct dvfsrc_opp_desc *opps_desc;
 	u32 (*calc_dram_bw)(struct mtk_dvfsrc *dvfsrc, enum mtk_dvfsrc_bw_type type, u64 bw);
 	u32 (*get_target_level)(struct mtk_dvfsrc *dvfsrc);
@@ -429,6 +433,11 @@ static void __dvfsrc_set_dram_bw_v1(struct mtk_dvfsrc *dvfsrc, u32 reg,
 {
 	u32 bw_hw = dvfsrc->dvd->calc_dram_bw(dvfsrc, type, bw);
 
+	if (dvfsrc->dvd->firmware_managed) {
+		bw_hw = max(bw_hw, dvfsrc->boot_bw[type]);
+		if (dvfsrc_readl(dvfsrc, reg) == bw_hw)
+			return;
+	}
 	dvfsrc_writel(dvfsrc, reg, bw_hw);
 
 	if (type == DVFSRC_BW_AVG && dvfsrc->dvd->has_emi_ddr)
@@ -564,6 +573,16 @@ int mtk_dvfsrc_send_request(const struct device *dev, u32 cmd, u64 data)
 
 	dev_dbg(dvfsrc->dev, "cmd: %d, data: %llu\n", cmd, data);
 
+	if (dvfsrc->dvd->firmware_managed) {
+		u32 mask = DVFSRC_V2_ENABLE | DVFSRC_V2_OUTPUT_ENABLE;
+
+		if (cmd != MTK_DVFSRC_CMD_BW && cmd != MTK_DVFSRC_CMD_PEAK_BW &&
+		    cmd != MTK_DVFSRC_CMD_HRT_BW)
+			return -EOPNOTSUPP;
+		if ((dvfsrc_readl(dvfsrc, DVFSRC_BASIC_CONTROL) & mask) != mask)
+			return -EAGAIN;
+	}
+
 	switch (cmd) {
 	case MTK_DVFSRC_CMD_BW:
 		dvfsrc->dvd->set_dram_bw(dvfsrc, data);
@@ -668,6 +687,19 @@ static int mtk_dvfsrc_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, PTR_ERR(dvfsrc->clk),
 				     "Couldn't get and enable DVFSRC clock\n");
 
+	/* LK owns the voltage table and the running display's bandwidth floor. */
+	if (dvfsrc->dvd->firmware_managed) {
+		dvfsrc->boot_bw[DVFSRC_BW_AVG] = dvfsrc_readl(dvfsrc, DVFSRC_SW_BW);
+		dvfsrc->boot_bw[DVFSRC_BW_PEAK] = dvfsrc_readl(dvfsrc, DVFSRC_SW_PEAK_BW);
+		dvfsrc->boot_bw[DVFSRC_BW_HRT] = dvfsrc_readl(dvfsrc, DVFSRC_SW_HRT_BW);
+		dev_info(&pdev->dev, "firmware control %#x, bandwidth votes %u/%u/%u\n",
+			 dvfsrc_readl(dvfsrc, DVFSRC_BASIC_CONTROL),
+			 dvfsrc->boot_bw[DVFSRC_BW_AVG], dvfsrc->boot_bw[DVFSRC_BW_PEAK],
+			 dvfsrc->boot_bw[DVFSRC_BW_HRT]);
+		platform_set_drvdata(pdev, dvfsrc);
+		return devm_of_platform_populate(&pdev->dev);
+	}
+
 	arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_INIT,
 		      0, 0, 0, 0, 0, 0, &ares);
 	if (ares.a0)
@@ -748,6 +780,19 @@ static u32 dvfsrc_calc_dram_bw_mt68xx(struct mtk_dvfsrc *dvfsrc,
 
 	return dvfsrc_calc_dram_bw_v1(dvfsrc, type, bw);
 }
+
+static const struct dvfsrc_soc_data mt6885_data = {
+	.firmware_managed = true,
+	.regs = dvfsrc_mt8195_regs,
+	.calc_dram_bw = dvfsrc_calc_dram_bw_mt68xx,
+	.get_vcore_level = dvfsrc_get_vcore_level_v2,
+	.get_vscp_level = dvfsrc_get_vscp_level_v2,
+	.set_dram_bw = dvfsrc_set_dram_bw_v1,
+	.set_dram_peak_bw = dvfsrc_set_dram_peak_bw_v1,
+	.set_dram_hrt_bw = dvfsrc_set_dram_hrt_bw_v1,
+	.bw_max_constraints = mt68xx_bw_max,
+	.bw_min_constraints = dvfsrc_bw_min_constr_none,
+};
 
 static const struct dvfsrc_soc_data mt6893_data = {
 	.opps_desc = dvfsrc_opp_mt6893_desc,
@@ -872,6 +917,7 @@ static const struct dvfsrc_soc_data mt8196_data = {
 };
 
 static const struct of_device_id mtk_dvfsrc_of_match[] = {
+	{ .compatible = "mediatek,mt6885-dvfsrc", .data = &mt6885_data },
 	{ .compatible = "mediatek,mt6893-dvfsrc", .data = &mt6893_data },
 	{ .compatible = "mediatek,mt8183-dvfsrc", .data = &mt8183_data },
 	{ .compatible = "mediatek,mt8195-dvfsrc", .data = &mt8195_data },
