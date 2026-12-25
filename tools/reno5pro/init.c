@@ -3,6 +3,7 @@
 #include <nolibc.h>
 #include <asm/termbits.h>
 #include <linux/input.h>
+#include <linux/rtc.h>
 #include <sound/asound.h>
 #include <drm/panfrost_drm.h>
 
@@ -315,9 +316,6 @@ static void report_rails(void)
 		snprintf(path, sizeof(path), "/sys/class/regulator/%s", ent.d_name);
 		if (chdir(path) || read_value("name", name, sizeof(name)))
 			continue;
-		if (!strstr(name, "vbuck") && strncmp(name, "vsram", 5) &&
-		    strncmp(name, "vproc", 5) && strcmp(name, "vcore") && strcmp(name, "vgpu11"))
-			continue;
 		if (read_value("microvolts", voltage, sizeof(voltage)) ||
 		    read_value("state", state, sizeof(state)))
 			continue;
@@ -425,6 +423,54 @@ fail:
 	put("/dev/kmsg", line);
 out:
 	close(fd);
+}
+
+/* A relative wakealarm fails with EBUSY if firmware left an alarm armed. */
+static int check_alarm(void)
+{
+	unsigned long event;
+	int fd = open("/dev/rtc0", O_RDONLY | O_NONBLOCK);
+	int ret = -1;
+
+	if (fd < 0)
+		return -1;
+	if (put("/sys/class/rtc/rtc0/wakealarm", "+3"))
+		goto out;
+	for (int i = 0; i < 50; i++) {
+		msleep(100);
+		if (read(fd, &event, sizeof(event)) == sizeof(event) && (event & RTC_AF)) {
+			ret = 0;
+			break;
+		}
+	}
+	if (ret)
+		put("/sys/class/rtc/rtc0/wakealarm", "0");
+out:
+	close(fd);
+	return ret;
+}
+
+static void check_sleep(void)
+{
+	char line[128], modes[64];
+	int ret;
+
+	if (!read_value("/sys/power/mem_sleep", modes, sizeof(modes))) {
+		snprintf(line, sizeof(line), "CPH2201 sleep modes %s\n", modes);
+		put("/dev/kmsg", line);
+	}
+	if (check_alarm())
+		put("/dev/kmsg", "CPH2201 RTC alarm unavailable\n");
+	else
+		put("/dev/kmsg", "CPH2201 RTC alarm interrupt received\n");
+	/* Exercise driver callbacks without actually entering sleep. */
+	if (put("/sys/power/pm_test", "devices"))
+		return;
+	ret = put("/sys/power/state", "freeze");
+	if (put("/sys/power/pm_test", "none") || ret)
+		put("/dev/kmsg", "CPH2201 device suspend test failed\n");
+	else
+		put("/dev/kmsg", "CPH2201 device suspend test returned\n");
 }
 
 static void report_hardware(void)
@@ -546,6 +592,8 @@ int main(void)
 	put("/dev/kmsg", line);
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
+	if (TIMEOUT)
+		check_sleep();
 	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
 	chdir("/");
 	if (!ret) {
