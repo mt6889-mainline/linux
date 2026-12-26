@@ -615,8 +615,13 @@ static void check_sleep(void)
 		return;
 	}
 	put("/dev/kmsg", "CPH2201 device suspend test returned\n");
-	if (TEST_S2IDLE)
+	if (TEST_S2IDLE) {
+		if (VENDOR_DISPLAY) {
+			put("/dev/tty1", "First wake complete. RTC sleep in 2 seconds.\n");
+			msleep(2000);
+		}
 		check_s2idle();
+	}
 }
 
 static void report_power(void)
@@ -632,7 +637,7 @@ static void report_power(void)
 
 static void report_hardware(void)
 {
-	report_driver("mtk_cmdq");
+	report_driver(VENDOR_DISPLAY ? "mtk_cmdq_mbox" : "mtk_cmdq");
 	report_class("backlight", "brightness");
 	if (TIMEOUT) {
 		const char *path = "/sys/class/backlight/ana6705/brightness";
@@ -670,7 +675,7 @@ static void report_hardware(void)
 	report_driver("emi-icc-mt6885");
 	report_driver("clk-mt6893-mm");
 	report_driver("mtk-smi-common");
-	report_driver("mtk-smi-larb");
+	report_driver(VENDOR_DISPLAY ? "mtk-smi-larb-legacy" : "mtk-smi-larb");
 	report_driver("clk-mt6893-aud");
 	report_driver("mt8192-audio");
 	report_class("sound", "id");

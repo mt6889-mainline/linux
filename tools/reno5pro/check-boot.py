@@ -30,16 +30,36 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check('both torch channels registered and off', all(
             found(rf'CPH2201 white:flash-{channel}/{attr} {value}$')
             for channel in (1, 2) for attr, value in [('max_brightness', 2), ('brightness', 0)]))
-    kms = require_kms or 'Initialized mt6885-dsi' in log
-    if kms:
-        check('DSI backlight command and restore', 'ANA6705 brightness command complete' in log and
-              'CPH2201 ANA6705 DCS brightness 400 to 640 passed' in log)
-    check('display', '8 Tux matches' in log and 'frame done 1' in log and
-          found(r'[1-9]\d* (?:console|DRM) frames sent') and 'stopping refresh' not in log and
-          'DSI refresh stopped' not in log)
-    frames = re.search(r' (\d+) (?:console|DRM) frames sent, (\d+) GCE completions$', log, re.MULTILINE)
-    check('DSI completion interrupts', frames is not None and int(frames[1]) >= 5 and
-          frames[1] == frames[2] and 'using polling' not in log)
+    v2 = 'mediatek-drm-v2 14116000.display: DRM clients ready' in log
+    kms = v2 or require_kms or 'Initialized mt6885-dsi' in log
+    if v2:
+        frame = 'mtk-dsi 1400e000.dsi: first DSI frame done interrupt'
+        cadence = 'mtk-dsi 1400e000.dsi: panel TE 60 Hz over 30 intervals'
+        phases = log.split('PM: suspend entry (s2idle)')
+        check('v2 framebuffer and panel', '8 Tux matches' in log and
+              'fb0: mediatekdrmfb frame buffer device' in log and cadence in phases[0])
+        check('DSI frame on each enable', all(frame in phase for phase in phases) and
+              not found(r'vblank wait timed out|buffer underrun|cmdq timeout'))
+        check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
+              and 'backlight request failed' not in log)
+        if require_s2idle or len(phases) > 1:
+            check('v2 refresh after resume', len(phases) >= 2 and
+                  cadence in phases[-1].partition('PM: suspend exit')[2])
+        check('v2 display command mailbox',
+              'mtk_cmdq_mbox 10228000.mailbox: register mailbox successfully' in log)
+        check('v2 display larbs', all(
+            f'mtk-smi-larb-legacy 1411{i}000.smi-larb: Succeed to get smi-comm dev' in log
+            for i in (8, 9)))
+    else:
+        if kms:
+            check('DSI backlight command and restore', 'ANA6705 brightness command complete' in log and
+                  'CPH2201 ANA6705 DCS brightness 400 to 640 passed' in log)
+        check('display', '8 Tux matches' in log and 'frame done 1' in log and
+              found(r'[1-9]\d* (?:console|DRM) frames sent') and 'stopping refresh' not in log and
+              'DSI refresh stopped' not in log)
+        frames = re.search(r' (\d+) (?:console|DRM) frames sent, (\d+) GCE completions$', log, re.MULTILINE)
+        check('DSI completion interrupts', frames is not None and int(frames[1]) >= 5 and
+              frames[1] == frames[2] and 'using polling' not in log)
     check('unused clock shutdown', 'clk: Disabling unused clocks' in log and
           'clk_ignore_unused' not in log)
     check('default suspend-to-idle', 'CPH2201 sleep modes [s2idle]' in log)
@@ -109,6 +129,8 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
                           ('clk-mt6893-mm', 1), ('mtk-smi-common', 1),
                           ('mtk-smi-larb', 2), ('clk-mt6893-aud', 1),
                           ('mt8192-audio', 1), ('mt6885-mt6359', 1)]:
+        if v2 and driver in ('mtk_cmdq', 'mtk-smi-larb'):
+            continue
         devices = set(re.findall(rf'CPH2201 {re.escape(driver)} bound to (\S+)', log))
         check(f'{driver} binding', len(devices) == count)
     check('PCM registration', 'card0/id mt6885mt6359' in log and
