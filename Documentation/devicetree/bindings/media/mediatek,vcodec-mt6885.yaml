@@ -1,0 +1,183 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/media/mediatek,vcodec-mt6885.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 video decoder and encoder engines
+
+maintainers:
+  - Yunfei Dong <yunfei.dong@mediatek.com>
+
+description: |
+  MT6885 has a two-stage decoder and two encoder cores. Each engine has
+  its own power domain and SMI local arbiter. The decoder latency stage
+  and first encoder use the MM IOMMU. The decoder core and second encoder
+  use the MDP IOMMU. Both IOMMUs must translate the same buffers for the
+  four engines. Only the decoder core owns the shared decoder command
+  queue. Each encoder has a command queue, with the interrupt routed to
+  the first encoder.
+
+properties:
+  compatible:
+    enum:
+      - mediatek,mt6885-vdec
+      - mediatek,mt6885-vdec-lat
+      - mediatek,mt6885-venc
+      - mediatek,mt6885-venc-c1
+
+  reg:
+    minItems: 1
+    maxItems: 4
+
+  reg-names:
+    minItems: 4
+    maxItems: 4
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    minItems: 1
+    maxItems: 2
+
+  clock-names:
+    minItems: 1
+    maxItems: 2
+
+  power-domains:
+    maxItems: 1
+
+  iommus:
+    description: All video ports on this engine's local arbiter in port order.
+    minItems: 8
+    maxItems: 17
+
+  mboxes:
+    description: GCE command queue channel for this engine.
+    maxItems: 1
+
+  mbox-names:
+    const: cmdq
+
+required:
+  - compatible
+  - reg
+  - clocks
+  - clock-names
+  - power-domains
+  - iommus
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          enum:
+            - mediatek,mt6885-venc
+            - mediatek,mt6885-venc-c1
+    then:
+      properties:
+        reg:
+          maxItems: 1
+        reg-names: false
+        clocks:
+          maxItems: 1
+        clock-names:
+          const: venc
+        iommus:
+          minItems: 17
+    else:
+      properties:
+        reg:
+          minItems: 4
+        clocks:
+          minItems: 2
+      required:
+        - reg-names
+
+  - if:
+      properties:
+        compatible:
+          const: mediatek,mt6885-vdec
+    then:
+      properties:
+        reg-names:
+          items:
+            - const: vld
+            - const: mc
+            - const: mv
+            - const: misc
+        clock-names:
+          items:
+            - const: soc
+            - const: vdec
+        iommus:
+          minItems: 11
+          maxItems: 11
+
+  - if:
+      properties:
+        compatible:
+          const: mediatek,mt6885-vdec-lat
+    then:
+      properties:
+        reg-names:
+          items:
+            - const: base
+            - const: racing
+            - const: misc
+            - const: vld
+        clock-names:
+          items:
+            - const: soc
+            - const: lat
+        iommus:
+          maxItems: 8
+        mboxes: false
+        mbox-names: false
+    else:
+      required:
+        - mboxes
+        - mbox-names
+
+  - if:
+      properties:
+        compatible:
+          const: mediatek,mt6885-venc-c1
+    then:
+      properties:
+        interrupts: false
+    else:
+      required:
+        - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6893-clk.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+    #include <dt-bindings/memory/mediatek,mt6885-memory-port.h>
+    #include <dt-bindings/power/mediatek,mt6893-power.h>
+
+    video-codec@16000000 {
+        compatible = "mediatek,mt6885-vdec-lat";
+        reg = <0x16000000 0x1000>,
+              <0x16004000 0x1000>,
+              <0x16010000 0x1000>,
+              <0x16011000 0x400>;
+        reg-names = "base", "racing", "misc", "vld";
+        interrupts = <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+        clocks = <&vdec_soc_clk CLK_VDEC_SOC_VDEC>,
+                 <&vdec_soc_clk CLK_VDEC_SOC_LAT>;
+        clock-names = "soc", "lat";
+        power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
+        iommus = <&iommu_mm M4U_PORT_L5_VDEC_LAT0_VLD_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_VLD2_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_AVC_MV_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_PRED_RD_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_TILE_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_WDMA_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_RG_CTRL_DMA_EXT_DISP>,
+                 <&iommu_mm M4U_PORT_L5_VDEC_UFO_ENC_EXT_DISP>;
+    };
