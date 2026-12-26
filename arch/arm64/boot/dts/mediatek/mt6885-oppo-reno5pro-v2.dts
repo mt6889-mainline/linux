@@ -197,7 +197,7 @@
 				};
 			};
 
-			panel@0 {
+			ana6705: panel@0 {
 				compatible = "oppo,cph2201-ana6705";
 				reg = <0>;
 				ldo3-supply = <&vmc>;
@@ -334,6 +334,7 @@
 
 		display@14116000 {
 			compatible = "mediatek,mt6885-mmsys";
+			panel = <&ana6705>;
 			reg = <0 0x14116000 0 0x1000>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&dsi_te>;
