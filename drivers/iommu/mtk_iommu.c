@@ -1402,18 +1402,6 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 			return PTR_ERR(data->bclk);
 	}
 
-	/* LK can leave an active display on the same M4U as the codecs. */
-	if (data->plat_data->m4u_plat == M4U_MT6885) {
-		ret = clk_prepare_enable(data->bclk);
-		if (ret)
-			return ret;
-		val = readl(base + REG_MMU_PT_BASE_ADDR);
-		clk_disable_unprepare(data->bclk);
-		if (val)
-			return dev_err_probe(dev, -EBUSY,
-					     "refusing to replace a firmware page table\n");
-	}
-
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, PGTABLE_PA_35_EN)) {
 		ret = dma_set_mask(dev, DMA_BIT_MASK(35));
 		if (ret) {
@@ -1422,6 +1410,8 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 		}
 	}
 
+	platform_set_drvdata(pdev, data);
+	mutex_init(&data->mutex);
 	pm_runtime_enable(dev);
 
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
@@ -1440,8 +1430,23 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 		}
 	}
 
-	platform_set_drvdata(pdev, data);
-	mutex_init(&data->mutex);
+	/*
+	 * LK can leave an active display on the same M4U as the codecs.
+	 * Wait for the SMI suppliers before touching the shared bus clock.
+	 * A deferred probe must not gate the clock under LK scanout.
+	 */
+	if (data->plat_data->m4u_plat == M4U_MT6885) {
+		ret = pm_runtime_resume_and_get(dev);
+		if (ret < 0)
+			goto out_smi_remove;
+		val = readl(base + REG_MMU_PT_BASE_ADDR);
+		pm_runtime_put_sync(dev);
+		if (val) {
+			ret = dev_err_probe(dev, -EBUSY,
+					    "refusing to replace a firmware page table\n");
+			goto out_smi_remove;
+		}
+	}
 
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, SHARE_PGTABLE)) {
 		list_add_tail(&data->list, data->plat_data->hw_list);
@@ -1474,6 +1479,7 @@ out_sysfs_remove:
 	iommu_device_sysfs_remove(&data->iommu);
 out_list_del:
 	list_del(&data->list);
+out_smi_remove:
 	if (MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
 		device_link_remove(data->smicomm_dev, dev);
 
