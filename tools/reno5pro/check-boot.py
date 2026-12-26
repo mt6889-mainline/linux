@@ -248,8 +248,12 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
             r'CPH2201 NanoHub (read failed|unavailable)|mt6885-nanohub .* (failed|timeout)'))
     if require_radios or 'CPH2201 Wi-Fi ' in log or 'CPH2201 Bluetooth ' in log:
         check('MT6885 connectivity', 'CPH2201 mtk_conninfra bound to 18000000.consys' in log)
+        check('Connectivity bus sleep protection', not found(
+            r'Polling AHB RX bus sleep protect turn (?:on|off) fail'))
         pool = re.search(r'AXI rings use (\d+) of (\d+) DMA bytes', log)
         check('Wi-Fi AXI DMA', pool and 0 < int(pool[1]) <= int(pool[2]) == 0xf20000)
+        check('No Wi-Fi firmware exception', not found(
+            r'Wi-Fi coredump summary|<EXCEPTION>\s*,\s*WFSYS'))
         check('Wi-Fi station and driver', 'CPH2201 wlan bound to 18000000.wifi' in log and
               'CPH2201 Wi-Fi wlan0 up nl80211 station driver ready' in log)
         check('Bluetooth HCI commands and calibration', found(
