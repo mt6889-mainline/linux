@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MT6885 video engines with the three-cell GCE-D mailbox interface. */
+#include <dt-bindings/gce/mediatek,mt6893-gce.h>
+#include <dt-bindings/memory/mediatek,mt6885-memory-port.h>
+
+&iommu_mdp {
+	status = "okay";
+};
+
+&iommu_mm {
+	status = "okay";
+};
+
+&{/soc} {
+	vdec_lat: video-codec@16000000 {
+		compatible = "mediatek,mt6885-vdec-lat";
+		reg = <0 0x16000000 0 0x1000>,
+		      <0 0x16004000 0 0x1000>,
+		      <0 0x16010000 0 0x1000>,
+		      <0 0x16011000 0 0x400>;
+		reg-names = "base", "racing", "misc", "vld";
+		interrupts = <GIC_SPI 425 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&vdec_soc_clk CLK_VDEC_SOC_VDEC>,
+			 <&vdec_soc_clk CLK_VDEC_SOC_LAT>;
+		clock-names = "soc", "lat";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
+		iommus = <&iommu_mm M4U_PORT_L5_VDEC_LAT0_VLD_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_VLD2_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_AVC_MV_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_PRED_RD_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_TILE_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_WDMA_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_LAT0_RG_CTRL_DMA_EXT_DISP>,
+			 <&iommu_mm M4U_PORT_L5_VDEC_UFO_ENC_EXT_DISP>;
+	};
+
+	vdec_core: video-codec@16020000 {
+		compatible = "mediatek,mt6885-vdec";
+		reg = <0 0x16020000 0 0x1000>,
+		      <0 0x16021000 0 0x1000>,
+		      <0 0x16023000 0 0x1000>,
+		      <0 0x16025000 0 0x4000>;
+		reg-names = "vld", "mc", "mv", "misc";
+		interrupts = <GIC_SPI 424 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&vdec_soc_clk CLK_VDEC_SOC_VDEC>,
+			 <&vdec_clk CLK_VDEC_VDEC>;
+		clock-names = "soc", "vdec";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VDEC1>;
+		iommus = <&iommu_mdp M4U_PORT_L4_VDEC_MC_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_UFO_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_PP_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_PRED_RD_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_PRED_WR_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_PPWRAP_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_TILE_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_VLD_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_VLD2_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_AVC_MV_EXT_MDP>,
+			 <&iommu_mdp M4U_PORT_L4_VDEC_RG_CTRL_DMA_EXT_MDP>;
+		/* The core and latency stages share one command queue. */
+		mboxes = <&gce_d 16 0 CMDQ_THR_PRIO_1>;
+		mbox-names = "cmdq";
+	};
+
+	venc0: video-codec@17020000 {
+		compatible = "mediatek,mt6885-venc";
+		reg = <0 0x17020000 0 0x2000>;
+		interrupts = <GIC_SPI 308 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&venc_clk CLK_VENC0_SET1_VENC>;
+		clock-names = "venc";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+		iommus = <&iommu_mm M4U_PORT_L7_VENC_RCPU_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_REC_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_BSDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_SV_COMV_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_RD_COMV_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_NBM_RDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_NBM_RDMA_LITE_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_NBM_WDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_NBM_WDMA_LITE_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_CUR_LUMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_CUR_CHROMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_REF_LUMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_REF_CHROMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_SUB_R_LUMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_SUB_W_LUMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_FCS_NBM_RDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_VENC_FCS_NBM_WDMA_DISP>;
+		mboxes = <&gce_d 17 0 CMDQ_THR_PRIO_1>;
+		mbox-names = "cmdq";
+	};
+
+	venc1: video-codec@17820000 {
+		compatible = "mediatek,mt6885-venc-c1";
+		reg = <0 0x17820000 0 0x2000>;
+		clocks = <&venc_c1_clk CLK_VENC1_SET1_VENC>;
+		clock-names = "venc";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VENC1>;
+		iommus = <&iommu_mdp M4U_PORT_L8_VENC_RCPU_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_REC_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_BSDMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_SV_COMV_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_RD_COMV_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_NBM_RDMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_NBM_RDMA_LITE_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_NBM_WDMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_NBM_WDMA_LITE_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_CUR_LUMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_CUR_CHROMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_REF_LUMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_REF_CHROMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_SUB_R_LUMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_SUB_W_LUMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_FCS_NBM_RDMA_MDP>,
+			 <&iommu_mdp M4U_PORT_L8_VENC_FCS_NBM_WDMA_MDP>;
+		mboxes = <&gce_d 18 0 CMDQ_THR_PRIO_1>;
+		mbox-names = "cmdq";
+	};
+};
