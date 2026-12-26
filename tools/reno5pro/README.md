@@ -166,11 +166,12 @@ had a failed check. Both ended with a verified restore of the original
 Android boot partition. These are short hardware tests. A full Arch
 installation and a graphical session remain untested.
 
-Boot 68 ran the combined sensor and radio image. Its USB shell reported
-Linux 7.4.0-reno5pro and CPUs 0–7. The Wi-Fi firmware dump filled the
-circular log buffer. The recovered timestamps run in order through the
-restart to LK, but the single-boot check cannot verify the missing start
-of the log. The Android boot partition matched the backup after restore.
+Boot 86 passed 108 checks on the combined sensor and radio image. It
+skipped the three manual input checks. After 4005 ms in suspend-to-idle,
+the RTC woke the phone. All three passive scans received beacons on both
+bands. The Bluetooth controller answered during the second scan. The
+complete log includes the return to LK. The restored Android boot
+partition matched the backup.
 
 | Component | Status | Evidence and limits |
 | --- | --- | --- |
@@ -190,9 +191,9 @@ of the log. The Android boot partition matched the backup after restore.
 | Audio | Partial | MT6885 and MT6359 register playback and capture. The 48 kHz capture pointer advanced 3104 frames on boot 68 and VAUD18 switched on and off. Microphone signal, headset routing and speaker output remain unverified. |
 | Torch and notification light | Unverified | Two MT6360 flash channels registered at brightness zero. Neither has a confirmed light output. A physical notification LED is unconfirmed. |
 | Vibration | Failing | The AW8697 ID read timed out. I²C9 is disabled until the actuator responds. |
-| Wi-Fi | Failing | Gen4m binds and allocates AXI rings. On boots 67 and 68 the WFSYS firmware crashed before wlan0 could come up. The interface test returned ENODEV. Scanning and association remain blocked. |
-| Radio power management | Failing | The shared connectivity driver reported three AHB RX sleep protection failures on boot 68. This is separate from the multimedia power controller. |
-| Bluetooth | Partial | On boots 67 and 68 hci0 powered up, returned its version and verified factory address, then closed. Pairing, LE peripherals, data transfer and Bluetooth audio remain untested. |
+| Wi-Fi | Partial | Gen4m brings up wlan0 without a firmware reset. On boot 85 the firmware completed all 38 requested channels in each of three passive scans. Association, DHCP and data transfer remain untested. |
+| Radio power management | Partial | On boots 85 and 86, the test changed and restored the nl80211 power-save setting on each interface cycle. No AHB RX sleep protection errors appeared. Connected suspend and actual power draw remain untested. |
+| Bluetooth | Partial | On boot 86 hci0 returned its version, verified its factory address and reported LE features after an idle interval during a Wi-Fi scan. Pairing, data transfer and Bluetooth audio remain untested. |
 | Accelerometer and gyroscope | Works on demand | The LK-staged SCP runs NanoHub. The BMI160 returned changing three-axis readings through IIO. The driver sent factory calibration for acceleration, gyro and light. Continuous streaming remains untested. |
 | Compass | Partial | The AKM09918 supplies changing magnetic field samples. The field magnitude needs investigation before using these readings for heading. |
 | Ambient light | Partial | The TCS3701 returned raw IIO readings of 712 and 1032 on boot 68. Lux conversion and automatic brightness are unverified. See the [NanoHub guide](../../Documentation/iio/mt6885-nanohub.rst) for units and calibration. |
@@ -229,6 +230,8 @@ python3 "$T/check-boot.py" --require-input "$snapshot.log"
 For the full timed check, tap the screen and press both volume keys after
 hardware detection. Omit `--require-input` to skip missing manual events.
 Use `--require-s2idle` to require the optional RTC wake test.
-For the `arch-radios-test` image, use `--require-sensors --require-radios`
+For `arch-radios-test`, add `--require-sensors --require-radios --require-wifi-scan`
 to check sensor readings, Bluetooth commands, Wi-Fi firmware and station
-readiness, and the connectivity power transitions.
+readiness, radio power transitions and passive reception. The timed test
+cycles wlan0 three times and logs aggregate counts for each band. It
+does not join a network.
