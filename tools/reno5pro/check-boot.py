@@ -121,7 +121,14 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
               'CPH2201 Panfrost buffer and timestamp passed' in jobs)
         check(f'{phase} GPU jobs after suspend', jobs.count('Panfrost WRITE_VALUE passed') >= 3
               and not re.search(r'CPH2201 (?:Panfrost|GPU) .*failed', part))
-        for governor, target in [('performance', 675000000), ('powersave', 350000000)]:
+        scaled = '7_vbuck1 selector' in log or 'GPU performance target 836000000' in log
+        peak = 836000000 if scaled else 675000000
+        for governor, target in [('performance', peak), ('powersave', 350000000)]:
+            if scaled:
+                uv = 750000 if governor == 'performance' else 625000
+                check(f'{phase} GPU {governor} supplies',
+                      f'CPH2201 {governor} 7_vbuck1 selector {uv} uV' in jobs and
+                      f'CPH2201 {governor} vsram_others selector 750000 uV' in jobs)
             rate = re.search(rf'CPH2201 GPU {governor} target {target} Hz clock (\d+) Hz$',
                              jobs, re.MULTILINE)
             check(f'{phase} GPU {governor} clock', rate is not None and

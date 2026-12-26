@@ -485,6 +485,8 @@ static void check_gpu_rates(int fd, const struct drm_panfrost_create_bo *bo)
 		if (put("governor", governors[i]) || read_value("cur_freq", freq, sizeof(freq)))
 			break;
 		check_gpu_job(fd, bo);
+		report_voltage(governors[i], "7_vbuck1");
+		report_voltage(governors[i], "vsram_others");
 		if (read_value(path, info, sizeof(info)))
 			break;
 		clock = strstr(info, "drm-curfreq-");
