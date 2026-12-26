@@ -15,8 +15,14 @@
 
 	aliases {
 		i2c0 = &i2c0;
+		i2c1 = &i2c1;
+		i2c2 = &i2c2;
+		i2c3 = &i2c3;
+		i2c4 = &i2c4;
 		i2c5 = &i2c5;
+		i2c6 = &i2c6;
 		i2c7 = &i2c7;
+		i2c8 = &i2c8;
 		i2c9 = &i2c9;
 	};
 
@@ -534,6 +540,32 @@
 	};
 };
 
+/* GPIO118/119 belong to the SCP sensor bus. */
+&i2c1 {
+	status = "disabled";
+};
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
+&i2c3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c3_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
+&i2c4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c4_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
 &i2c5 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c5_pins>;
@@ -629,6 +661,13 @@
 	};
 };
 
+&i2c6 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c6_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
 &i2c7 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c7_pins>;
@@ -646,12 +685,18 @@
 	};
 };
 
+&i2c8 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c8_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+};
+
 &i2c9 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c9_pins>;
 	clock-frequency = <400000>;
-	/* The AP channel still times out when reading the actuator ID. */
-	status = "disabled";
+	status = "okay";
 
 	haptics@5a {
 		compatible = "oppo,cph2201-aw8697";
@@ -824,9 +869,41 @@
 		};
 	};
 
+	i2c2_pins: i2c2-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(141) | 1)>, <(MTK_PIN_NO(142) | 1)>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	i2c3_pins: i2c3-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(160) | 1)>, <(MTK_PIN_NO(161) | 1)>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	i2c4_pins: i2c4-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(139) | 1)>, <(MTK_PIN_NO(140) | 1)>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
 	i2c5_pins: i2c5-pins {
 		pins {
 			pinmux = <(MTK_PIN_NO(202) | 1)>, <(MTK_PIN_NO(203) | 1)>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	i2c6_pins: i2c6-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(200) | 1)>, <(MTK_PIN_NO(201) | 1)>;
 			input-enable;
 			bias-pull-up;
 		};
@@ -840,11 +917,19 @@
 		};
 	};
 
+	i2c8_pins: i2c8-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(122) | 1)>, <(MTK_PIN_NO(123) | 1)>;
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
 	i2c9_pins: i2c9-pins {
 		pins {
 			pinmux = <(MTK_PIN_NO(120) | 1)>, <(MTK_PIN_NO(121) | 1)>;
 			input-enable;
-			bias-disable;
+			bias-pull-up;
 		};
 	};
 
