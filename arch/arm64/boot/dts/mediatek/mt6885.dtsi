@@ -299,24 +299,27 @@
 
 				power-domain@c {
 					reg = <MT6893_POWER_DOMAIN_VDEC1>;
-					clocks = <&topckgen CLK_TOP_VDEC_SEL>;
-					clock-names = "vdec";
+					clocks = <&topckgen CLK_TOP_VDEC_SEL>,
+						 <&topckgen CLK_TOP_MDP_SEL>;
+					clock-names = "vdec", "mdp";
 					mediatek,infracfg = <&infracfg>;
 					#power-domain-cells = <0>;
 				};
 
 				power-domain@d {
 					reg = <MT6893_POWER_DOMAIN_VENC0>;
-					clocks = <&topckgen CLK_TOP_VENC_SEL>;
-					clock-names = "venc";
+					clocks = <&topckgen CLK_TOP_VENC_SEL>,
+						 <&topckgen CLK_TOP_MDP_SEL>;
+					clock-names = "venc", "mdp";
 					mediatek,infracfg = <&infracfg>;
 					#power-domain-cells = <0>;
 				};
 
 				power-domain@e {
 					reg = <MT6893_POWER_DOMAIN_VENC1>;
-					clocks = <&topckgen CLK_TOP_VENC_SEL>;
-					clock-names = "venc";
+					clocks = <&topckgen CLK_TOP_VENC_SEL>,
+						 <&topckgen CLK_TOP_MDP_SEL>;
+					clock-names = "venc", "mdp";
 					mediatek,infracfg = <&infracfg>;
 					#power-domain-cells = <0>;
 				};
