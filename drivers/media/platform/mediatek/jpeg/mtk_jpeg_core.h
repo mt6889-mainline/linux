@@ -65,6 +65,8 @@ enum mtk_jpeg_ctx_state {
  * @multi_core:		mark jpeg hw is multi_core or not
  * @jpeg_worker:		jpeg dec or enc worker
  * @support_34bit:	flag to check support for 34-bit DMA address
+ * @requires_32bit_iova:	require a translated 32-bit DMA address space
+ * @rdma_padding:		pad partial MCU blocks in encoder hardware
  */
 struct mtk_jpeg_variant {
 	struct clk_bulk_data *clks;
@@ -82,6 +84,8 @@ struct mtk_jpeg_variant {
 	bool multi_core;
 	void (*jpeg_worker)(struct work_struct *work);
 	bool support_34bit;
+	bool requires_32bit_iova;
+	bool rdma_padding;
 };
 
 struct mtk_jpeg_src_buf {
