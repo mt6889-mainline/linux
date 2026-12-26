@@ -263,15 +263,10 @@ int consys_conninfra_on_power_ctrl_mt6885(unsigned int enable)
 		udelay(500);
 
 		/* Disable AXI bus sleep protect */
-		/* Turn off AXI RX bus sleep protect (AP2CONN AHB Bus protect)
-		 * (apply this for INFRA AHB bus accessing when CONNSYS had been turned on)
-		 * Address: 0x1000_1718[31:0] (INFRA_TOPAXI_PROTECTEN2_CLR)
-		 * Data: 0x0000_0002
-		 * Action: write
-		 */
+		/* AP2CONN AHB RX uses bit 2 for both request and ACK. */
 		CONSYS_REG_WRITE(
 			CON_REG_INFRACFG_AO_ADDR + INFRA_TOPAXI_PROTECTEN2_CLR_OFFSET,
-			0x00000002);
+			BIT(2));
 
 #ifndef CONFIG_FPGA_EARLY_PORTING
 		/* Check AHB RX bus sleep protect turn off
@@ -400,16 +395,10 @@ int consys_conninfra_on_power_ctrl_mt6885(unsigned int enable)
 		if (check)
 			pr_err("Polling AXI Rx bus sleep protect turn on fail.\n");
 
-		/* Turn on AXI RX bus sleep protect (AP2CONN AXI Bus protect)
-		 * (apply this for INFRA AXI bus protection to prevent bus hang when
-		 * CONNSYS had been turned off)
-		 * Address: 0x1000_1714[31:0] (INFRA_TOPAXI_PROTECTEN2_SET)
-		 * Data: 0x0000_0002
-		 * Action: write
-		 */
+		/* AP2CONN AHB RX uses bit 2 for both request and ACK. */
 		CONSYS_REG_WRITE(
 			CON_REG_INFRACFG_AO_ADDR + INFRA_TOPAXI_PROTECTEN2_SET_OFFSET,
-			0x00000002);
+			BIT(2));
 		/* check AHB RX bus sleep protect turn on (polling "10 times")
 		 * Address: 0x1000_1724[2] (INFRA_TOPAXI_PROTECTEN2_STA1[2])
 		 * Value: 1'b1
