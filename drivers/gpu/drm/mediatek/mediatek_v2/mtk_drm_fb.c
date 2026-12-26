@@ -4,6 +4,7 @@
  */
 
 #include <drm/drm_crtc_helper.h>
+#include <drm/drm_damage_helper.h>
 #include <drm/clients/drm_fbdev_helper.h>
 #include <drm/drm_gem.h>
 #include <drm/drm_framebuffer.h>
@@ -105,6 +106,7 @@ static void mtk_drm_fb_destroy(struct drm_framebuffer *fb)
 static const struct drm_framebuffer_funcs mtk_drm_fb_funcs = {
 	.create_handle = mtk_drm_fb_create_handle,
 	.destroy = mtk_drm_fb_destroy,
+	.dirty = drm_atomic_helper_dirtyfb,
 };
 
 static struct mtk_drm_fb *
