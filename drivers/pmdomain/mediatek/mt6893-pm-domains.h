@@ -652,6 +652,7 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
 		},
 		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 	},
+	[MT6893_POWER_DOMAIN_MDP] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MDP],
 	[MT6893_POWER_DOMAIN_AUDIO] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_AUDIO],
 };
 
