@@ -297,31 +297,39 @@
 					#power-domain-cells = <0>;
 				};
 
-				power-domain@c {
-					reg = <MT6893_POWER_DOMAIN_VDEC1>;
-					clocks = <&topckgen CLK_TOP_VDEC_SEL>,
-						 <&topckgen CLK_TOP_MDP_SEL>;
-					clock-names = "vdec", "mdp";
+				/* Keep the MDP side of the shared isolation links powered. */
+				power-domain@f {
+					reg = <MT6893_POWER_DOMAIN_MDP>;
+					clocks = <&topckgen CLK_TOP_MDP_SEL>;
+					clock-names = "mdp";
 					mediatek,infracfg = <&infracfg>;
-					#power-domain-cells = <0>;
-				};
+					#address-cells = <1>;
+					#size-cells = <0>;
+					#power-domain-cells = <1>;
 
-				power-domain@d {
-					reg = <MT6893_POWER_DOMAIN_VENC0>;
-					clocks = <&topckgen CLK_TOP_VENC_SEL>,
-						 <&topckgen CLK_TOP_MDP_SEL>;
-					clock-names = "venc", "mdp";
-					mediatek,infracfg = <&infracfg>;
-					#power-domain-cells = <0>;
-				};
+					power-domain@c {
+						reg = <MT6893_POWER_DOMAIN_VDEC1>;
+						clocks = <&topckgen CLK_TOP_VDEC_SEL>;
+						clock-names = "vdec";
+						mediatek,infracfg = <&infracfg>;
+						#power-domain-cells = <0>;
+					};
 
-				power-domain@e {
-					reg = <MT6893_POWER_DOMAIN_VENC1>;
-					clocks = <&topckgen CLK_TOP_VENC_SEL>,
-						 <&topckgen CLK_TOP_MDP_SEL>;
-					clock-names = "venc", "mdp";
-					mediatek,infracfg = <&infracfg>;
-					#power-domain-cells = <0>;
+					power-domain@d {
+						reg = <MT6893_POWER_DOMAIN_VENC0>;
+						clocks = <&topckgen CLK_TOP_VENC_SEL>;
+						clock-names = "venc";
+						mediatek,infracfg = <&infracfg>;
+						#power-domain-cells = <0>;
+					};
+
+					power-domain@e {
+						reg = <MT6893_POWER_DOMAIN_VENC1>;
+						clocks = <&topckgen CLK_TOP_VENC_SEL>;
+						clock-names = "venc";
+						mediatek,infracfg = <&infracfg>;
+						#power-domain-cells = <0>;
+					};
 				};
 
 				power-domain@11 {
@@ -725,11 +733,39 @@
 			clock-names = "apb", "smi", "gals0", "gals1";
 		};
 
+		larb5: smi-larb@1600d000 {
+			compatible = "mediatek,mt6893-smi-larb";
+			reg = <0 0x1600d000 0 0x1000>;
+			interrupts = <GIC_SPI 426 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&vdec_soc_clk CLK_VDEC_SOC_LARB1>,
+				 <&vdec_soc_clk CLK_VDEC_SOC_LARB1>;
+			clock-names = "apb", "smi";
+			power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
+			mediatek,larb-id = <5>;
+			mediatek,smi = <&smi_common>;
+			mediatek,comm-port-id = <2>;
+			status = "disabled";
+		};
+
 		vdec_soc_clk: clock-controller@1600f000 {
 			compatible = "mediatek,mt6885-vdecsys-soc";
 			reg = <0 0x1600f000 0 0x1000>;
 			power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
 			#clock-cells = <1>;
+		};
+
+		larb4: smi-larb@1602e000 {
+			compatible = "mediatek,mt6893-smi-larb";
+			reg = <0 0x1602e000 0 0x1000>;
+			interrupts = <GIC_SPI 428 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&vdec_clk CLK_VDEC_LARB1>,
+				 <&vdec_clk CLK_VDEC_LARB1>;
+			clock-names = "apb", "smi";
+			power-domains = <&spm MT6893_POWER_DOMAIN_VDEC1>;
+			mediatek,larb-id = <4>;
+			mediatek,smi = <&mdp_smi_common>;
+			mediatek,comm-port-id = <2>;
+			status = "disabled";
 		};
 
 		vdec_clk: clock-controller@1602f000 {
@@ -746,11 +782,56 @@
 			#clock-cells = <1>;
 		};
 
+		larb7: smi-larb@17010000 {
+			compatible = "mediatek,mt6893-smi-larb";
+			reg = <0 0x17010000 0 0x1000>;
+			interrupts = <GIC_SPI 307 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&venc_clk CLK_VENC0_SET0_LARB>,
+				 <&venc_clk CLK_VENC0_SET1_VENC>;
+			clock-names = "apb", "smi";
+			power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+			mediatek,larb-id = <7>;
+			mediatek,smi = <&smi_common>;
+			mediatek,comm-port-id = <3>;
+			status = "disabled";
+		};
+
 		venc_c1_clk: clock-controller@17800000 {
 			compatible = "mediatek,mt6885-vencsys-c1";
 			reg = <0 0x17800000 0 0x1000>;
 			power-domains = <&spm MT6893_POWER_DOMAIN_VENC1>;
 			#clock-cells = <1>;
+		};
+
+		larb8: smi-larb@17810000 {
+			compatible = "mediatek,mt6893-smi-larb";
+			reg = <0 0x17810000 0 0x10000>;
+			interrupts = <GIC_SPI 312 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&venc_c1_clk CLK_VENC1_SET0_LARB>,
+				 <&venc_c1_clk CLK_VENC1_SET1_VENC>;
+			clock-names = "apb", "smi";
+			power-domains = <&spm MT6893_POWER_DOMAIN_VENC1>;
+			mediatek,larb-id = <8>;
+			mediatek,smi = <&mdp_smi_common>;
+			mediatek,comm-port-id = <3>;
+			status = "disabled";
+		};
+
+		mdpsys: clock-controller@1f000000 {
+			compatible = "mediatek,mt6885-mdpsys", "mediatek,mt6893-mdpsys";
+			reg = <0 0x1f000000 0 0x1000>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_MDP>;
+			#clock-cells = <1>;
+		};
+
+		mdp_smi_common: smi-common@1f002000 {
+			compatible = "mediatek,mt6893-smi-common";
+			reg = <0 0x1f002000 0 0x1000>;
+			clocks = <&mdpsys CLK_MDP_APB_BUS>, <&mdpsys CLK_MDP_SMI1>,
+				 <&mdpsys CLK_MDP_APMCU_GALS>, <&mdpsys CLK_MDP_SMI2>;
+			clock-names = "apb", "smi", "gals0", "gals1";
+			power-domains = <&spm MT6893_POWER_DOMAIN_MDP>;
+			status = "disabled";
 		};
 	};
 
