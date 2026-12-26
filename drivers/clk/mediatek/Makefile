@@ -73,7 +73,7 @@ obj-$(CONFIG_COMMON_CLK_MT7988) += clk-mt7988-infracfg.o
 obj-$(CONFIG_COMMON_CLK_MT7988) += clk-mt7988-eth.o
 obj-$(CONFIG_COMMON_CLK_MT7988) += clk-mt7988-xfipll.o
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6885-mfg.o clk-mt6885-mcu.o clk-mt6885-vcodec.o
-obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893-afe.o clk-mt6893-mm.o
+obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893-afe.o clk-mt6893-mdp.o clk-mt6893-mm.o
 obj-$(CONFIG_COMMON_CLK_MT6893) += clk-mt6893-apmixedsys.o clk-mt6893-topckgen.o \
 				   clk-mt6893-infra_ao.o clk-mt6893-imp_iic_wrap.o
 obj-$(CONFIG_COMMON_CLK_MT8135) += clk-mt8135-apmixedsys.o clk-mt8135.o
