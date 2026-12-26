@@ -16,6 +16,12 @@ if [[ $3 == arch-* ]]; then
         install -Dm644 "$wave" "$r/usr/lib/firmware/aw8697_haptic_235.bin"
     fi
     if grep -qx CONFIG_MTK_MT6885_NANOHUB=y "$RENO_BUILD/.config"; then
+        cal=.work/device/sensor-cal
+        if [[ -f $cal ]]; then
+            [[ $(stat -c %s "$cal") == 28 ]]
+            cmp -s "$cal.serial" .work/device/serial
+            install -Dm600 "$cal" "$r/usr/lib/firmware/mediatek/cph2201-nanohub-cal.bin"
+        fi
         install -m755 linux-7.4/tools/reno5pro/sensors.sh "$r/usr/bin/sensors"
     fi
     install -m755 linux-7.4/tools/reno5pro/transfer.sh "$r/usr/bin/transfer"
