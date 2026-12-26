@@ -1136,7 +1136,10 @@ int main(void)
 				if (VENDOR_DISPLAY && !TEST_S2IDLE)
 					report_class("backlight", "actual_brightness");
 				check_kms();
-				report_video_power(true);
+				if (VENDOR_DISPLAY)
+					put("/dev/kmsg", "CPH2201 testing three video PM cycles\n");
+				for (int n = 0; n < (VENDOR_DISPLAY ? 3 : 1); n++)
+					report_video_power(true);
 				check_gpu();
 				report_rails();
 				if (TEST_AUDIO) {

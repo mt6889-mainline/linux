@@ -133,6 +133,12 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check('clock and power cleanup without stalls', len(times) == 3 and
               0 <= float(times[-1]) - float(times[0]) < 1 and
               not found(r'(?:bus protection(?: release)?|SRAM power (?:up|down)|power off) failed:'))
+    cycles = 3 if 'CPH2201 testing three video PM cycles' in after else 1
+
+    def cycled(kind, base):
+        states = re.findall(rf'CPH2201 video {kind} {base} (\w+)', after)
+        return states == ['resumed', 'suspended'] * cycles
+
     dual_smi = 'CPH2201 checking video larbs on MM and MDP' in log or '1f002000.smi-common' in log
     if 'CPH2201 checking video larbs' in log:
         larbs = ('1600d000', '1602e000', '17010000', '17810000')
@@ -145,11 +151,10 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
             f'CPH2201 video larb {base} suspended' in before for base in larbs))
         check('codec SMI resume and return to idle', 'video larb cycle failed' not in after and
               not found(r'\[SMI\]larb:[4578], suspend but busy|Error: larb\([4578]\) ref count') and
-              all(re.search(rf'video larb {base} resumed[\s\S]*?video larb {base} suspended', after)
-                  for base in larbs))
-    if 'CPH2201 cycling video clocks' in after:
+              all(cycled('larb', base) for base in larbs))
+    if 'CPH2201 cycling video clocks' in after or cycles > 1:
         check('codec clock resume and return to idle', 'video clock cycle failed' not in after and
-              all(re.search(rf'video clock {base} resumed[\s\S]*?video clock {base} suspended', after)
+              all(cycled('clock', base)
                   for base in ('1600f000', '1602f000', '17000000', '17800000')))
         if v2:
             check('v2 display initialization', not found(
