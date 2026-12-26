@@ -7,7 +7,7 @@ import re
 
 
 def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False,
-               require_audio=False, require_sensors=False):
+               require_audio=False, require_sensors=False, require_radios=False):
     missing = []
 
     def check(label, passed):
@@ -246,6 +246,14 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
                   (sensor != 'illuminance' or all(int(v) >= 0 for v in samples)))
         check('sensor requests without errors', not found(
             r'CPH2201 NanoHub (read failed|unavailable)|mt6885-nanohub .* (failed|timeout)'))
+    if require_radios or 'CPH2201 Wi-Fi ' in log or 'CPH2201 Bluetooth ' in log:
+        check('MT6885 connectivity', 'CPH2201 mtk_conninfra bound to 18000000.consys' in log)
+        pool = re.search(r'AXI rings use (\d+) of (\d+) DMA bytes', log)
+        check('Wi-Fi AXI DMA', pool and 0 < int(pool[1]) <= int(pool[2]) == 0xf20000)
+        check('Wi-Fi station and driver', 'CPH2201 wlan bound to 18000000.wifi' in log and
+              'CPH2201 Wi-Fi wlan0 up nl80211 station driver ready' in log)
+        check('Bluetooth HCI commands and calibration', found(
+            r'CPH2201 Bluetooth hci0 version \d+ manufacturer \d+ ACL MTU [1-9]\d* address verified$'))
     check('Samsung touch registration', 'name Samsung S6SY792' in log)
     check('RTC', found(r'rtc0/date 20\d\d-\d\d-\d\d'))
     check('battery telemetry', all(found(rf'bq28z610-0/{attr} -?\d+')
@@ -279,7 +287,9 @@ if __name__ == '__main__':
                         help='require capture DMA and VAUD18 power cycling')
     parser.add_argument('--require-sensors', action='store_true',
                         help='require two readings of each NanoHub sensor')
+    parser.add_argument('--require-radios', action='store_true',
+                        help='require Wi-Fi station and local Bluetooth HCI tests')
     args = parser.parse_args()
     raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle,
                                     args.require_arch, args.require_kms, args.require_audio,
-                                    args.require_sensors))
+                                    args.require_sensors, args.require_radios))

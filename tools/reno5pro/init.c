@@ -1017,13 +1017,13 @@ static void check_haptics(void)
 }
 
 /* A slow firmware response must not delay the return to LK. */
-static void sample_hub(void)
+static void run_test(char *path)
 {
-	char *const args[] = { "sensors", NULL };
+	char *const args[] = { path, NULL };
 
-	if (access("/bin/sensors", X_OK) || fork())
+	if (access(path, X_OK) || fork())
 		return;
-	execve("/bin/sensors", args, env);
+	execve(path, args, env);
 	exit(1);
 }
 
@@ -1142,7 +1142,17 @@ int main(void)
 			if (TIMEOUT)
 				check_input();
 			if (TIMEOUT && (i == 85 || i == 270))
-				sample_hub();
+				run_test("/bin/sensors");
+			if (TIMEOUT && i == 130)
+				run_test("/bin/test-bt");
+			if (TIMEOUT && i == 210) {
+				if (!access("/bin/test-wifi", X_OK)) {
+					report_driver("mtk_conninfra");
+					report_driver("wlan");
+					report_class("net", "operstate");
+				}
+				run_test("/bin/test-wifi");
+			}
 			if (i == 30)
 				report_hardware();
 			if (TIMEOUT && i == 100 && !access("/lib/firmware/aw8697_haptic_235.bin", R_OK))

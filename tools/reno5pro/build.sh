@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
-if [[ ${1:-} == arch-v2-test ]]; then
+umask 077
+if [[ ${1:-} == arch-radios-test ]]; then
+    export RENO_DISPLAY=radios
+elif [[ ${1:-} == arch-v2-test ]]; then
     export RENO_DISPLAY=v2
 else
     export RENO_DISPLAY=lk
@@ -9,14 +12,20 @@ fi
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 case "${1:-}" in
-    test|arch-test|arch-v2-test) seconds=45 ;;
+    test|arch-test|arch-v2-test|arch-radios-test) seconds=45 ;;
     shell|arch-shell) seconds=0 ;;
-    *) echo 'Specify test, shell, arch-test, arch-v2-test or arch-shell' >&2; exit 2 ;;
+    *) echo 'Specify test, shell, arch-test, arch-v2-test, arch-radios-test or arch-shell' >&2; exit 2 ;;
 esac
 kernel_make reno5pro_defconfig
-if [[ $RENO_DISPLAY == v2 ]]; then
+if [[ $RENO_DISPLAY != lk ]]; then
     kernel_make reno5pro-v2.config
     for opt in DRM_MEDIATEK_V2 DRM_PANEL_OPPO_ANA6705 MTK_CMDQ_MBOX_EXT MTK_MML DRM_PANFROST; do
+        grep -qx "CONFIG_$opt=y" "$RENO_BUILD/.config"
+    done
+fi
+if [[ $RENO_DISPLAY == radios ]]; then
+    kernel_make reno5pro-radios.config
+    for opt in MTK_COMBO MTK_COMBO_WIFI MTK_COMBO_BT MTK_BTIF BT CFG80211 DMA_DECLARE_COHERENT; do
         grep -qx "CONFIG_$opt=y" "$RENO_BUILD/.config"
     done
 fi
