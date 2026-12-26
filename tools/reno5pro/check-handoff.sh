@@ -56,6 +56,38 @@ static int provider(const void *fdt, int node, const char *key)
     return supplier;
 }
 
+static void check_radios(const void *stock, const void *board)
+{
+    static const struct {
+        const char *name;
+        int regs, irqs, pool;
+    } devices[] = {
+        { "/btif@1100c000", 3, 3, 0 },
+        { "/consys@18000000", 16, 0, 1 },
+        { "/bt@18000000", 7, 2, 0 },
+        { "/wifi@18000000", 1, 2, 1 },
+    };
+    for (size_t i = 0; i < ARRAY_SIZE(devices); i++) {
+        char path[40];
+        snprintf(path, sizeof(path), "/soc%s", devices[i].name);
+        int a = fdt_path_offset(stock, devices[i].name);
+        int b = fdt_path_offset(board, path);
+        compare_property(stock, a, board, b, "reg", devices[i].regs * 16);
+        if (devices[i].irqs)
+            compare_property(stock, a, board, b, "interrupts", devices[i].irqs * 12);
+        if (!devices[i].pool)
+            continue;
+        a = provider(stock, a, "memory-region");
+        b = provider(board, b, "memory-region");
+        compare_property(stock, a, board, b, "size", 8);
+        compare_property(stock, a, board, b, "alignment", 8);
+        compare_property(stock, a, board, b, "alloc-ranges", 16);
+        assert(!strcmp(fdt_get_name(stock, a, NULL), fdt_get_name(board, b, NULL)));
+        assert(fdt_getprop(board, b, "no-map", NULL));
+    }
+    puts("Verified CPH2201 radio registers, IRQs and DMA reservations against OPPO.");
+}
+
 static void check_video_smi(const void *stock, const void *board)
 {
     unsigned int seen = 0;
@@ -121,6 +153,8 @@ int main(void) {
     const char *status = fdt_getprop(lk, dsi, "status", NULL);
     assert(status && !strcmp(status, "okay"));
     assert(fdt_node_offset_by_compatible(lk, -1, "simple-framebuffer") < 0);
+    if (fdt_path_offset(lk, "/soc/consys@18000000") >= 0)
+        check_radios(orig, lk);
     if (v2) {
         check_video_smi(orig, lk);
         assert(fdt_path_offset(lk, "/soc/display-refresh@1400e000") < 0);
