@@ -13,6 +13,14 @@
 	default_tokens = /bits/ 16 <700 701 702 703 704 710 711>;
 };
 
+&gce_m {
+	status = "okay";
+	#mbox-cells = <3>;
+	#gce-event-cells = <1>;
+	#gce-subsys-cells = <2>;
+	default_tokens = /bits/ 16 <700 701 702 703 704 710 711>;
+};
+
 &larb0 {
 	mediatek,larb-id = <0>;
 };
