@@ -652,7 +652,15 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
 		},
 		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 	},
-	[MT6893_POWER_DOMAIN_MDP] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MDP],
+	/* LK keeps MDP active. Its isolation bits overlap the codec domains. */
+	[MT6893_POWER_DOMAIN_MDP] = {
+		.name = "mdp",
+		.sta_mask = BIT(19),
+		.ctl_offs = 0x34c,
+		.pwr_sta_offs = 0x16c,
+		.pwr_sta2nd_offs = 0x170,
+		.caps = MTK_SCPD_FIRMWARE_ON,
+	},
 	[MT6893_POWER_DOMAIN_AUDIO] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_AUDIO],
 };
 
