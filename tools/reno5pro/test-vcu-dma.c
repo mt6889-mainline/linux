@@ -2,6 +2,7 @@
 /* Check VCU work-buffer allocation and the ARM32 service's two mmap aliases. */
 #include <nolibc.h>
 #include <linux/mtk-vcu.h>
+#include <linux/mtk-vcu-gce.h>
 
 static void fail(const char *step)
 {
@@ -15,6 +16,47 @@ static void fail(const char *step)
 static void *map(int fd, size_t size, uint64_t offset)
 {
 	return mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, offset);
+}
+
+static void test_scratch(int fd, int other, int page)
+{
+	static const char ok[] = "CPH2201 VCU scratch pages and GCE bounds passed\n";
+	static struct mtk_vcu_gce_cmds cmds;
+	struct mtk_vcu_gce_submit req = { .commands = (uintptr_t)&cmds };
+	struct mtk_vcu_memory mem = { .len = page };
+	uint8_t *a, *b;
+	uint64_t offset;
+
+	if (ioctl(fd, MTK_VCU_PA_ALLOC, &mem)) {
+		if (errno == ENOTTY)
+			return;
+		fail("scratch allocate");
+	}
+	if (!mem.tag || mem.len != page || mem.iova || mem.pa % page ||
+	    mem.pa < MTK_VCU_SCRATCH_BASE || mem.pa >= MTK_VCU_SCRATCH_END)
+		fail("scratch handle");
+	offset = MTK_VCU_PA_BASE + mem.pa;
+	if (map(other, page, mem.pa) != MAP_FAILED || errno != ENOENT)
+		fail("scratch owner");
+	if (map(fd, 2 * page, offset) != MAP_FAILED || errno != EINVAL)
+		fail("scratch bounds");
+	a = map(fd, page, mem.pa);
+	b = map(fd, page, offset);
+	if (a == MAP_FAILED || b == MAP_FAILED || a[0] || b[page - 1])
+		fail("scratch map");
+	a[page - 1] = 0x56;
+	if (b[page - 1] != 0x56 || munmap(a, page))
+		fail("scratch alias");
+	if (!ioctl(fd, MTK_VCU_PA_FREE, &mem) || errno != EBUSY)
+		fail("scratch mapped release");
+	if (munmap(b, page) || ioctl(fd, MTK_VCU_PA_FREE, &mem) || mem.pa || mem.tag)
+		fail("scratch free");
+	if (map(fd, page, offset) != MAP_FAILED || errno != ENOENT)
+		fail("scratch released allocation");
+	cmds.count = MTK_VCU_GCE_MAX_CMDS + 1;
+	if (!ioctl(fd, MTK_VCU_GCE_FLUSH, &req) || errno != EINVAL)
+		fail("GCE command count");
+	write(1, ok, sizeof(ok) - 1);
 }
 
 int main(void)
@@ -65,6 +107,7 @@ int main(void)
 		fail("free");
 	if (map(fd, page, offset) != MAP_FAILED || errno != ENOENT)
 		fail("released allocation");
+	test_scratch(fd, other, page);
 	close(other);
 	close(fd);
 	write(1, ok, sizeof(ok) - 1);
