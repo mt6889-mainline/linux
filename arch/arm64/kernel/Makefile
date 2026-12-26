@@ -91,6 +91,9 @@ endif
 obj-$(CONFIG_MTK_RENO5PRO_LK) += reno5pro.o reno5pro-board.dtb.o
 ifeq ($(CONFIG_DRM_MEDIATEK_V2),y)
 $(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_DRM_MEDIATEK_V2
+ifeq ($(CONFIG_VIDEO_MEDIATEK_JPEG),y)
+$(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_VIDEO_MEDIATEK_JPEG
+endif
 ifeq ($(CONFIG_MTK_COMBO),y)
 $(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_MTK_COMBO
 endif

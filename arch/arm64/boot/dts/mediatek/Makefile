@@ -9,6 +9,7 @@ dtb-$(CONFIG_ARCH_MEDIATEK) += mt6797-x20-dev.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt6885-oppo-reno5pro.dtb
 dtb-$(CONFIG_DRM_MEDIATEK_V2) += mt6885-oppo-reno5pro-v2.dtb
 dtb-$(CONFIG_MTK_COMBO) += mt6885-oppo-reno5pro-radios.dtb
+dtb-$(CONFIG_VIDEO_MEDIATEK_JPEG) += mt6885-oppo-reno5pro-video.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt7622-rfb1.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt7622-bananapi-bpi-r64.dtb
 dtb-$(CONFIG_ARCH_MEDIATEK) += mt7981b-cudy-wr3000-v1.dtb
