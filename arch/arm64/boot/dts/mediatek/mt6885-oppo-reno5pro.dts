@@ -56,24 +56,38 @@
 		};
 	};
 
-	/* Both MFG supplies stay at 750 mV throughout this subset. */
+	/* MT6885 sign-off limits, rounded up across bins. SRAM stays at 750 mV. */
 	gpu_opps: opp-table-gpu {
 		compatible = "operating-points-v2";
 
 		opp-350000000 {
 			opp-hz = /bits/ 64 <350000000>;
+			opp-microvolt = <625000>;
 		};
 
 		opp-492000000 {
 			opp-hz = /bits/ 64 <492000000>;
+			opp-microvolt = <637500>;
 		};
 
 		opp-614000000 {
 			opp-hz = /bits/ 64 <614000000>;
+			opp-microvolt = <650000>;
 		};
 
 		opp-675000000 {
 			opp-hz = /bits/ 64 <675000000>;
+			opp-microvolt = <650000>;
+		};
+
+		opp-755000000 {
+			opp-hz = /bits/ 64 <755000000>;
+			opp-microvolt = <700000>;
+		};
+
+		opp-836000000 {
+			opp-hz = /bits/ 64 <836000000>;
+			opp-microvolt = <750000>;
 		};
 	};
 
@@ -169,6 +183,7 @@
 };
 
 &gpu {
+	mali-supply = <&mt6315_7_vbuck1>;
 	operating-points-v2 = <&gpu_opps>;
 	status = "okay";
 };
@@ -540,6 +555,7 @@
 		regulators {
 			mt6315_7_vbuck1: vbuck1 {
 				regulator-name = "7_vbuck1";
+				regulator-settling-time-us = <50>;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <256>;
