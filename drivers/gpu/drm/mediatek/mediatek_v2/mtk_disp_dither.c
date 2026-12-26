@@ -778,6 +778,9 @@ static void mtk_disp_dither_dts_parse(const struct device_node *np,
 		g_pure_clr_param->pure_clr_num = 0;
 	}
 
+	if (!g_pure_clr_param->pure_clr_num)
+		return;
+
 	if (of_property_read_u32_array(np, "pure_clr_rgb",
 		&g_pure_clr_param->pure_clr[0][0],
 		PURE_CLR_RGB * g_pure_clr_param->pure_clr_num)) {
