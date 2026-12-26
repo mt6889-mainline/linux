@@ -1,0 +1,123 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/iio/oppo,cph2201-nanohub.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: OPPO Reno5 Pro MT6885 Sensor Co-Processor and NanoHub
+
+maintainers:
+  - linux-mediatek@lists.infradead.org
+
+description: |
+  The CPH2201 boots both RISC-V cores of its MediaTek Sensor Co-Processor
+  (SCP) from firmware staged by LK. The two cores share one clock, one
+  power vote and a memory pool. This firmware owns the sensor buses and
+  reports samples over the legacy NanoHub mailbox protocol. The mailbox
+  layout and pool offsets are part of the CPH2201 firmware interface.
+
+properties:
+  compatible:
+    const: oppo,cph2201-nanohub
+
+  reg:
+    items:
+      - description: SCP SRAM containing the LK handoff
+      - description: Shared SCP configuration
+      - description: Core 0 configuration and reset
+      - description: Core 1 configuration and reset
+      - description: Mailbox 1 slots and interrupt registers
+      - description: Mailbox 2 slots and interrupt registers
+      - description: Mailbox 3 slots and interrupt registers
+      - description: Mailbox 4 slots and interrupt registers
+
+  reg-names:
+    items:
+      - const: sram
+      - const: cfg
+      - const: core0
+      - const: core1
+      - const: mbox1
+      - const: mbox2
+      - const: mbox3
+      - const: mbox4
+
+  interrupts:
+    items:
+      - description: Core 0 watchdog
+      - description: Core 1 watchdog
+      - description: Mailbox 1
+      - description: Mailbox 2
+      - description: Mailbox 3
+      - description: Mailbox 4
+
+  interrupt-names:
+    items:
+      - const: core0
+      - const: core1
+      - const: mbox1
+      - const: mbox2
+      - const: mbox3
+      - const: mbox4
+
+  clocks:
+    maxItems: 1
+    description: SCP clock mux, initialized to the 26 MHz oscillator
+
+  mediatek,infracfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Infrastructure controller with the SCP wake handshake
+
+  memory-region:
+    maxItems: 1
+    description: |
+      Three MiB of shared memory aligned to 16 MiB in the SCP address
+      window, separate from the LK firmware reservation.
+
+  vcore-supply:
+    description: Dedicated MT6359P VGPU11 SSHUB voltage vote
+
+required:
+  - compatible
+  - reg
+  - reg-names
+  - interrupts
+  - interrupt-names
+  - clocks
+  - mediatek,infracfg
+  - memory-region
+  - vcore-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6893-clk.h>
+    #include <dt-bindings/interrupt-controller/arm-gic.h>
+
+    sensor-hub@10500000 {
+        compatible = "oppo,cph2201-nanohub";
+        reg = <0x10500000 0x180000>,
+              <0x10724000 0x1000>,
+              <0x10730000 0x1000>,
+              <0x10740000 0x1000>,
+              <0x107fc000 0x110>,
+              <0x107fd000 0x110>,
+              <0x107fe000 0x110>,
+              <0x107ff000 0x110>;
+        reg-names = "sram", "cfg", "core0", "core1",
+                    "mbox1", "mbox2", "mbox3", "mbox4";
+        interrupts = <GIC_SPI 434 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 435 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 437 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 438 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 439 IRQ_TYPE_LEVEL_HIGH>,
+                     <GIC_SPI 440 IRQ_TYPE_LEVEL_HIGH>;
+        interrupt-names = "core0", "core1", "mbox1", "mbox2", "mbox3", "mbox4";
+        clocks = <&topckgen CLK_TOP_SCP_SEL>;
+        assigned-clocks = <&topckgen CLK_TOP_SCP_SEL>;
+        assigned-clock-parents = <&clk26m>;
+        mediatek,infracfg = <&infracfg>;
+        memory-region = <&scp_shmem>;
+        vcore-supply = <&mt6359_vgpu11_sshub_buck_reg>;
+    };
