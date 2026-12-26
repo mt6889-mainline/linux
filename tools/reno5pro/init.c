@@ -634,9 +634,16 @@ static void report_hardware(void)
 {
 	report_driver("mtk_cmdq");
 	report_class("backlight", "brightness");
-	if (TIMEOUT && !put("/sys/class/backlight/ana6705/brightness", "400")) {
+	if (TIMEOUT) {
+		const char *path = "/sys/class/backlight/ana6705/brightness";
+		int ret = put(path, "400");
+
 		msleep(300);
-		if (!put("/sys/class/backlight/ana6705/brightness", "640"))
+		if (put(path, "640") || ret)
+			put("/dev/kmsg", "CPH2201 ANA6705 backlight request failed\n");
+		else if (VENDOR_DISPLAY)
+			put("/dev/kmsg", "CPH2201 ANA6705 brightness 400 and 640 submitted\n");
+		else
 			put("/dev/kmsg", "CPH2201 ANA6705 DCS brightness 400 to 640 passed\n");
 	}
 	report_class("udc", "current_speed");
