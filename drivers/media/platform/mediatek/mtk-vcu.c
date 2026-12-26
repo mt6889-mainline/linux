@@ -38,15 +38,19 @@
 #define VCU_IPI_MAX		50
 #define VCU_DEC_OPEN		0xa000
 #define VCU_DEC_CLOSE		0xa003
+#define VCU_DEC_SET_PARAM	0xa005
 #define VCU_DEC_QUERY		0xa006
 #define VCU_DEC_QUERY_ACK	0xb006
 #define VCU_ENC_OPEN		0xc000
+#define VCU_ENC_SET_PARAM	0xc001
 #define VCU_ENC_CLOSE		0xc003
 #define VCU_ENC_QUERY		0xc004
 #define VCU_ENC_QUERY_ACK	0xd004
 #define VCU_DEC_GET_FORMATS	8
 #define VCU_ENC_GET_FORMATS	0
 
+#define VCU_DEC_FRAME_SIZE	1
+#define VCU_ENC_NV12		6
 #define VCU_ACK_OFFSET		0x1000
 #define VCU_TIMEOUT_MS		1500
 
@@ -91,6 +95,64 @@ struct vcu_close_msg {
 	u32 address;
 };
 
+struct vcu_dec_param {
+	u32 cmd;
+	u32 address;
+	u32 id;
+	u32 data[8];
+};
+
+struct vcu_enc_param {
+	u32 cmd;
+	u32 address;
+	u32 id;
+	u32 count;
+	u32 data[8];
+};
+
+/* Prefix of the MT6885 venc_vsi. All optional modes default to zero. */
+struct vcu_enc_config {
+	u32 format;
+	u32 bitrate;
+	u32 width;
+	u32 height;
+	u32 stride;
+	u32 coded_height;
+	u32 gop_size;
+	u32 intra_period;
+	u32 fps;
+	u32 profile;
+	u32 level;
+	u32 wfd;
+	u32 operation_rate;
+	u32 scenario;
+	u32 prepend_header;
+	u32 bitrate_mode;
+	u32 roi_rc_qp;
+	u32 roi_enabled;
+	u32 heif_grid_size;
+	u32 color[17];
+	u32 resolution_change;
+	u32 max_width;
+	u32 max_height;
+	u32 b_frames;
+	u32 slbc_ready;
+	u32 i_qp;
+	u32 p_qp;
+	u32 b_qp;
+	u32 svp_mode;
+	u32 secure_handle;
+	u32 tsvc;
+	u32 max_qp;
+	u32 min_qp;
+	u32 qp_delta;
+	u32 qp_mode;
+	u32 frame_qp;
+	u32 max_ref_p;
+	u32 max_ref_buf;
+	u32 dummy_nal;
+};
+
 struct vcu_session_ack {
 	u32 cmd;
 	s32 status;
@@ -99,6 +161,9 @@ struct vcu_session_ack {
 	u32 reserved;
 };
 
+static_assert(sizeof(struct vcu_dec_param) == 44);
+static_assert(sizeof(struct vcu_enc_param) == 48);
+static_assert(sizeof(struct vcu_enc_config) == 220);
 static_assert(sizeof(struct vcu_open_msg) == 16);
 static_assert(sizeof(struct vcu_close_msg) == 8);
 static_assert(sizeof(struct vcu_session_ack) == 24);
@@ -109,6 +174,7 @@ static_assert(sizeof(struct vcu_ack) == 40);
 
 struct mtk_vcu_ctx {
 	u64 instance;
+	bool configured;
 	u32 address;
 	bool encoder;
 };
@@ -421,6 +487,83 @@ static bool vcu_valid_address(u32 address, size_t size)
 	       address - vcu.base <= vcu.size - size;
 }
 
+static int vcu_set_encode_params(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
+{
+	struct vcu_enc_param msg = {
+		.cmd = VCU_ENC_SET_PARAM,
+		.address = ctx->address,
+	};
+	struct vcu_enc_config config = {
+		.format = VCU_ENC_NV12,
+		.bitrate = 1000000,
+		.width = width,
+		.height = height,
+		.stride = width,
+		.coded_height = height,
+		.gop_size = 30,
+		.intra_period = 30,
+		.fps = 30,
+		.profile = V4L2_MPEG_VIDEO_H264_PROFILE_BASELINE,
+		.level = V4L2_MPEG_VIDEO_H264_LEVEL_3_1,
+		.max_qp = 51,
+	};
+	struct vcu_channel *chan = &vcu.channels[1];
+	unsigned int i;
+
+	{
+		guard(mutex)(&vcu_lock);
+		if (chan->ctx != ctx || !vcu_valid_address(ctx->address, VCU_ENC_VSI_SIZE))
+			return -ESHUTDOWN;
+		for (i = 0; i < chan->count; i++) {
+			const struct mtk_vcu_format *fmt = &chan->formats[i];
+
+			if (fmt->type == MTK_VCU_FMT_FRAME && fmt->num_planes == 2 &&
+			    fmt->fourcc == V4L2_PIX_FMT_NV12M)
+				break;
+		}
+		if (i == chan->count)
+			return -EOPNOTSUPP;
+		memcpy(vcu.shmem + (ctx->address - vcu.base), &config, sizeof(config));
+	}
+	return vcu_call(ctx, msg.cmd, &msg, sizeof(msg));
+}
+
+/**
+ * mtk_vcu_h264_configure() - set coded size for a new H.264 session
+ * @ctx: session returned by mtk_vcu_h264_open()
+ * @width: frame width, multiple of 16
+ * @height: frame height, multiple of 32
+ *
+ * Encoder sessions use two-plane NV12 and Baseline Level 3.1, 1 Mbps at
+ * 30 fps. Decoder sessions receive the initial container dimensions.
+ *
+ * Return: 0 on a successful daemon reply or a negative error code.
+ */
+int mtk_vcu_h264_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
+{
+	struct vcu_dec_param msg = {
+		.cmd = VCU_DEC_SET_PARAM,
+		.address = ctx->address,
+		.id = VCU_DEC_FRAME_SIZE,
+		.data = { width, height },
+	};
+	int ret;
+
+	if (ctx->configured)
+		return -EALREADY;
+	if (width < 160 || width > 1280 || height < 128 || height > 720 ||
+	    !IS_ALIGNED(width, 16) || !IS_ALIGNED(height, 32))
+		return -EINVAL;
+	if (ctx->encoder)
+		ret = vcu_set_encode_params(ctx, width, height);
+	else
+		ret = vcu_call(ctx, msg.cmd, &msg, sizeof(msg));
+	if (!ret)
+		ctx->configured = true;
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_vcu_h264_configure);
+
 static int vcu_session_ack(const struct mtk_vcu_message *msg)
 {
 	bool encoder = msg->id == VCU_ENC_H264;
@@ -434,8 +577,11 @@ static int vcu_session_ack(const struct mtk_vcu_message *msg)
 	guard(mutex)(&vcu_lock);
 	if (!chan->active || !chan->dispatched || ack.instance != chan->ctx->instance)
 		return -ESTALE;
-	if (ack.cmd != chan->active->expected)
+	if (ack.cmd != chan->active->expected) {
+		pr_warn_ratelimited("received %#x while waiting for %#x\n",
+				    ack.cmd, chan->active->expected);
 		return -EPROTO;
+	}
 	if (ack.status) {
 		pr_warn_ratelimited("command %#x status %d\n", ack.cmd, ack.status);
 		vcu_finish(chan, -EIO);
@@ -527,7 +673,7 @@ static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long 
 		if (!IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA))
 			return -ENOTTY;
 		ret = mtk_vcu_dma_ioctl(file, cmd, ptr);
-		if (ret)
+		if (ret && ret != -EBUSY && ret != -ENOENT)
 			pr_warn_ratelimited("buffer ioctl %#x failed: %d\n", cmd, ret);
 		return ret;
 	case MTK_VCU_GET_OBJECT:
@@ -625,6 +771,8 @@ static int vcu_mmap(struct file *file, struct vm_area_struct *vma)
 	ret = remap_vmalloc_range(vma, vcu.shmem, 0);
 	if (!ret && vma->vm_pgoff == MTK_VCU_SHMEM_COMMIT >> PAGE_SHIFT) {
 		guard(mutex)(&vcu_lock);
+		if (vcu.running && (vcu.base != vma->vm_start || vcu.size != len))
+			return -EBUSY;
 		vcu.base = vma->vm_start;
 		vcu.size = len;
 	}

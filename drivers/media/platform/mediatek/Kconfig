@@ -26,8 +26,9 @@ config VIDEO_MEDIATEK_VCU_TEST
 	help
 	  After a codec daemon supplies both capability tables, open and
 	  close a single decoder and encoder session and report the results
-	  in the kernel log. This checks the daemon protocol only. It does
-	  not submit frames or access the codec engines.
+	  in the kernel log. When the work buffer driver is enabled, set
+	  the coded dimensions to 320x256 in both directions. This checks
+	  the daemon protocol without submitting frames.
 
 	  If unsure, say N.
 

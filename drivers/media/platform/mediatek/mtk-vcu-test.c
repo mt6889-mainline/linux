@@ -19,6 +19,13 @@ static void vcu_test_session(bool encoder)
 		pr_err("H264 %s open failed: %pe\n", name, ctx);
 		return;
 	}
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA)) {
+		ret = mtk_vcu_h264_configure(ctx, 320, 256);
+		if (ret)
+			pr_err("H264 %s configure failed: %pe\n", name, ERR_PTR(ret));
+		else
+			pr_info("H264 %s configured for 320x256\n", name);
+	}
 	ret = mtk_vcu_h264_close(ctx);
 	if (ret)
 		pr_err("H264 %s close failed: %pe\n", name, ERR_PTR(ret));
