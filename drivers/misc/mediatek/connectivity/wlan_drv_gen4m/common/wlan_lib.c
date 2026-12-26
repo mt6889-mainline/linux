@@ -8273,7 +8273,8 @@ void wlanInitFeatureOption(IN struct ADAPTER *prAdapter)
 			prAdapter, "ReuseRSNIE",
 			FEATURE_DISABLED);
 
-	wlanCfgSetUint32(prAdapter, "MddpSupport", FEATURE_ENABLED);
+	/* Only advertise modem offload when the host sets up the MDDP path. */
+	wlanCfgSetUint32(prAdapter, "MddpSupport", CFG_MTK_MDDP_SUPPORT);
 
 	prWifiVar->u4DiscoverTimeout = (uint32_t) wlanCfgGetUint32(
 		prAdapter, "DiscoverTimeout", ROAMING_DISCOVER_TIMEOUT_SEC);
