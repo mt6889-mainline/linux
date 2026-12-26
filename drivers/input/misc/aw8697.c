@@ -119,7 +119,7 @@ static void aw8697_work(struct work_struct *work)
 		}
 		dev_info_once(regmap_get_device(aw->map), "RAM playback state %#x\n", state);
 		if (READ_ONCE(aw->magnitude) && !READ_ONCE(aw->suspended))
-			queue_delayed_work(system_wq, &aw->work, msecs_to_jiffies(100));
+			schedule_delayed_work(&aw->work, msecs_to_jiffies(100));
 	}
 out:
 	if (ret)
@@ -134,7 +134,7 @@ static int aw8697_play(struct input_dev *input, void *data, struct ff_effect *ef
 	if (READ_ONCE(aw->suspended))
 		return -EBUSY;
 	WRITE_ONCE(aw->magnitude, max(rumble->strong_magnitude, rumble->weak_magnitude));
-	mod_delayed_work(system_wq, &aw->work, 0);
+	mod_delayed_work(system_percpu_wq, &aw->work, 0);
 	return 0;
 }
 
