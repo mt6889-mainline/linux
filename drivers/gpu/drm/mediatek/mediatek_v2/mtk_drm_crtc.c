@@ -3321,65 +3321,21 @@ bool mtk_crtc_frame_buffer_existed(void)
 	return !already_free;
 }
 
-static int free_reserved_buf(phys_addr_t start_phys, phys_addr_t end_phys)
-{
-	phys_addr_t pos;
-
-	BUG_ON(start_phys & ~PAGE_MASK);
-	BUG_ON(end_phys & ~PAGE_MASK);
-
-	if (end_phys <= start_phys) {
-		DDPPR_ERR("%s end_phys:0x%lx is smaller than start_phys:0x%lx",
-			__func__, (unsigned long)end_phys, (unsigned long)start_phys);
-
-		return -1;
-	}
-
-	for (pos = start_phys; pos < end_phys; pos += PAGE_SIZE)
-		free_reserved_page(phys_to_page(pos));
-
-	return 0;
-}
-
-int free_fb_buf(void);
-
-int free_fb_buf(void)
-{
-	phys_addr_t fb_base;
-	unsigned int vramsize, fps;
-
-	_parse_tag_videolfb(&vramsize, &fb_base, &fps);
-
-	if (fb_base)
-		free_reserved_buf(fb_base, fb_base + vramsize);
-	else {
-		DDPINFO("%s:get fb pa error", __func__);
-		return -1;
-	}
-
-	return 0;
-}
-
 static void mtk_crtc_frame_buffer_release(struct drm_crtc *crtc,
 		int index, bool hrt_valid)
 {
-#ifndef CONFIG_MTK_DISP_NO_LK
-	struct drm_device *dev = NULL;
+	struct mtk_drm_private *priv;
 
-	if (disp_helper_get_stage() == DISP_HELPER_STAGE_NORMAL) {
-		if (already_free == true || IS_ERR_OR_NULL(crtc))
-			return;
+	if (already_free || index || !hrt_valid || IS_ERR_OR_NULL(crtc))
+		return;
 
-		if (index == 0 && hrt_valid == true) {
-			/*free fb buf after the 1st valid input buffer is unused*/
-			DDPMSG("%s, free frame buffer", __func__);
-			dev = crtc->dev;
-			mtk_drm_fb_gem_release(dev);
-			free_fb_buf();
-			already_free = true;
-		}
+	/* LK scanout is a no-map carveout owned by firmware for this boot. */
+	priv = crtc->dev->dev_private;
+	if (priv->fb_info.fb_gem) {
+		mtk_drm_fb_gem_release(crtc->dev);
+		priv->fb_info.fb_gem = NULL;
 	}
-#endif
+	already_free = true;
 }
 
 static void mtk_crtc_update_ddp_state(struct drm_crtc *crtc,
@@ -4180,7 +4136,10 @@ void mtk_crtc_enable_iommu_runtime(struct mtk_drm_crtc *mtk_crtc,
 	struct mtk_ddp_comp *comp;
 	struct mtk_drm_private *priv = mtk_crtc->base.dev->dev_private;
 
-	if (drm_crtc_index(&mtk_crtc->base) == 0)
+	/* Identity scanout needs no GEM alias of the LK reservation. */
+	if (!mtk_drm_helper_get_opt(priv->helper_opt, MTK_DRM_OPT_USE_M4U))
+		return;
+	if (!already_free && !priv->fb_info.fb_gem && !drm_crtc_index(&mtk_crtc->base))
 		mtk_crtc_fill_fb_para(mtk_crtc);
 
 #ifndef DRM_CMDQ_DISABLE
