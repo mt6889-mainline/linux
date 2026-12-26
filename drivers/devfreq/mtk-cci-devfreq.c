@@ -5,6 +5,7 @@
 
 #include <linux/clk.h>
 #include <linux/devfreq.h>
+#include <linux/interconnect.h>
 #include <linux/minmax.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -25,6 +26,8 @@ struct mtk_ccifreq_platform_data {
 struct mtk_ccifreq_drv {
 	struct device *dev;
 	struct devfreq *devfreq;
+	struct icc_path *emi;
+	u32 peak_bw;
 	struct regulator *proc_reg;
 	struct regulator *sram_reg;
 	struct clk *cci_clk;
@@ -140,6 +143,7 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	struct clk *cci_pll;
 	struct dev_pm_opp *opp;
 	unsigned long opp_rate;
+	u32 bw = 0;
 	int voltage, pre_voltage, inter_voltage, target_voltage, ret;
 
 	if (!drv)
@@ -166,6 +170,8 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 		goto out_unlock;
 	}
 
+	if (drv->emi)
+		bw = dev_pm_opp_get_bw(opp, true, 0);
 	voltage = dev_pm_opp_get_voltage(opp);
 	dev_pm_opp_put(opp);
 
@@ -237,6 +243,17 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 		}
 	}
 
+	/* The CCI uses a custom clock and shared-rail sequence, so the
+	 * generic OPP rate setter cannot apply the associated EMI vote.
+	 * Memory bandwidth is a performance hint, not a voltage constraint.
+	 */
+	if (drv->emi && bw != drv->peak_bw) {
+		ret = icc_set_bw(drv->emi, 0, bw);
+		if (!ret)
+			drv->peak_bw = bw;
+		else
+			dev_warn_ratelimited(dev, "EMI bandwidth request failed: %d\n", ret);
+	}
 	drv->pre_freq = *freq;
 	mutex_unlock(&drv->reg_lock);
 
@@ -311,6 +328,12 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 				of_device_get_match_data(&pdev->dev);
 	mutex_init(&drv->reg_lock);
 	platform_set_drvdata(pdev, drv);
+
+	if (drv->soc_data->shared_vtrack && device_property_present(dev, "interconnects")) {
+		drv->emi = devm_of_icc_get_by_index(dev, 0);
+		if (IS_ERR(drv->emi))
+			return dev_err_probe(dev, PTR_ERR(drv->emi), "failed to get EMI path\n");
+	}
 
 	drv->cci_clk = devm_clk_get(dev, "cci");
 	if (IS_ERR(drv->cci_clk)) {
