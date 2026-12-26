@@ -57,3 +57,20 @@ config DRM_MEDIATEK_HDMI_V2
 	  This driver can also be built as a module. If so, the HDMIv2
 	  module will be called "mtk_hdmi_v2", and the DDCv2 module
 	  will be called "mtk_hdmi_ddc_v2".
+
+config DRM_MEDIATEK_V2
+	bool "MediaTek downstream display pipeline"
+	depends on DRM_MEDIATEK=y && MTK_CMDQ_MBOX_EXT && MTK_SMI=y
+	depends on !DRM_RENO5PRO && !PHY_MTK_MIPI_DSI
+	select MTK_MML
+	select FONT_SUPPORT
+	select FONT_8x16
+	select SYNC_FILE
+	help
+	  Use the downstream display controller, DSI host and MIPI PHY
+	  with the MediaTek command queue and multimedia processing path.
+
+if DRM_MEDIATEK_V2
+source "drivers/gpu/drm/mediatek/mediatek_v2/Kconfig"
+source "drivers/gpu/drm/mediatek/mml/Kconfig"
+endif
