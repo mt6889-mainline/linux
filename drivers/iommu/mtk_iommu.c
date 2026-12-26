@@ -169,6 +169,7 @@ enum mtk_iommu_plat {
 	M4U_MT2712,
 	M4U_MT6779,
 	M4U_MT6795,
+	M4U_MT6885,
 	M4U_MT8167,
 	M4U_MT8173,
 	M4U_MT8183,
@@ -414,6 +415,11 @@ static void mtk_iommu_tlb_flush_range_sync(unsigned long iova, size_t size,
 	u32 tmp;
 
 	for_each_m4u(data, head) {
+		/* A shared MT6885 peer may still belong to the boot display. */
+		if (data->plat_data->m4u_plat == M4U_MT6885 &&
+		    !READ_ONCE(data->bank[bank->id].m4u_dom))
+			continue;
+
 		/*
 		 * To avoid resume the iommu device frequently when the iommu device
 		 * is not active, it doesn't always call pm_runtime_get here, then tlb
@@ -764,8 +770,8 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 			pm_runtime_put(m4udev);
 			goto err_unlock;
 		}
-		bank->m4u_dom = dom;
 		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
+		WRITE_ONCE(bank->m4u_dom, dom);
 
 		pm_runtime_put(m4udev);
 	}
@@ -922,6 +928,11 @@ static struct iommu_device *mtk_iommu_probe_device(struct device *dev)
 		}
 	}
 
+	/* The display may already hold SMI common on when M4U probes. */
+	if (data->plat_data->m4u_plat == M4U_MT6885 &&
+	    !device_link_add(dev, data->dev, DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS))
+		goto link_remove;
+
 	return &data->iommu;
 
 link_remove:
@@ -944,6 +955,9 @@ static void mtk_iommu_release_device(struct device *dev)
 	data = dev_iommu_priv_get(dev);
 	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM))
 		return;
+
+	if (data->plat_data->m4u_plat == M4U_MT6885)
+		device_link_remove(dev, data->dev);
 
 	for (i = 0; i < fwspec->num_ids; i++) {
 		larbid = MTK_M4U_TO_LARB(fwspec->ids[i]);
@@ -1388,6 +1402,18 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 			return PTR_ERR(data->bclk);
 	}
 
+	/* LK can leave an active display on the same M4U as the codecs. */
+	if (data->plat_data->m4u_plat == M4U_MT6885) {
+		ret = clk_prepare_enable(data->bclk);
+		if (ret)
+			return ret;
+		val = readl(base + REG_MMU_PT_BASE_ADDR);
+		clk_disable_unprepare(data->bclk);
+		if (val)
+			return dev_err_probe(dev, -EBUSY,
+					     "refusing to replace a firmware page table\n");
+	}
+
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, PGTABLE_PA_35_EN)) {
 		ret = dma_set_mask(dev, DMA_BIT_MASK(35));
 		if (ret) {
@@ -1529,8 +1555,12 @@ static int __maybe_unused mtk_iommu_runtime_resume(struct device *dev)
 	 * Uppon first resume, only enable the clk and return, since the values of the
 	 * registers are not yet set.
 	 */
-	if (!reg->wr_len_ctrl)
+	if (data->plat_data->m4u_plat == M4U_MT6885) {
+		if (!data->bank[0].m4u_dom)
+			return 0;
+	} else if (!reg->wr_len_ctrl) {
 		return 0;
+	}
 
 	base = data->bank[i].base;
 	writel_relaxed(reg->wr_len_ctrl, base + REG_MMU_WR_LEN_CTRL);
@@ -1600,6 +1630,50 @@ static const struct mtk_iommu_plat_data mt6795_data = {
 	.iova_region  = single_domain,
 	.iova_region_nr = ARRAY_SIZE(single_domain),
 	.larbid_remap = {{0}, {1}, {2}, {3}, {4}}, /* Linear mapping. */
+};
+
+/*
+ * Larb 7 and 8 each serve independent JPEG and video masters. Keep JPEG
+ * buffers within 32 bits. The SMI ports on the two halves of each video
+ * pipeline supply bit 32, so they must use the same upper IOVA window.
+ */
+#define MT6885_JPEG_PORTS	(GENMASK(12, 7) | GENMASK(26, 23))
+#define MT6885_VENC_PORTS	(GENMASK(6, 0) | GENMASK(22, 13))
+
+static const u32 mt6885_larb_region_msk[][MTK_LARB_NR_MAX] = {
+	[0] = { [7] = MT6885_JPEG_PORTS, [8] = MT6885_JPEG_PORTS },
+	[1] = { [4] = GENMASK(10, 0), [5] = GENMASK(7, 0),
+		[7] = MT6885_VENC_PORTS, [8] = MT6885_VENC_PORTS },
+};
+
+#define MT6885_REGION_NR MIN(ARRAY_SIZE(mt8192_multi_dom), ARRAY_SIZE(mt6885_larb_region_msk))
+
+static const struct mtk_iommu_plat_data mt6885_data_mm = {
+	.m4u_plat	= M4U_MT6885,
+	.flags		= HAS_BCLK | OUT_ORDER_WR_EN | HAS_SUB_COMM_2BITS | WR_THROT_EN |
+			  IOVA_34_EN | SHARE_PGTABLE | MTK_IOMMU_TYPE_MM,
+	.hw_list	= &m4ulist,
+	.inv_sel_reg	= REG_MMU_INV_SEL_GEN2,
+	.banks_num	= 1,
+	.banks_enable	= {true},
+	.iova_region	= mt8192_multi_dom,
+	.iova_region_nr = MT6885_REGION_NR,
+	.iova_region_larb_msk = mt6885_larb_region_msk,
+	.larbid_remap	= {{0}, {1}, {5}, {7}, {11}, {19, 20}, {0, 14}, {17}},
+};
+
+static const struct mtk_iommu_plat_data mt6885_data_mdp = {
+	.m4u_plat	= M4U_MT6885,
+	.flags		= HAS_BCLK | OUT_ORDER_WR_EN | HAS_SUB_COMM_2BITS | WR_THROT_EN |
+			  IOVA_34_EN | SHARE_PGTABLE | MTK_IOMMU_TYPE_MM,
+	.hw_list	= &m4ulist,
+	.inv_sel_reg	= REG_MMU_INV_SEL_GEN2,
+	.banks_num	= 1,
+	.banks_enable	= {true},
+	.iova_region	= mt8192_multi_dom,
+	.iova_region_nr = MT6885_REGION_NR,
+	.iova_region_larb_msk = mt6885_larb_region_msk,
+	.larbid_remap	= {{2}, {3}, {4}, {8}, {9}, {18}, {0, 13}, {16}},
 };
 
 static const unsigned int mt8192_larb_region_msk[MT8192_MULTI_REGION_NR_MAX][MTK_LARB_NR_MAX] = {
@@ -1903,6 +1977,8 @@ static const struct of_device_id mtk_iommu_of_ids[] = {
 	{ .compatible = "mediatek,mt2712-m4u", .data = &mt2712_data},
 	{ .compatible = "mediatek,mt6779-m4u", .data = &mt6779_data},
 	{ .compatible = "mediatek,mt6795-m4u", .data = &mt6795_data},
+	{ .compatible = "mediatek,mt6885-iommu-mdp", .data = &mt6885_data_mdp },
+	{ .compatible = "mediatek,mt6885-iommu-mm", .data = &mt6885_data_mm },
 	{ .compatible = "mediatek,mt6893-iommu-mm", .data = &mt6893_data},
 	{ .compatible = "mediatek,mt8167-m4u", .data = &mt8167_data},
 	{ .compatible = "mediatek,mt8173-m4u", .data = &mt8173_data},
