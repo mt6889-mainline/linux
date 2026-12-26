@@ -19,6 +19,10 @@ struct mtk_vcu_format {
 	u32 num_planes;
 };
 
+struct mtk_vcu_ctx;
+
+struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder);
+int mtk_vcu_h264_close(struct mtk_vcu_ctx *ctx);
 int mtk_vcu_get_formats(bool encoder, struct mtk_vcu_format *formats, unsigned int capacity);
 
 #endif

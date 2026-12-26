@@ -14,8 +14,8 @@ config VIDEO_MEDIATEK_VCU
 	depends on VIDEO_DEV && MMU
 	help
 	  Provide the legacy /dev/vcu message and shared-memory interface
-	  used by the MT6885 video codec daemon. This supports capability
-	  discovery. The corresponding userspace daemon is required and
+	  used by the MT6885 video codec daemon for capability discovery and
+	  H.264 sessions. The matching userspace daemon is required and
 	  32-bit ARM binaries on arm64 also need CONFIG_COMPAT.
 
 	  To build as a module, choose M here. The module is called mtk-vcu.
