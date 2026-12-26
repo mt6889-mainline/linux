@@ -134,7 +134,7 @@ config INPUT_AW8697
 	help
 	  Provide rumble effects using the RAM waveform for actuator 832.
 	  Install aw8697_haptic_235.bin in the firmware directory.
-t  The driver checks the chip ID and reads back the waveform before
+	  The driver checks the chip ID and reads back the waveform before
 	  registering the input device. The module is called aw8697.
 
 config INPUT_AW86927
