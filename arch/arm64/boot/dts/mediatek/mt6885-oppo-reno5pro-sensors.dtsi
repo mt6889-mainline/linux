@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* CPH2201 uses the legacy NanoHub firmware loaded by LK. */
+&{/reserved-memory} {
+	/* The SCP remapper only covers 0x40000000 through 0x8fffffff. */
+	scp_shmem: scp-shared-memory {
+		no-map;
+		size = <0 0x300000>;
+		alignment = <0 0x1000000>;
+		alloc-ranges = <0 0x50000000 0 0x40000000>;
+	};
+};
+
+&{/soc} {
+	sensor-hub@10500000 {
+		compatible = "oppo,cph2201-nanohub";
+		reg = <0 0x10500000 0 0x180000>,
+		      <0 0x10724000 0 0x1000>,
+		      <0 0x10730000 0 0x1000>,
+		      <0 0x10740000 0 0x1000>,
+		      <0 0x107fc000 0 0x110>,
+		      <0 0x107fd000 0 0x110>,
+		      <0 0x107fe000 0 0x110>,
+		      <0 0x107ff000 0 0x110>;
+		reg-names = "sram", "cfg", "core0", "core1",
+			    "mbox1", "mbox2", "mbox3", "mbox4";
+		interrupts = <GIC_SPI 434 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 435 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 437 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 438 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 439 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 440 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "core0", "core1", "mbox1", "mbox2", "mbox3", "mbox4";
+		clocks = <&topckgen CLK_TOP_SCP_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_SCP_SEL>;
+		assigned-clock-parents = <&clk26m>;
+		mediatek,infracfg = <&infracfg>;
+		memory-region = <&scp_shmem>;
+		vcore-supply = <&mt6359_vgpu11_sshub_buck_reg>;
+	};
+};
