@@ -137,6 +137,10 @@
 			reg = <0 0x14008000 0 0x1000>;
 			interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_CCORR0>;
+			ccorr_bit = <12>;
+			ccorr_num_per_pipe = <1>;
+			ccorr_linear_per_pipe = <1>;
+			ccorr_prim_force_linear = <0>;
 		};
 
 		v2_aal0: disp-aal@14009000 {
@@ -161,6 +165,8 @@
 			reg = <0 0x1400b000 0 0x1000>;
 			interrupts = <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_DITHER0>;
+			pure_clr_det = <0>;
+			pure_clr_num = <0>;
 		};
 
 		v2_rsz0: disp-rsz@1400c000 {
