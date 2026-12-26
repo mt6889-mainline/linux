@@ -18,19 +18,24 @@
 		i2c7 = &i2c7;
 	};
 
-	/* LK programs the PLLs. Both divider settings use the boot voltage. */
+	/*
+	 * VPROC2 also feeds the 800 MHz CCI. Keep its floor above the
+	 * 817 MHz sign-off voltage and within 250 mV of the SRAM rail.
+	 */
 	little_opps: opp-table-little {
 		compatible = "operating-points-v2";
 		opp-shared;
 
 		opp-895499573 {
 			opp-hz = /bits/ 64 <895499573>;
+			opp-microvolt = <800000>;
 			clock-latency-ns = <100000>;
 			opp-suspend;
 		};
 
 		opp-1790999146 {
 			opp-hz = /bits/ 64 <1790999146>;
+			opp-microvolt = <931250>;
 			clock-latency-ns = <100000>;
 		};
 	};
@@ -124,18 +129,22 @@
 };
 
 &cpu0 {
+	cpu-supply = <&mt6315_6_vbuck3>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu1 {
+	cpu-supply = <&mt6315_6_vbuck3>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu2 {
+	cpu-supply = <&mt6315_6_vbuck3>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu3 {
+	cpu-supply = <&mt6315_6_vbuck3>;
 	operating-points-v2 = <&little_opps>;
 };
 
@@ -294,6 +303,12 @@
 		compatible = "mps,mp2650";
 		reg = <0x5c>;
 	};
+};
+
+/* Keep 100 mV of SRAM headroom at the highest little CPU OPP. */
+&mt6359_vsram_proc2_ldo_reg {
+	regulator-min-microvolt = <1031250>;
+	regulator-max-microvolt = <1031250>;
 };
 
 /* Bring up GPU SRAM before the core rail, reverse on power-down. */
@@ -509,6 +524,7 @@
 
 			mt6315_6_vbuck3: vbuck3 {
 				regulator-name = "6_vbuck3";
+				regulator-settling-time-us = <50>;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <256>;
