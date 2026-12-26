@@ -7,7 +7,8 @@ import re
 
 
 def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False,
-               require_audio=False, require_sensors=False, require_radios=False):
+               require_audio=False, require_sensors=False, require_radios=False,
+               require_wifi_scan=False):
     missing = []
 
     def check(label, passed):
@@ -246,16 +247,29 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
                   (sensor != 'illuminance_raw' or all(int(v) >= 0 for v in samples)))
         check('sensor requests without errors', not found(
             r'CPH2201 NanoHub (read failed|unavailable)|mt6885-nanohub .* (failed|timeout)'))
-    if require_radios or 'CPH2201 Wi-Fi ' in log or 'CPH2201 Bluetooth ' in log:
+    if (require_radios or require_wifi_scan or 'CPH2201 Wi-Fi ' in log or
+            'CPH2201 Bluetooth ' in log):
         check('MT6885 connectivity', 'CPH2201 mtk_conninfra bound to 18000000.consys' in log)
         check('Connectivity bus sleep protection', not found(
             r'Polling AHB RX bus sleep protect turn (?:on|off) fail'))
         pool = re.search(r'AXI rings use (\d+) of (\d+) DMA bytes', log)
         check('Wi-Fi AXI DMA', pool and 0 < int(pool[1]) <= int(pool[2]) == 0xf20000)
-        check('No Wi-Fi firmware exception', not found(
-            r'Wi-Fi coredump summary|<EXCEPTION>\s*,\s*WFSYS'))
-        check('Wi-Fi station and driver', 'CPH2201 wlan bound to 18000000.wifi' in log and
-              'CPH2201 Wi-Fi wlan0 up nl80211 station driver ready' in log)
+        # A reset can recover wlan0 and print the ready marker after a WFSYS crash.
+        firmware_ok = not found(
+            r'Wi-Fi coredump summary|<(?:EXCEPTION|ASSERT)>\s*,\s*WFSYS\b|'
+            r'<subsys>WFSYS</subsys>|update_driver_reset_status: [1-9]\d*\b|'
+            r'\[MTK-WIFI\] wifi_reset_(?:start|end)\b')
+        check('No Wi-Fi firmware exception or reset', firmware_ok)
+        ready = re.search(r'CPH2201 Wi-Fi wlan0 up nl80211 station driver ready$', log, re.MULTILINE)
+        station = firmware_ok and ready is not None and 'CPH2201 wlan bound to 18000000.wifi' in log
+        check('Wi-Fi station and driver', station)
+        if require_wifi_scan or 'CPH2201 Wi-Fi passive scan ' in log:
+            scan = re.search(r'CPH2201 Wi-Fi passive scan BSS 2\.4GHz ([0-9]{1,10}) '
+                             r'5GHz ([0-9]{1,10})$', log, re.MULTILINE)
+            check('Wi-Fi passive scan received at least one BSS', station and scan and
+                  scan.start() > ready.end() and int(scan[1]) + int(scan[2]) > 0 and
+                  log.count('CPH2201 Wi-Fi passive scan ') == 1 and
+                  not found(r'CPH2201 Wi-Fi .* failed errno'))
         check('Bluetooth HCI commands and calibration', found(
             r'CPH2201 Bluetooth hci0 version \d+ manufacturer \d+ ACL MTU [1-9]\d* address verified$'))
     check('Samsung touch registration', 'name Samsung S6SY792' in log)
@@ -293,7 +307,10 @@ if __name__ == '__main__':
                         help='require two readings of each NanoHub sensor')
     parser.add_argument('--require-radios', action='store_true',
                         help='require Wi-Fi station and local Bluetooth HCI tests')
+    parser.add_argument('--require-wifi-scan', action='store_true',
+                        help='require a clean Wi-Fi startup and at least one passive scan result')
     args = parser.parse_args()
     raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle,
                                     args.require_arch, args.require_kms, args.require_audio,
-                                    args.require_sensors, args.require_radios))
+                                    args.require_sensors, args.require_radios,
+                                    args.require_wifi_scan))
