@@ -68,8 +68,12 @@
  *                    E X T E R N A L   R E F E R E N C E S
  *******************************************************************************
  */
+#include <linux/of.h>
 #include "precomp.h"
 #include "rlm_txpwr_init.h"
+#if CFG_SUPPORT_PWR_LIMIT_COUNTRY && defined(CONFIG_MTK_COMBO_CHIP_CONSYS_6885)
+#include "rlm_txpwr_cph2201.h"
+#endif
 
 /*******************************************************************************
  *                              C O N S T A N T S
@@ -3055,6 +3059,41 @@ error:
 
 #if CFG_SUPPORT_PWR_LIMIT_COUNTRY
 
+struct rlm_power_limits {
+	const struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT *defaults;
+	const struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION *channels;
+	const struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION_HE *he;
+	size_t num_defaults;
+	size_t num_channels;
+	size_t num_he;
+};
+
+static const struct rlm_power_limits *rlm_power_limits(void)
+{
+	static const struct rlm_power_limits generic = {
+		.defaults = g_rRlmPowerLimitDefault,
+		.channels = g_rRlmPowerLimitConfiguration,
+		.he = g_rRlmPowerLimitConfigurationHE,
+		.num_defaults = ARRAY_SIZE(g_rRlmPowerLimitDefault),
+		.num_channels = ARRAY_SIZE(g_rRlmPowerLimitConfiguration),
+		.num_he = ARRAY_SIZE(g_rRlmPowerLimitConfigurationHE),
+	};
+#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6885
+	static const struct rlm_power_limits cph2201 = {
+		.defaults = cph2201_defaults,
+		.channels = cph2201_channels,
+		.he = cph2201_he,
+		.num_defaults = ARRAY_SIZE(cph2201_defaults),
+		.num_channels = ARRAY_SIZE(cph2201_channels),
+		.num_he = ARRAY_SIZE(cph2201_he),
+	};
+
+	if (of_machine_is_compatible("oppo,cph2201"))
+		return &cph2201;
+#endif
+	return &generic;
+}
+
 /*----------------------------------------------------------------------------*/
 /*!
  * @brief Check if power limit setting is in the range [MIN_TX_POWER,
@@ -3099,7 +3138,7 @@ rlmDomainCheckPowerLimitValid(struct ADAPTER *prAdapter,
 /*----------------------------------------------------------------------------*/
 void rlmDomainCheckCountryPowerLimitTable(struct ADAPTER *prAdapter)
 {
-#define PwrLmtConf g_rRlmPowerLimitConfiguration
+	const struct rlm_power_limits *limits = rlm_power_limits();
 	uint16_t i, j;
 	uint16_t u2CountryCodeTable, u2CountryCodeCheck;
 	u_int8_t fgChannelValid = FALSE;
@@ -3108,40 +3147,37 @@ void rlmDomainCheckCountryPowerLimitTable(struct ADAPTER *prAdapter)
 	u_int8_t fgTableValid = TRUE;
 
 	/*1.Configuration Table Check */
-	for (i = 0; i < sizeof(PwrLmtConf) /
-	     sizeof(struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION); i++) {
+	for (i = 0; i < limits->num_channels; i++) {
 		/*Table Country Code */
-		WLAN_GET_FIELD_BE16(&PwrLmtConf[i].aucCountryCode[0],
+		WLAN_GET_FIELD_BE16(&limits->channels[i].aucCountryCode[0],
 				    &u2CountryCodeTable);
 
 		/*<1>Repetition Entry Check */
-		for (j = i + 1; j < sizeof(PwrLmtConf) /
-		     sizeof(struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION);
-		     j++) {
+		for (j = i + 1; j < limits->num_channels; j++) {
 
-			WLAN_GET_FIELD_BE16(&PwrLmtConf[j].aucCountryCode[0],
+			WLAN_GET_FIELD_BE16(&limits->channels[j].aucCountryCode[0],
 					    &u2CountryCodeCheck);
-			if (((PwrLmtConf[i].ucCentralCh) ==
-			     PwrLmtConf[j].ucCentralCh)
+			if (((limits->channels[i].ucCentralCh) ==
+			     limits->channels[j].ucCentralCh)
 			    && (u2CountryCodeTable == u2CountryCodeCheck)) {
 				fgEntryRepetetion = TRUE;
 				DBGLOG(RLM, LOUD,
 				       "Domain: Configuration Repetition CC=%c%c, Ch=%d\n",
-				       PwrLmtConf[i].aucCountryCode[0],
-				       PwrLmtConf[i].aucCountryCode[1],
-				       PwrLmtConf[i].ucCentralCh);
+				       limits->channels[i].aucCountryCode[0],
+				       limits->channels[i].aucCountryCode[1],
+				       limits->channels[i].ucCentralCh);
 			}
 		}
 
 		/*<2>Channel Number Interval Check */
 		fgChannelValid =
 		    rlmDomainCheckChannelEntryValid(prAdapter,
-				BAND_NULL, PwrLmtConf[i].ucCentralCh);
+				BAND_NULL, limits->channels[i].ucCentralCh);
 
 		/*<3>Power Limit Range Check */
 		fgPowerLimitValid =
 		    rlmDomainCheckPowerLimitValid(prAdapter,
-						  PwrLmtConf[i],
+						  limits->channels[i],
 						  PWR_LIMIT_NUM);
 
 		if (fgChannelValid == FALSE || fgPowerLimitValid == FALSE) {
@@ -3152,25 +3188,25 @@ void rlmDomainCheckCountryPowerLimitTable(struct ADAPTER *prAdapter)
 #else
 				"Domain: CC=%c%c, Ch=%d, Limit: %d,%d,%d,%d,%d,%d,%d,%d,%d, Valid:%d,%d\n",
 #endif
-				PwrLmtConf[i].aucCountryCode[0],
-				PwrLmtConf[i].aucCountryCode[1],
-				PwrLmtConf[i].ucCentralCh,
+				limits->channels[i].aucCountryCode[0],
+				limits->channels[i].aucCountryCode[1],
+				limits->channels[i].ucCentralCh,
 #if (CFG_SUPPORT_DYNA_TX_PWR_CTRL_11AC_V2_SETTING == 1)
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_CCK_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_CCK_H],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_OFDM_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_OFDM_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_CCK_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_CCK_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_OFDM_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_OFDM_H],
 #else
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_CCK],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_CCK],
 #endif
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_20M_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_20M_H],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_40M_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_40M_H],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_80M_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_80M_H],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_160M_L],
-				PwrLmtConf[i].aucPwrLimit[PWR_LIMIT_160M_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_20M_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_20M_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_40M_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_40M_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_80M_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_80M_H],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_160M_L],
+				limits->channels[i].aucPwrLimit[PWR_LIMIT_160M_H],
 				fgChannelValid,
 				fgPowerLimitValid);
 		}
@@ -3194,32 +3230,29 @@ void rlmDomainCheckCountryPowerLimitTable(struct ADAPTER *prAdapter)
 
 	/*2.Default Table Repetition Entry Check */
 	fgEntryRepetetion = FALSE;
-	for (i = 0; i < sizeof(g_rRlmPowerLimitDefault) /
-	     sizeof(struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT); i++) {
+	for (i = 0; i < limits->num_defaults; i++) {
 
-		WLAN_GET_FIELD_BE16(&g_rRlmPowerLimitDefault[i].
+		WLAN_GET_FIELD_BE16(&limits->defaults[i].
 							aucCountryCode[0],
 				    &u2CountryCodeTable);
 
-		for (j = i + 1; j < sizeof(g_rRlmPowerLimitDefault) /
-		     sizeof(struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT); j++) {
-			WLAN_GET_FIELD_BE16(&g_rRlmPowerLimitDefault[j].
+		for (j = i + 1; j < limits->num_defaults; j++) {
+			WLAN_GET_FIELD_BE16(&limits->defaults[j].
 							aucCountryCode[0],
 					    &u2CountryCodeCheck);
 			if (u2CountryCodeTable == u2CountryCodeCheck) {
 				fgEntryRepetetion = TRUE;
 				DBGLOG(RLM, LOUD,
 				       "Domain: Default Repetition CC=%c%c\n",
-				       g_rRlmPowerLimitDefault[j].
+				       limits->defaults[j].
 							aucCountryCode[0],
-				       g_rRlmPowerLimitDefault[j].
+				       limits->defaults[j].
 							aucCountryCode[1]);
 			}
 		}
 	}
 	if (fgEntryRepetetion == FALSE)
 		DBGLOG(RLM, TRACE, "Domain: Default Table no Repetiton.\n");
-#undef PwrLmtConf
 }
 
 /*----------------------------------------------------------------------------*/
@@ -3234,6 +3267,7 @@ void rlmDomainCheckCountryPowerLimitTable(struct ADAPTER *prAdapter)
 uint16_t rlmDomainPwrLimitDefaultTableDecision(struct ADAPTER *prAdapter,
 					       uint16_t u2CountryCode)
 {
+	const struct rlm_power_limits *limits = rlm_power_limits();
 	uint16_t i, j;
 	uint16_t u2CountryCodeTable = COUNTRY_CODE_NULL;
 	uint16_t u2TableIndex = POWER_LIMIT_TABLE_NULL;	/* No Table Match */
@@ -3270,10 +3304,9 @@ uint16_t rlmDomainPwrLimitDefaultTableDecision(struct ADAPTER *prAdapter,
 	}
 
 	/*Default Table Index */
-	for (i = 0; i < sizeof(g_rRlmPowerLimitDefault) /
-	     sizeof(struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT); i++) {
+	for (i = 0; i < limits->num_defaults; i++) {
 
-		WLAN_GET_FIELD_BE16(&g_rRlmPowerLimitDefault[i].
+		WLAN_GET_FIELD_BE16(&limits->defaults[i].
 						aucCountryCode[0],
 				    &u2CountryCodeTable);
 
@@ -3298,18 +3331,11 @@ uint16_t rlmDomainPwrLimitDefaultTableDecision(struct ADAPTER *prAdapter,
  * @return (none)
  */
 /*----------------------------------------------------------------------------*/
-void
-rlmDomainBuildCmdByDefaultTable(struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT
-				*prCmd,
-				uint16_t u2DefaultTableIndex);
-
-void
-rlmDomainBuildCmdByDefaultTable(struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT
-				*prCmd,
-				uint16_t u2DefaultTableIndex)
+static void rlmDomainBuildCmdByDefaultTable(
+	struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT *prCmd,
+	const struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT *prPwrLimitSubBand)
 {
 	uint16_t i, k;
-	struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT *prPwrLimitSubBand = NULL;
 	struct CMD_CHANNEL_POWER_LIMIT *prPwrLimit = NULL;
 	struct CMD_CHANNEL_POWER_LIMIT_HE *prPwrLmtHE = NULL;
 	struct CMD_CHANNEL_POWER_LIMIT_HE_BW160 *prPwrLmtHEBW160 = NULL;
@@ -3323,7 +3349,6 @@ rlmDomainBuildCmdByDefaultTable(struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT
 
 	ASSERT(prCmd);
 
-	prPwrLimitSubBand = &g_rRlmPowerLimitDefault[u2DefaultTableIndex];
 	eType = prCmd->ucLimitType;
 	if (eType == PWR_LIMIT_TYPE_COMP_11AX)
 		prPwrLmtHE = &prCmd->u.rChPwrLimtHE[0];
@@ -3663,7 +3688,7 @@ void rlmDomainCopyFromConfigTable(struct CMD_CHANNEL_POWER_LIMIT *prCmdPwrLimit,
 }
 
 static void PwrLmtTblArbitrator(int8_t *target,
-	int8_t *compare,
+	const int8_t *compare,
 	uint32_t size)
 {
 	uint8_t i = 0;
@@ -3682,7 +3707,7 @@ static void PwrLmtTblArbitrator(int8_t *target,
 }
 
 static void rlmDomainCompareFromConfigTable(int8_t *prPwrLmt,
-	int8_t *prPwrLmtConf,
+	const int8_t *prPwrLmtConf,
 	enum ENUM_PWR_LIMIT_TYPE eType)
 {
 	uint32_t size;
@@ -3737,8 +3762,7 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 			struct CMD_SET_COUNTRY_CHANNEL_POWER_LIMIT *prCmd)
 {
-#define PwrLmtConf g_rRlmPowerLimitConfiguration
-#define PwrLmtConfHE g_rRlmPowerLimitConfigurationHE
+	const struct rlm_power_limits *limits = rlm_power_limits();
 #define PwrLmtConfHEBW160 g_rRlmPowerLimitConfigurationHEBW160
 #if (CFG_SUPPORT_WIFI_6G == 1)
 #define PwrLmtConf6E g_rRlmPowerLimitConfiguration6E
@@ -3754,12 +3778,6 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 #endif
 	u_int8_t fgChannelValid;
 	uint8_t ucCentCh;
-	uint8_t ucPwrLmitConfSize = sizeof(PwrLmtConf) /
-		sizeof(struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION);
-
-	uint8_t ucPwrLmitConfSizeHE = sizeof(PwrLmtConfHE) /
-		sizeof(struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION_HE);
-
 	uint8_t ucPwrLmitConfSizeHEBW160 = sizeof(PwrLmtConfHEBW160) /
 		sizeof(struct COUNTRY_POWER_LIMIT_TABLE_CONFIGURATION_HE_BW160);
 #if (CFG_SUPPORT_WIFI_6G == 1)
@@ -3780,17 +3798,17 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 			prCmdPwrLimtHE = &prCmd->u.rChPwrLimtHE[k];
 			ucCentCh = prCmdPwrLimtHE->ucCentralCh;
 
-			for (i = 0; i < ucPwrLmitConfSizeHE ; i++) {
+			for (i = 0; i < limits->num_he; i++) {
 
 				WLAN_GET_FIELD_BE16(
-					&PwrLmtConfHE[i].aucCountryCode[0],
+					&limits->he[i].aucCountryCode[0],
 					&u2CountryCodeTable);
 
 				fgChannelValid =
 					rlmDomainCheckChannelEntryValid(
 						prAdapter,
 						BAND_NULL,
-						PwrLmtConfHE[i].ucCentralCh);
+						limits->he[i].ucCentralCh);
 
 				if (u2CountryCodeTable == COUNTRY_CODE_NULL)
 					break;	/*end of configuration table */
@@ -3800,7 +3818,7 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 				else if (fgChannelValid == FALSE)
 					continue;
 				else if (ucCentCh
-					!= PwrLmtConfHE[i].ucCentralCh)
+					!= limits->he[i].ucCentralCh)
 					continue;
 
 				/* Choose MINIMUN value from
@@ -3820,7 +3838,7 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 				 */
 				rlmDomainCompareFromConfigTable(
 					&prCmdPwrLimtHE->cPwrLimitRU26L,
-					&PwrLmtConfHE[i].aucPwrLimit[0],
+					&limits->he[i].aucPwrLimit[0],
 					eType);
 			}
 		} else if (eType == PWR_LIMIT_TYPE_COMP_11AX_BW160) {
@@ -3925,17 +3943,17 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 			prCmdPwrLimit = &prCmd->u.rChannelPowerLimit[k];
 			ucCentCh = prCmdPwrLimit->ucCentralCh;
 
-			for (i = 0; i < ucPwrLmitConfSize ; i++) {
+			for (i = 0; i < limits->num_channels; i++) {
 
 				WLAN_GET_FIELD_BE16(
-					&PwrLmtConf[i].aucCountryCode[0],
+					&limits->channels[i].aucCountryCode[0],
 					&u2CountryCodeTable);
 
 				fgChannelValid =
 					rlmDomainCheckChannelEntryValid(
 						prAdapter,
 						BAND_NULL,
-						PwrLmtConf[i].ucCentralCh);
+						limits->channels[i].ucCentralCh);
 
 				if (u2CountryCodeTable == COUNTRY_CODE_NULL)
 					break;	/*end of configuration table */
@@ -3944,7 +3962,7 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 					continue;
 				else if (fgChannelValid == FALSE)
 					continue;
-				else if (ucCentCh != PwrLmtConf[i].ucCentralCh)
+				else if (ucCentCh != limits->channels[i].ucCentralCh)
 					continue;
 
 				/* Choose MINIMUN value from
@@ -3965,12 +3983,12 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 #if (CFG_SUPPORT_DYNA_TX_PWR_CTRL_11AC_V2_SETTING == 1)
 				rlmDomainCompareFromConfigTable(
 					&prCmdPwrLimit->cPwrLimitCCK_L,
-					&PwrLmtConf[i].aucPwrLimit[0],
+					&limits->channels[i].aucPwrLimit[0],
 					eType);
 #else
 				rlmDomainCompareFromConfigTable(
 					&prCmdPwrLimit->cPwrLimitCCK,
-					&PwrLmtConf[i].aucPwrLimit[0],
+					&limits->channels[i].aucPwrLimit[0],
 					eType);
 #endif /* CFG_SUPPORT_DYNA_TX_PWR_CTRL_11AC_V2_SETTING */
 
@@ -3978,8 +3996,6 @@ void rlmDomainBuildCmdByConfigTable(struct ADAPTER *prAdapter,
 		}
 	}
 
-#undef PwrLmtConf
-#undef PwrLmtConfHE
 #undef PwrLmtConfHEBW160
 #if (CFG_SUPPORT_WIFI_6G == 1)
 #undef PwrLmtConf6E
@@ -6855,7 +6871,8 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 	uint32_t u4SetCmdTableMaxSize;
 	uint32_t u4SetQueryInfoLen;
 	uint8_t bandedgeParam[4] = { 0, 0, 0, 0 };
-	uint8_t *pu1PwrLmtCountryCode;
+	const struct COUNTRY_POWER_LIMIT_TABLE_DEFAULT *country;
+	const u8 *pu1PwrLmtCountryCode;
 	struct DOMAIN_INFO_ENTRY *prDomainInfo;
 	/* TODO : 5G band edge */
 	prDomainInfo = rlmDomainGetDomainInfo(prAdapter);
@@ -6934,8 +6951,8 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 		goto err;
 	}
 	/* Get default table country code */
-	pu1PwrLmtCountryCode =
-		&g_rRlmPowerLimitDefault[u2DefaultTableIndex].aucCountryCode[0];
+	country = &rlm_power_limits()->defaults[u2DefaultTableIndex];
+	pu1PwrLmtCountryCode = country->aucCountryCode;
 
 	/* Fill in country code to cmd buffer */
 	WLAN_GET_FIELD_BE16(pu1PwrLmtCountryCode, &prCmd->u2CountryCode);
@@ -6992,8 +7009,7 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 	/*<1>Command - default table information,
 	 *fill all subband
 	 */
-	rlmDomainBuildCmdByDefaultTable(prCmd,
-		u2DefaultTableIndex);
+	rlmDomainBuildCmdByDefaultTable(prCmd, country);
 
 	/*<2>Command - configuration table information,
 	 * replace specified channel
@@ -7005,8 +7021,7 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 	/*<1>Command - default table information,
 	 *fill all subband
 	 */
-	rlmDomainBuildCmdByDefaultTable(prCmdHE,
-		u2DefaultTableIndex);
+	rlmDomainBuildCmdByDefaultTable(prCmdHE, country);
 
 	/*<2>Command - configuration table information,
 	 * replace specified channel
@@ -7019,8 +7034,7 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 		/*<1>Command - default table information,
 		 *fill all subband
 		 */
-		rlmDomainBuildCmdByDefaultTable(prCmd6E_1,
-			u2DefaultTableIndex);
+		rlmDomainBuildCmdByDefaultTable(prCmd6E_1, country);
 
 		/*<2>Command - configuration table information,
 		 * replace specified channel
@@ -7031,8 +7045,7 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 		/*<1>Command - default table information,
 		 *fill all subband
 		 */
-		rlmDomainBuildCmdByDefaultTable(prCmd6E_2,
-			u2DefaultTableIndex);
+		rlmDomainBuildCmdByDefaultTable(prCmd6E_2, country);
 
 		/*<2>Command - configuration table information,
 		 * replace specified channel
@@ -7043,8 +7056,7 @@ void rlmDomainSendPwrLimitCmd(struct ADAPTER *prAdapter)
 		/*<1>Command - default table information,
 		 *fill all subband
 		 */
-		rlmDomainBuildCmdByDefaultTable(prCmd6E_3,
-			u2DefaultTableIndex);
+		rlmDomainBuildCmdByDefaultTable(prCmd6E_3, country);
 
 		/*<2>Command - configuration table information,
 		 * replace specified channel
