@@ -644,11 +644,31 @@ const char *cmdq_util_get_first_err_mod(void *chan)
 }
 EXPORT_SYMBOL(cmdq_util_get_first_err_mod);
 
+static void cmdq_util_debugfs_init(void)
+{
+	struct dentry *dir;
+	bool exists;
+
+	if (!debugfs_initialized())
+		return;
+
+	dir = debugfs_lookup("cmdq", NULL);
+	exists = !!dir;
+	if (!exists) {
+		dir = debugfs_create_dir("cmdq", NULL);
+		if (IS_ERR(dir))
+			return;
+	}
+
+	util.fs.log_feature = debugfs_create_file("cmdq-log-feature", 0444, dir,
+						  &util, &cmdq_util_log_feature_fops);
+	if (exists)
+		dput(dir);
+}
+
 int cmdq_util_init(void)
 {
 	struct proc_dir_entry	*proc_dir;
-	struct dentry	*dir;
-	bool exists = false;
 
 	cmdq_msg("%s begin", __func__);
 
@@ -681,26 +701,7 @@ int cmdq_util_init(void)
 		return PTR_ERR(util.fs.record);
 	}
 
-	dir = debugfs_lookup("cmdq", NULL);
-	if (!dir) {
-		dir = debugfs_create_dir("cmdq", NULL);
-		if (!dir) {
-			cmdq_err("debugfs_create_dir cmdq failed");
-			return -EINVAL;
-		}
-	} else
-		exists = true;
-
-	util.fs.log_feature = debugfs_create_file("cmdq-log-feature",
-		0444, dir, &util, &cmdq_util_log_feature_fops);
-	if (IS_ERR(util.fs.log_feature)) {
-		cmdq_err("debugfs_create_file cmdq-log-feature failed:%ld",
-			PTR_ERR(util.fs.log_feature));
-		return PTR_ERR(util.fs.log_feature);
-	}
-
-	if (exists)
-		dput(dir);
+	cmdq_util_debugfs_init();
 
 #ifdef CONFIG_MTK_DEVAPC
 	register_devapc_vio_callback(&devapc_vio_handle);
