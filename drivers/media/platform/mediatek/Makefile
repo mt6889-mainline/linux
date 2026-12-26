@@ -6,3 +6,4 @@ obj-y += vpu/
 obj-y += mdp3/
 obj-$(CONFIG_VIDEO_MEDIATEK_VCU) += mtk-vcu.o
 obj-$(CONFIG_VIDEO_MEDIATEK_VCU_TEST) += mtk-vcu-test.o
+obj-$(CONFIG_VIDEO_MEDIATEK_VCU_DMA) += mtk-vcu-dma.o

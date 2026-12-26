@@ -13,6 +13,23 @@ struct mtk_vcu_message {
 	__u8 data[80];
 };
 
+/* The original va field is a round-tripped allocation tag, never an address. */
+struct mtk_vcu_memory {
+	__aligned_u64 iova;
+	__u32 len;
+	__u32 reserved;
+	__aligned_u64 pa;
+	__aligned_u64 tag;
+};
+
+#define MTK_VCU_MVA_ALLOC	_IOWR('v', 1, struct mtk_vcu_memory)
+#define MTK_VCU_MVA_FREE	_IOWR('v', 2, struct mtk_vcu_memory)
+#define MTK_VCU_CACHE_FLUSH_ALL	_IOWR('v', 3, struct mtk_vcu_memory)
+#define MTK_VCU_CACHE_FLUSH	_IOWR('v', 4, struct mtk_vcu_memory)
+#define MTK_VCU_CACHE_INVALIDATE _IOWR('v', 5, struct mtk_vcu_memory)
+#define MTK_VCU_MVA_BASE	0x200000000ULL
+#define MTK_VCU_MVA_CACHED	0x400000000ULL
+
 #define MTK_VCU_SET_OBJECT	_IOW('v', 0, struct mtk_vcu_message)
 #define MTK_VCU_GET_OBJECT	_IOWR('v', 10, struct mtk_vcu_message)
 #define MTK_VCU_GET_LOG_OBJECT	_IOW('v', 11, __u8[1024])
