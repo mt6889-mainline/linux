@@ -2926,6 +2926,19 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	chopin_sync_panel_ext_params(dsi, crtc);
 
 	if (dsi->output_en) {
+		/* Probe masks LK interrupts. The adopted link never runs the
+		 * normal preconfiguration sequence that restores TE delivery.
+		 */
+		if (mtk_dsi_is_cmd_mode(&dsi->ddp_comp) && !new_doze_state) {
+			u32 interrupts = TE_RDY_INT_FLAG | FRAME_DONE_INT_FLAG;
+
+			/* Discard pending LK status before counting new frames. */
+			writel(~interrupts, dsi->regs + DSI_INTSTA);
+			mtk_dsi_mask(dsi, DSI_INTEN, interrupts, interrupts);
+			dev_info_once(dsi->dev, "adopted DSI INTEN %#x TXRX %#x\n",
+				      readl(dsi->regs + DSI_INTEN),
+				      readl(dsi->regs + DSI_TXRX_CTRL));
+		}
 #ifdef CONFIG_MI_DISP_NOTIFIER
 		if (!new_doze_state) {
 			blank = MI_DISP_DPMS_ON;
