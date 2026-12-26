@@ -294,6 +294,11 @@
 		compatible = "ti,bq28z610";
 		reg = <0x55>;
 	};
+
+	charger@5c {
+		compatible = "mps,mp2650";
+		reg = <0x5c>;
+	};
 };
 
 /* Bring up GPU SRAM before the core rail, reverse on power-down. */
