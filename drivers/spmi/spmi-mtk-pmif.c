@@ -438,7 +438,7 @@ static int pmif_spmi_write_cmd(struct spmi_controller *ctrl, u8 opc, u8 sid,
 	struct pmif *arb = to_mtk_pmif(ctrl);
 	struct ch_reg *inf_reg;
 	int ret;
-	u32 data, wdata, cmd;
+	u32 data, wdata = 0, cmd;
 	unsigned long flags;
 
 	/* Check for argument validation. */
@@ -809,6 +809,14 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 		return -EINVAL;
 	}
 
+	/* Registering the controller can immediately probe its PMICs. */
+	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
+	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
+	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
+	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
+	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
+	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
+
 	platform_set_drvdata(pdev, arb);
 
 	if (!arb->data->num_spmi_buses) {
@@ -827,13 +835,6 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 			cur_bus++;
 		}
 	}
-
-	chan_offset = PMIF_CHAN_OFFSET * arb->data->soc_chan;
-	arb->chan.ch_sta = PMIF_SWINF_0_STA + chan_offset;
-	arb->chan.wdata = PMIF_SWINF_0_WDATA_31_0 + chan_offset;
-	arb->chan.rdata = PMIF_SWINF_0_RDATA_31_0 + chan_offset;
-	arb->chan.ch_send = PMIF_SWINF_0_ACC + chan_offset;
-	arb->chan.ch_rdy = PMIF_SWINF_0_VLD_CLR + chan_offset;
 
 	return 0;
 }
