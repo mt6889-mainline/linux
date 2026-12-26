@@ -618,46 +618,46 @@ struct mtk_ddp_comp *mtk_ddp_comp_find_by_id(struct drm_crtc *crtc,
 	return NULL;
 }
 
-static void mtk_ddp_comp_set_larb(struct device *dev, struct device_node *node,
-				  struct mtk_ddp_comp *comp)
+static void mtk_ddp_comp_put_larb(void *data)
 {
-	int ret;
-	struct device_node *larb_node = NULL;
-	struct platform_device *larb_pdev = NULL;
+	put_device(data);
+}
+
+static int mtk_ddp_comp_set_larb(struct device *dev, struct device_node *node,
+				 struct mtk_ddp_comp *comp)
+{
 	enum mtk_ddp_comp_type type = mtk_ddp_comp_get_type(comp->id);
-	unsigned int larb_id;
+	struct platform_device *larb_pdev;
+	struct device_node *larb_node;
+	u32 larb_id;
+	int ret;
 
 	comp->larb_dev = NULL;
-
 	larb_node = of_parse_phandle(node, "mediatek,larb", 0);
-
-	if (larb_node) {
-		larb_pdev = of_find_device_by_node(larb_node);
-		if (larb_pdev)
-			comp->larb_dev = &larb_pdev->dev;
-		of_node_put(larb_node);
+	if (!larb_node) {
+		if (type == MTK_DISP_OVL || type == MTK_DISP_RDMA ||
+		    type == MTK_DISP_WDMA || type == MTK_DISP_POSTMASK)
+			dev_warn(dev, "%pOF: missing mediatek,larb\n", node);
+		return 0;
 	}
 
-	if (!comp->larb_dev)
-		return;
+	larb_pdev = of_find_device_by_node(larb_node);
+	of_node_put(larb_node);
+	if (!larb_pdev)
+		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for %pOF LARB\n", node);
 
-	ret = of_property_read_u32(node,
-				"mediatek,smi-id", &larb_id);
-	if (ret) {
-		dev_err(comp->larb_dev,
-			"read smi-id failed:%d\n", ret);
-		return;
-	}
+	ret = devm_add_action_or_reset(dev, mtk_ddp_comp_put_larb, &larb_pdev->dev);
+	if (ret)
+		return ret;
+
+	ret = of_property_read_u32(node, "mediatek,smi-id", &larb_id);
+	if (ret)
+		return dev_err_probe(dev, ret, "%pOF: missing mediatek,smi-id\n", node);
+
+	comp->larb_dev = &larb_pdev->dev;
 	comp->larb_id = larb_id;
-
-	/* check if this module need larb_dev */
-	if (type == MTK_DISP_OVL || type == MTK_DISP_RDMA ||
-	    type == MTK_DISP_WDMA || type == MTK_DISP_POSTMASK) {
-		dev_warn(dev, "%s: %s need larb device\n", __func__,
-				mtk_dump_comp_str(comp));
-		DDPPR_ERR("%s: smi-id:%d", mtk_dump_comp_str(comp),
-				comp->larb_id);
-	}
+	dev_dbg(dev, "%pOF: using %s (SMI %u)\n", node, dev_name(comp->larb_dev), larb_id);
+	return 0;
 }
 
 unsigned int mtk_drm_find_possible_crtc_by_comp(struct drm_device *drm,
@@ -758,6 +758,7 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 {
 	struct platform_device *comp_pdev = NULL;
 	struct resource res;
+	int ret;
 
 	DDPINFO("%s+", __func__);
 
@@ -767,6 +768,10 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 	comp->id = comp_id;
 	comp->funcs = funcs ?: mtk_ddp_matches[comp_id].funcs;
 	comp->dev = dev;
+
+	ret = mtk_ddp_comp_set_larb(dev, node, comp);
+	if (ret)
+		return ret;
 
 	/* get the first clk in the device node */
 	comp->clk = of_clk_get(node, 0);
@@ -807,6 +812,7 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 	}
 
 	comp->cmdq_base = cmdq_register_device(&comp_pdev->dev);
+	put_device(&comp_pdev->dev);
 
 #ifdef IF_ZERO
 	/* TODO: if no subsys id, use 99 instead. CMDQ owner would define 99 in
@@ -815,9 +821,6 @@ int mtk_ddp_comp_init(struct device *dev, struct device_node *node,
 	if (of_property_read_u8(node, "my_subsys_id", &comp->cmdq_subsys))
 		comp->cmdq_subsys = 99;
 #endif
-
-	/* handle larb resources */
-	mtk_ddp_comp_set_larb(dev, node, comp);
 
 #if IS_ENABLED(CONFIG_MTK_IOMMU_MISC_DBG)
 	mtk_ddp_comp_iommu_register(comp);
