@@ -141,6 +141,24 @@ static void check_display(void)
 	put("/dev/kmsg", report);
 }
 
+static void check_vblank(int fd, unsigned int id)
+{
+	struct drm_crtc_get_sequence start = { .crtc_id = id }, end = start;
+	char line[96];
+
+	put("/dev/kmsg", "CPH2201 checking DRM vblank\n");
+	if (ioctl(fd, DRM_IOCTL_CRTC_GET_SEQUENCE, &start) || !start.active)
+		return;
+	msleep(120);
+	if (ioctl(fd, DRM_IOCTL_CRTC_GET_SEQUENCE, &end) || !end.active ||
+	    end.sequence <= start.sequence || end.sequence_ns <= start.sequence_ns)
+		return;
+	snprintf(line, sizeof(line), "CPH2201 DRM vblank %lu intervals in %lu us\n",
+		 (unsigned long)(end.sequence - start.sequence),
+		 (unsigned long)(end.sequence_ns - start.sequence_ns) / 1000);
+	put("/dev/kmsg", line);
+}
+
 static void check_kms(void)
 {
 	for (int i = 0; i < 4; i++) {
@@ -170,6 +188,8 @@ static void check_kms(void)
 			snprintf(line, sizeof(line), "CPH2201 KMS DSI %ux%u clock %u kHz fb %u\n",
 				 crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.clock, crtc.fb_id);
 			put("/dev/kmsg", line);
+			if (TIMEOUT && VENDOR_DISPLAY)
+				check_vblank(fd, crtc_id);
 		}
 next:
 		close(fd);

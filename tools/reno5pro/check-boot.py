@@ -42,6 +42,11 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
               'fb0: mediatekdrmfb frame buffer device' in log and cadence in phases[0])
         check('DSI frame on each enable', all(frame in phase for phase in phases) and
               not found(r'vblank wait timed out|buffer underrun|cmdq timeout'))
+        if 'CPH2201 checking DRM vblank' in log:
+            samples = re.findall(r'DRM vblank (\d+) intervals in (\d+) us', log)
+            check('active DRM vblank at 60 Hz', len(samples) == (2 if continuous else 3) and
+                  len(samples) == log.count('CPH2201 checking DRM vblank') and
+                  all(int(us) and 57 <= int(n) * 1e6 / int(us) <= 63 for n, us in samples))
         check('no long TE gap', 'panel TE gap' not in log)
         levels = re.findall(r'ana6705/actual_brightness (\d+)', phases[-1])
         if continuous:
