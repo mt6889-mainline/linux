@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Direct IIO reads through MT6885's legacy CHRE and sensor IPI protocols. */
+#include <linux/completion.h>
+#include <linux/crc32.h>
+#include <linux/iio/iio.h>
+#include <linux/io.h>
+#include <linux/mod_devicetable.h>
+#include <linux/mutex.h>
+#include <linux/platform_device.h>
+#include <linux/unaligned.h>
+#include <linux/wait.h>
+
+#include "scp.h"
+
+/* Android sensor types in CHRE commands, zero-based IDs in sensor IPIs. */
+#define TYPE_ACCEL	1
+#define TYPE_MAGN	2
+#define TYPE_GYRO	4
+#define TYPE_LIGHT	5
+
+#define CHRE_SYNC	0x31
+#define CHRE_ACK	0
+#define CHRE_WRITE	0x1091
+#define CHRE_CONFIG	0x300
+#define CHRE_HEADER	10
+#define CHRE_CRC	4
+#define CHRE_CMD_LEN	20
+#define CHRE_RATE_HZ	(20 * 1024)
+
+#define HUB_GET_DATA	2
+#define HUB_SET_CONFIG	4
+#define HUB_NOTIFY	6
+#define HUB_INIT_DONE	0
+#define HUB_FIFO_FULL	1
+#define HUB_DIRECT_PUSH	4
+#define HUB_REQ_SIZE	48
+#define HUB_TIMEOUT_MS	500
+#define FIFO_HEADER	16
+#define FIFO_EVENT_SIZE	44
+#define FIFO_BYTES	rounddown(NANOHUB_FIFO_SIZE - FIFO_HEADER, FIFO_EVENT_SIZE)
+
+struct mt6885_sample {
+	u64 timestamp;
+	unsigned long expires;
+	s32 values[3];
+};
+
+struct mt6885_hub {
+	struct mt6885_client client;
+	struct device *dev;
+	struct mutex lock;
+	struct completion initialized;
+	struct completion response;
+	spinlock_t rx_lock;
+	u32 expected_ipi;
+	u32 seq;
+	u8 reply[NANOHUB_MAX_REPLY];
+	u32 reply_size;
+	wait_queue_head_t events;
+	u32 rp;
+	u32 wp;
+	struct mt6885_sample samples[TYPE_LIGHT + 1];
+};
+
+static void mt6885_receive(struct mt6885_client *client, u32 id, const u8 *data, u32 len)
+{
+	struct mt6885_hub *hub = container_of(client, struct mt6885_hub, client);
+
+	if (id == IPI_SENSOR && len >= 4 && data[1] == HUB_NOTIFY) {
+		switch (data[2]) {
+		case HUB_INIT_DONE:
+			complete(&hub->initialized);
+			break;
+		case HUB_FIFO_FULL:
+		case HUB_DIRECT_PUSH:
+			if (len >= 8) {
+				WRITE_ONCE(hub->wp, get_unaligned_le32(data + 4));
+				wake_up(&hub->events);
+			}
+			break;
+		}
+		return;
+	}
+
+	guard(spinlock)(&hub->rx_lock);
+	if (id && hub->expected_ipi == id && len <= sizeof(hub->reply)) {
+		memcpy(hub->reply, data, len);
+		hub->reply_size = len;
+		hub->expected_ipi = 0;
+		complete(&hub->response);
+	}
+}
+
+static int mt6885_request(struct mt6885_hub *hub, u32 id, const void *data, u32 len,
+			  u32 expected)
+{
+	int ret;
+
+	scoped_guard(spinlock_irq, &hub->rx_lock) {
+		reinit_completion(&hub->response);
+		hub->expected_ipi = expected;
+	}
+	ret = mt6885_scp_send(&hub->client, id, data, len);
+	if (!ret && expected &&
+	    !wait_for_completion_timeout(&hub->response, msecs_to_jiffies(HUB_TIMEOUT_MS)))
+		ret = -ETIMEDOUT;
+	if (ret) {
+		scoped_guard(spinlock_irq, &hub->rx_lock)
+			hub->expected_ipi = 0;
+		dev_err_ratelimited(hub->dev, "IPI %u response %u failed (%d)\n",
+				    id, expected, ret);
+	}
+	return ret;
+}
+
+static int mt6885_sensor_cmd(struct mt6885_hub *hub, u8 sensor_id, u8 command)
+{
+	u8 req[HUB_REQ_SIZE] = { sensor_id, command };
+	int ret;
+
+	if (command == HUB_SET_CONFIG)
+		put_unaligned_le32(hub->client.fifo_phys, req + 4);
+	ret = mt6885_request(hub, IPI_SENSOR, req, sizeof(req), IPI_SENSOR);
+	if (ret)
+		return ret;
+	if (hub->reply_size < 4 || hub->reply[0] != sensor_id || hub->reply[1] != command)
+		return -EPROTO;
+	return hub->reply[2] ? -EREMOTEIO : 0;
+}
+
+/* CHRE feeds a big-endian CRC engine one little-endian, zero-padded word at a time. */
+static u32 mt6885_chre_crc(const u8 *data, size_t len)
+{
+	u32 crc = ~0U;
+
+	while (len) {
+		size_t n = min_t(size_t, 4, len);
+		__le32 in = 0;
+		__be32 word;
+
+		memcpy(&in, data, n);
+		word = cpu_to_be32(le32_to_cpu(in));
+		crc = crc32_be(crc, (u8 *)&word, sizeof(word));
+		len -= n;
+		data += n;
+	}
+	return crc;
+}
+
+static int mt6885_chre_check(struct mt6885_hub *hub, u32 reason)
+{
+	u8 *pkt = hub->reply;
+	u32 size = hub->reply_size;
+
+	if (size < CHRE_HEADER + CHRE_CRC || pkt[0] != CHRE_SYNC ||
+	    size != CHRE_HEADER + pkt[9] + CHRE_CRC || get_unaligned_le32(pkt + 1) != hub->seq)
+		return -EPROTO;
+	if (get_unaligned_le32(pkt + size - CHRE_CRC) != mt6885_chre_crc(pkt, size - CHRE_CRC))
+		return -EBADMSG;
+	if (get_unaligned_le32(pkt + 5) != reason)
+		return -EREMOTEIO;
+	return 0;
+}
+
+static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
+{
+	u8 packet[CHRE_HEADER + CHRE_CMD_LEN + CHRE_CRC] = { CHRE_SYNC };
+	u8 *cmd = packet + CHRE_HEADER;
+	__le32 token;
+	int ret, ack;
+
+	put_unaligned_le32(++hub->seq, packet + 1);
+	put_unaligned_le32(CHRE_WRITE, packet + 5);
+	packet[9] = CHRE_CMD_LEN;
+	put_unaligned_le32(CHRE_CONFIG, cmd);
+	/* Eight-byte latency stays zero to get unbatched samples. */
+	put_unaligned_le32(CHRE_RATE_HZ, cmd + 12);
+	cmd[16] = type;
+	cmd[17] = enable;
+	put_unaligned_le32(mt6885_chre_crc(packet, sizeof(packet) - CHRE_CRC),
+			   cmd + CHRE_CMD_LEN);
+
+	/* The firmware waits for a byte count after both ACK and completion. */
+	ret = mt6885_request(hub, IPI_CHRE, packet, sizeof(packet), IPI_CHRE);
+	if (ret)
+		return ret;
+	ret = mt6885_chre_check(hub, CHRE_ACK);
+	token = cpu_to_le32(hub->reply_size);
+	ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token), ret ? 0 : IPI_CHRE);
+	if (ret || ack)
+		return ret ?: ack;
+	ret = mt6885_chre_check(hub, CHRE_WRITE);
+	if (!ret && (hub->reply[9] != 1 || !hub->reply[CHRE_HEADER]))
+		ret = -EREMOTEIO;
+	token = cpu_to_le32(hub->reply_size);
+	ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token), 0);
+	return ret ?: ack;
+}
+
+static bool mt6885_decode(struct mt6885_sample *sample, const u8 *event)
+{
+	u64 timestamp = get_unaligned_le64(event + 4);
+	int i;
+
+	/* Ignore flush, bias and calibration reports as well as stale data. */
+	if (event[1] || timestamp <= sample->timestamp)
+		return false;
+	for (i = 0; i < ARRAY_SIZE(sample->values); i++)
+		sample->values[i] = get_unaligned_le32(event + 12 + i * 4);
+	sample->timestamp = timestamp;
+	return true;
+}
+
+static int mt6885_sample_fifo(struct mt6885_hub *hub, u8 type)
+{
+	unsigned long timeout = msecs_to_jiffies(HUB_TIMEOUT_MS);
+	void __iomem *fifo = hub->client.fifo;
+	u8 event[FIFO_EVENT_SIZE];
+	bool found = false;
+	u32 wp;
+
+	do {
+		timeout = wait_event_timeout(hub->events, READ_ONCE(hub->wp) != hub->rp,
+					     timeout);
+		if (!timeout)
+			return -ETIMEDOUT;
+		wp = READ_ONCE(hub->wp);
+		if (wp > FIFO_BYTES || wp % FIFO_EVENT_SIZE)
+			return -EPROTO;
+		/* Consume only up to the pointer delivered by this notification. */
+		dma_rmb();
+		while (hub->rp != wp) {
+			if (hub->rp == FIFO_BYTES) {
+				hub->rp = 0;
+				continue;
+			}
+			memcpy_fromio(event, fifo + FIFO_HEADER + hub->rp, sizeof(event));
+			hub->rp += sizeof(event);
+			if (event[0] == type - 1 && mt6885_decode(&hub->samples[type], event))
+				found = true;
+		}
+		writel(wp, fifo);
+	} while (!found);
+	return 0;
+}
+
+static int mt6885_sample_once(struct mt6885_hub *hub, u8 type)
+{
+	struct mt6885_sample *sample = &hub->samples[type];
+	int ret, off;
+
+	ret = mt6885_sensor_power(hub, type, true);
+	if (ret) {
+		dev_err_ratelimited(hub->dev, "sensor %u enable failed (%d)\n", type, ret);
+		goto disable;
+	}
+	ret = mt6885_sample_fifo(hub, type);
+	if (ret == -ETIMEDOUT) {
+		/* Some firmware revisions cache on-change data outside the FIFO. */
+		ret = mt6885_sensor_cmd(hub, type - 1, HUB_GET_DATA);
+		if (!ret && (hub->reply_size != HUB_REQ_SIZE ||
+			     !mt6885_decode(sample, hub->reply + 4)))
+			ret = -ENODATA;
+	}
+disable:
+	off = mt6885_sensor_power(hub, type, false);
+	if (off)
+		dev_err_ratelimited(hub->dev, "sensor %u disable failed (%d)\n", type, off);
+	if (ret || off)
+		return ret ?: off;
+	/* Adjacent X/Y/Z sysfs reads should refer to the same conversion. */
+	sample->expires = jiffies + msecs_to_jiffies(100);
+	return 0;
+}
+
+static int mt6885_read_raw(struct iio_dev *indio_dev, const struct iio_chan_spec *chan,
+			   int *val, int *val2, long mask)
+{
+	struct mt6885_hub *hub = iio_priv(indio_dev);
+	struct mt6885_sample *sample = &hub->samples[chan->address];
+	int ret;
+
+	if (mask == IIO_CHAN_INFO_SCALE) {
+		*val = 0;
+		switch (chan->type) {
+		case IIO_ACCEL:
+			*val2 = 1000;	/* mm/s^2 to m/s^2 */
+			break;
+		case IIO_ANGL_VEL:
+			*val2 = 1;	/* microradians/s to radians/s */
+			break;
+		case IIO_MAGN:
+			*val2 = 100;	/* 0.01 microtesla to gauss */
+			break;
+		default:
+			return -EINVAL;
+		}
+		return IIO_VAL_INT_PLUS_MICRO;
+	}
+	if (mask != IIO_CHAN_INFO_RAW && mask != IIO_CHAN_INFO_PROCESSED)
+		return -EINVAL;
+
+	guard(mutex)(&hub->lock);
+	if (!sample->timestamp || time_after_eq(jiffies, sample->expires)) {
+		ret = mt6885_sample_once(hub, chan->address);
+		if (ret)
+			return ret;
+	}
+	*val = sample->values[chan->modified ? chan->channel2 - IIO_MOD_X : 0];
+	return IIO_VAL_INT;
+}
+
+#define HUB_AXIS(_type, _mod, _id) { \
+	.type = _type, .modified = 1, .channel2 = IIO_MOD_##_mod, .address = _id, \
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
+	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
+}
+
+static const struct iio_chan_spec mt6885_channels[] = {
+	HUB_AXIS(IIO_ACCEL, X, TYPE_ACCEL),
+	HUB_AXIS(IIO_ACCEL, Y, TYPE_ACCEL),
+	HUB_AXIS(IIO_ACCEL, Z, TYPE_ACCEL),
+	HUB_AXIS(IIO_ANGL_VEL, X, TYPE_GYRO),
+	HUB_AXIS(IIO_ANGL_VEL, Y, TYPE_GYRO),
+	HUB_AXIS(IIO_ANGL_VEL, Z, TYPE_GYRO),
+	HUB_AXIS(IIO_MAGN, X, TYPE_MAGN),
+	HUB_AXIS(IIO_MAGN, Y, TYPE_MAGN),
+	HUB_AXIS(IIO_MAGN, Z, TYPE_MAGN),
+	{
+		.type = IIO_LIGHT,
+		.address = TYPE_LIGHT,
+		.info_mask_separate = BIT(IIO_CHAN_INFO_PROCESSED),
+	},
+};
+
+static const struct iio_info mt6885_info = {
+	.read_raw = mt6885_read_raw,
+};
+
+static int mt6885_nanohub_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct mt6885_hub *hub;
+	struct iio_dev *indio_dev;
+	__le32 start = 0;
+	int ret;
+
+	indio_dev = devm_iio_device_alloc(dev, sizeof(*hub));
+	if (!indio_dev)
+		return -ENOMEM;
+	hub = iio_priv(indio_dev);
+	hub->dev = dev;
+	hub->client.receive = mt6885_receive;
+	mutex_init(&hub->lock);
+	spin_lock_init(&hub->rx_lock);
+	init_completion(&hub->initialized);
+	init_completion(&hub->response);
+	init_waitqueue_head(&hub->events);
+
+	ret = mt6885_scp_start(pdev, &hub->client);
+	if (ret)
+		return dev_err_probe(dev, ret, "SCP startup failed\n");
+	ret = mt6885_scp_send(&hub->client, IPI_SENSOR_INIT_START, &start, sizeof(start));
+	if (ret)
+		return dev_err_probe(dev, ret, "NanoHub start request failed\n");
+	if (!wait_for_completion_timeout(&hub->initialized, msecs_to_jiffies(3000)))
+		return dev_err_probe(dev, -ETIMEDOUT, "NanoHub did not report init done\n");
+
+	memset_io(hub->client.fifo, 0, FIFO_HEADER);
+	writel(FIFO_BYTES, hub->client.fifo + 8);
+	ret = mt6885_sensor_cmd(hub, 0, HUB_SET_CONFIG);
+	if (ret)
+		return dev_err_probe(dev, ret, "NanoHub FIFO setup failed\n");
+
+	indio_dev->name = "mt6885-nanohub";
+	indio_dev->info = &mt6885_info;
+	indio_dev->modes = INDIO_DIRECT_MODE;
+	indio_dev->channels = mt6885_channels;
+	indio_dev->num_channels = ARRAY_SIZE(mt6885_channels);
+	ret = devm_iio_device_register(dev, indio_dev);
+	if (!ret)
+		dev_info(dev, "NanoHub initialized, sensor FIFO configured\n");
+	return ret;
+}
+
+static const struct of_device_id mt6885_nanohub_match[] = {
+	{ .compatible = "oppo,cph2201-nanohub" },
+	{ }
+};
+
+static struct platform_driver mt6885_nanohub_driver = {
+	.probe = mt6885_nanohub_probe,
+	.driver = {
+		.name = "mt6885-nanohub",
+		.of_match_table = mt6885_nanohub_match,
+		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
+		.suppress_bind_attrs = true,
+	},
+};
+builtin_platform_driver(mt6885_nanohub_driver);

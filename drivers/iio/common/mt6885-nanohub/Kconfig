@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTK_MT6885_NANOHUB
+	bool "MediaTek MT6885 NanoHub on OPPO Reno5 Pro"
+	depends on IIO=y && ARM64 && ARCH_MEDIATEK && OF_RESERVED_MEM
+	depends on REGULATOR && MFD_SYSCON
+	select CRC32
+	help
+	  Start the RISC-V SCP firmware supplied by the OPPO CPH2201
+	  bootloader and provide IIO acceleration, angular velocity,
+	  magnetic field and illuminance readings. Other MT6885-family
+	  phones may use incompatible mailbox and shared memory layouts.
