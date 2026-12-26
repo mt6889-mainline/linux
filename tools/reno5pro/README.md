@@ -88,16 +88,30 @@ untimed shell, eject it on the host before using `transfer list`,
 share the disk again. Copy files off before rebooting.
 
 The `arch-v2-test` target selects the downstream MediaTek DRM stack and
-uses a separate build directory. It is experimental and can panic before
-USB enumeration. It skips the sleep tests and arms a 75-second emergency
-restart in addition to the normal userspace timer. A hardware lockup can
-still require the buttons. Use `arch-test` for the verified console.
+uses a separate build directory. By default it keeps the console visible,
+checks the RTC and samples the active CRTC at startup, after regulator
+cleanup and after the video power cycles. It also arms a 75-second
+emergency restart. A hardware lockup can still require the buttons.
+The `arch-test` target retains the earlier LK display path.
 
-The standard timed image first checks the RTC and runs the kernel device suspend
-self-test. To also enter suspend-to-idle before USB setup, build with
-`TEST_S2IDLE=1 bash "$T/build.sh" test`. This sets an RTC wake alarm for
-five seconds. The automatic return to fastboot requires a successful wake.
-The shell image skips both sleep tests.
+Set `TEST_S2IDLE=1` on a timed v2 build to exercise device suspend and
+then enter suspend-to-idle with a five-second RTC alarm. Expect two brief
+blanks before USB appears and a brightness change a few seconds after USB
+connects. Keep any existing RTC alarm intact. If Linux cannot arm the
+test alarm, it skips sleep. The standard timed LK target runs the device
+suspend test after a successful alarm check. The shell images skip sleep
+tests.
+
+Set `TEST_AUDIO=1` to check the MT6359 capture pointer and rail on a timed
+boot. The test does not save audio. To build and check the combined test,
+use the following commands with the extracted log from that boot.
+
+```bash
+TEST_S2IDLE=1 TEST_AUDIO=1 bash "$T/build.sh" arch-v2-test
+# After the test, restore Android and extract the new console as described below.
+python3 "$T/check-boot.py" --require-kms --require-arch --require-s2idle \
+    --require-audio "$snapshot.log"
+```
 
 Each build replaces its corresponding image and checksum in `out/`.
 The alternative `test` and `shell` targets copy Bash, uname and dmesg from the phone's Termux
@@ -141,34 +155,42 @@ of `drivers/video/logo/logo_linux_clut224.ppm` is `0x642ef53e`. The font is
 Terminus 16 by 32. The VT displays kernel messages and the initramfs check
 result. Bash input is on USB serial.
 
-## Boot 31 hardware checks
+## Hardware status on CPH2201
 
-The timed image with the optional sleep test had SHA-256
-`2a527ca72e6da68d2ea0ef0b554a0dc4c885eda69893c04801840722030b50cc`.
-The untimed shell image was verified offline. USB ACM enumerated on the
-Arch host. Interactive USB input remains unverified.
+The table records what ran on this handset using Linux 7.4 and a RAM-only
+Arch Linux ARM shell. Boot 61 passed 93 checks, including the optional
+sleep and audio checks. Boot 62 kept the console visible during the video
+power tests and passed 90 checks. Both runs skipped three manual input
+checks. Boot 62 also skipped the two sleep checks by design. Neither run
+had a failed check. Both ended with a verified restore of the original
+Android boot partition. These are short hardware tests. A full Arch
+installation and a graphical session remain untested.
 
-* The RTC woke the system from suspend-to-idle after 4459 ms on IRQ 236.
-  Both the device sleep test and actual suspend completed before USB
-  gadget setup. The display reported 340 GCE completions for 340 console
-  frames. Touch and both volume keys produced events on boot 28.
-* All eight CPUs entered PSCI power-down. CPUFreq changed the little
-  cluster between 895499 and 1790999 kHz and the big cluster between
-  364999 and 729999 kHz, then restored schedutil. Both policies use
-  dividers at the voltage left by LK. All eight CPU and both GPU sensor
-  zones have passive cooling maps. Thermal trip behavior under sustained
-  load remains untested.
-* Linux disabled unused clocks, power domains and regulators. The timed
-  check repeated the GPU jobs, read the gauge and checked the DRAM,
-  panel and UFS rails after the delayed regulator cleanup. UFS enumerated
-  three logical units, including the 256 GB user unit. This checks device
-  registration only. The test does not mount filesystems or write to UFS.
-* Panfrost reported product 0x9080 with shader mask 0x660067. The test
-  verified runtime suspend, a moving timestamp and WRITE_VALUE jobs at
-  both 350 and 675 MHz. Intermediate 492 and 614 MHz operating points
-  are configured. The rails stay at 750 mV. Mesa remains untested.
-* The MT6885 and MT6359 sound card registered playback and capture.
-  Speaker output and microphone capture remain untested.
+| Component | Status | Evidence and limits |
+| --- | --- | --- |
+| Boot | Works | LK starts Linux. All eight CPUs come online. Bash, uname and dmesg run from the initramfs. |
+| CPU and power | Partial | Both clusters enter PSCI power-down and switch between three divider settings. Little cluster runs at 895, 1343 and 1791 MHz with 800, 812.5 and 931.25 mV. Big cluster runs at 365, 547 and 730 MHz at 650 mV. Values are rounded. |
+| Suspend | Partial | Device suspend and an RTC wake from suspend-to-idle after 4091 ms on IRQ 236 passed on boot 61. Deep sleep remains untested. |
+| Display | Partial | Downstream DRM v2 drives the 1080 × 2400 console and Linux logos. Panel TE and DRM vblank measured about 60 Hz across resume. Brightness read back as 400 and 640 on boot 61. Boot 62 held 1023 at all three checks with no visible blanking. No 90 Hz result yet. |
+| Touch and volume keys | Works | Samsung touch and both volume keys delivered events on boot 28. |
+| GPU | Partial | Panfrost G77 completed WRITE_VALUE jobs across runtime suspend. The clock and voltage changed between 350 MHz at 625 mV and 836 MHz at 750 mV. Mesa rendering remains untested. |
+| MDP and video power | Works in timed tests | The MDP domain shuts off at idle and wakes on demand. Both decoder and both encoder clock controllers and all four SMI larbs passed three runtime PM cycles each on boots 61 and 62. No bus protection timeouts recurred. |
+| Hardware video | Pending | No decoded or encoded frame yet. Codec buffers still need IOMMU mappings and VCU integration. |
+| UFS | Partial | Three logical units enumerated, including the 256 GB user unit. No filesystem mount or write test. |
+| USB | Partial | ACM and a read-only 64 MiB FAT RAM disk enumerate. The host read UNAME.TXT. Host mode and writable transfers remain unverified. |
+| Pinctrl and I²C | Partial | Active board devices include the touchscreen and battery gauge. Other pins and buses are untested. |
+| Battery and thermals | Partial | Gauge current, voltage, temperature, MP2650 status and limits, LVTS readings and cooling maps are present. Sustained load and charge control need validation. |
+| Audio | Partial | MT6885 and MT6359 register playback and capture. At 48 kHz the capture pointer advanced 3256 frames on boot 61 and 3252 on boot 62. The microphone signal and speaker output remain unverified. |
+| Torch and vibration | Unverified | Two MT6360 flash channels registered with brightness zero. No confirmed light or haptic response. |
+| Wi-Fi, Bluetooth and GPS | Pending | Requires OPPO connectivity firmware, board data and driver integration. |
+| Sensor hub | Pending | No accelerometer, gyro, compass or light samples in Linux. |
+| UART and SPI | Untested | No external loopback or peripheral transfer test. |
+| Camera, modem and fingerprint | Deferred | No functional test on this kernel. |
+
+On boot 60, bit 19 in both SPM power status registers cleared after
+unused clock cleanup and returned when the codec tests started. MDP no
+longer needs a permanent power vote. Actual battery savings remain
+unmeasured. See [power and performance references](references.md#power-and-performance).
 
 LK places the kernel at 0x40080000, which produces a nonfatal alignment
 warning. Deep sleep, voltage scaling across the full CPU and GPU ranges,

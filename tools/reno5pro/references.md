@@ -25,6 +25,16 @@ Use OPPO project 20255 wiring, calibration and firmware on the handset.
 
 ## Power and performance
 
+Xaga 7d83543f875b allows idle multimedia domains to power down after
+boot. Chopin lists only audio in the generic power controller in
+mt6893.dtsi. The Reno5 Pro needs MDP as a parent for three codec
+domains. See the MDP links to VDEC2, VENC and VENC_CORE1 in OPPO's
+6.12 mtk-scpsys-mt6893.c. The OPPO 4.19 clk-mt6885-pg.c restores
+SMI0, SMI1, SMI2 and APMCU GALS with a write of 0x1112 to MDP_CG_CLR1
+in enable_subsys_hwcg(). Restore those gates before bringing up a
+child. On wake, keep the shared MM and MM2 protection bits held by
+other domains that are still off.
+
 Chopin 7d6d196fa and 4279707b6 provide PMIF and LVTS references. The
 Reno5 Pro already imports the live thermal calibration. 12c8d724d and
 6c366e879 cover clock switching and serialized CPU/CCI regulator votes.
