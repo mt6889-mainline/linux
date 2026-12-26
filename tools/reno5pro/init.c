@@ -868,40 +868,54 @@ static void report_power(void)
 	report_class("power_supply", "charge_term_current");
 }
 
-static void report_video_clocks(bool cycle)
+static void report_video_device(unsigned int base, bool larb, bool cycle)
 {
-	static const unsigned int base[] = { 0x1600f000, 0x1602f000, 0x17000000, 0x17800000 };
+	const char *driver = larb ? "mtk-smi-larb-legacy" : "clk-mt6885-vcodec";
+	const char *device = larb ? "smi-larb" : "clock-controller";
+	const char *name = larb ? "larb" : "clock";
 	char path[128], state[32], line[96];
 
+	snprintf(path, sizeof(path), "/sys/bus/platform/drivers/%s/%x.%s/power",
+		 driver, base, device);
+	if (chdir(path))
+		return;
+	if (cycle && !read_value("control", state, sizeof(state)) && !strcmp(state, "auto")) {
+		int failed;
+
+		failed = put("control", "on") ||
+			 read_value("runtime_status", state, sizeof(state)) ||
+			 strcmp(state, "active");
+		if (put("control", "auto") || failed) {
+			snprintf(line, sizeof(line), "CPH2201 video %s cycle failed at %x\n",
+				 name, base);
+			put("/dev/kmsg", line);
+			return;
+		}
+		snprintf(line, sizeof(line), "CPH2201 video %s %x resumed\n", name, base);
+		put("/dev/kmsg", line);
+		msleep(50);
+	}
+	if (read_value("runtime_status", state, sizeof(state)))
+		return;
+	snprintf(line, sizeof(line), "CPH2201 video %s %x %s\n", name, base, state);
+	put("/dev/kmsg", line);
+}
+
+static void report_video_power(bool cycle)
+{
+	static const unsigned int clocks[] = { 0x1600f000, 0x1602f000, 0x17000000, 0x17800000 };
+	static const unsigned int larbs[] = { 0x1600d000, 0x1602e000, 0x17010000, 0x17810000 };
+
+	if (VENDOR_DISPLAY) {
+		put("/dev/kmsg", "CPH2201 checking video larbs on MM and MDP\n");
+		for (unsigned int i = 0; i < ARRAY_SIZE(larbs); i++)
+			report_video_device(larbs[i], true, cycle);
+	}
 	put("/dev/kmsg", "CPH2201 checking video clocks\n");
 	if (cycle)
 		put("/dev/kmsg", "CPH2201 cycling video clocks\n");
-	for (unsigned int i = 0; i < ARRAY_SIZE(base); i++) {
-		snprintf(path, sizeof(path),
-			 "/sys/bus/platform/drivers/clk-mt6885-vcodec/%x.clock-controller/power",
-			 base[i]);
-		if (chdir(path))
-			continue;
-		if (cycle && !read_value("control", state, sizeof(state)) &&
-		    !strcmp(state, "auto")) {
-			int failed;
-
-			failed = put("control", "on") ||
-				 read_value("runtime_status", state, sizeof(state)) ||
-				 strcmp(state, "active");
-			if (put("control", "auto") || failed) {
-				put("/dev/kmsg", "CPH2201 video clock cycle failed\n");
-				continue;
-			}
-			snprintf(line, sizeof(line), "CPH2201 video clock %x resumed\n", base[i]);
-			put("/dev/kmsg", line);
-			msleep(50);
-		}
-		if (read_value("runtime_status", state, sizeof(state)))
-			continue;
-		snprintf(line, sizeof(line), "CPH2201 video clock %x %s\n", base[i], state);
-		put("/dev/kmsg", line);
-	}
+	for (unsigned int i = 0; i < ARRAY_SIZE(clocks); i++)
+		report_video_device(clocks[i], false, cycle);
 	chdir("/");
 }
 
@@ -932,7 +946,7 @@ static void report_hardware(void)
 	report_class("leds", "max_brightness");
 	report_class("leds", "brightness");
 	report_driver("clk-mt6885-mfg");
-	report_video_clocks(false);
+	report_video_power(false);
 	report_driver("panfrost");
 	check_gpu();
 	report_driver("spmi-mtk");
@@ -951,6 +965,7 @@ static void report_hardware(void)
 	report_driver("mtk-dvfsrc");
 	report_driver("emi-icc-mt6885");
 	report_driver("clk-mt6893-mm");
+	report_driver("clk-mt6893-mdp");
 	report_driver("mtk-smi-common");
 	report_driver(VENDOR_DISPLAY ? "mtk-smi-larb-legacy" : "mtk-smi-larb");
 	report_driver("clk-mt6893-aud");
@@ -1121,7 +1136,7 @@ int main(void)
 				if (VENDOR_DISPLAY && !TEST_S2IDLE)
 					report_class("backlight", "actual_brightness");
 				check_kms();
-				report_video_clocks(true);
+				report_video_power(true);
 				check_gpu();
 				report_rails();
 				if (TEST_AUDIO) {

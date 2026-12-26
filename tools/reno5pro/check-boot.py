@@ -124,12 +124,29 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
     before, marker, after = log.partition('CPH2201 checking post-cleanup devices')
     check('unused regulator shutdown', bool(marker) and 'regulator_ignore_unused' not in log and
           'Not disabling unused regulators' not in log and found(r': disabling$'))
+    check('power controller without sequencing errors', not found(
+        r'mtk-power-controller .*?(?:failed|undefined domain|default off power domain|'
+        r'timed out|firmware left domain off)|(?:mdp|venc|vdec)_sel already (?:disabled|unprepared)'))
     if 'CPH2201 checking video clocks' in log:
         times = re.findall(r'\[\s*(\d+\.\d+)\] (?:clk: Disabling unused clocks|'
                            r'PM: genpd: Disabling unused power domains|ALSA device list:)', log)
         check('clock and power cleanup without stalls', len(times) == 3 and
               0 <= float(times[-1]) - float(times[0]) < 1 and
-              not found(r'(?:bus protection|SRAM power down|power off) failed:'))
+              not found(r'(?:bus protection(?: release)?|SRAM power (?:up|down)|power off) failed:'))
+    dual_smi = 'CPH2201 checking video larbs on MM and MDP' in log or '1f002000.smi-common' in log
+    if 'CPH2201 checking video larbs' in log:
+        larbs = ('1600d000', '1602e000', '17010000', '17810000')
+        if dual_smi:
+            check('MDP clock controller',
+                  'CPH2201 clk-mt6893-mdp bound to 1f000000.clock-controller' in log)
+        check('codec SMI bindings', all(
+            f'CPH2201 mtk-smi-larb-legacy bound to {base}.smi-larb' in log for base in larbs))
+        check('codec SMI initially idle', all(
+            f'CPH2201 video larb {base} suspended' in before for base in larbs))
+        check('codec SMI resume and return to idle', 'video larb cycle failed' not in after and
+              not found(r'\[SMI\]larb:[4578], suspend but busy|Error: larb\([4578]\) ref count') and
+              all(re.search(rf'video larb {base} resumed[\s\S]*?video larb {base} suspended', after)
+                  for base in larbs))
     if 'CPH2201 cycling video clocks' in after:
         check('codec clock resume and return to idle', 'video clock cycle failed' not in after and
               all(re.search(rf'video clock {base} resumed[\s\S]*?video clock {base} suspended', after)
@@ -187,6 +204,8 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
                           ('clk-mt6893-mm', 1), ('mtk-smi-common', 1),
                           ('mtk-smi-larb', 2), ('clk-mt6893-aud', 1),
                           ('mt8192-audio', 1), ('mt6885-mt6359', 1)]:
+        if driver == 'mtk-smi-common' and dual_smi:
+            count = 2
         if v2 and driver in ('mtk_cmdq', 'mtk-smi-larb'):
             continue
         devices = set(re.findall(rf'CPH2201 {re.escape(driver)} bound to (\S+)', log))

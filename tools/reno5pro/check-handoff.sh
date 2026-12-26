@@ -35,6 +35,59 @@ typedef uint8_t u8;
 C
 sed -n '/^extern const unsigned char/,$p' "$src"
 cat <<'C'
+static void compare_property(const void *stock, int source, const void *board,
+                             int target, const char *key, int len)
+{
+    int a, b;
+    const void *left = fdt_getprop(stock, source, key, &a);
+    const void *right = fdt_getprop(board, target, key, &b);
+
+    assert(left && right && a == len && b == len && !memcmp(left, right, len));
+}
+
+static int provider(const void *fdt, int node, const char *key)
+{
+    int len;
+    const fdt32_t *id = fdt_getprop(fdt, node, key, &len);
+
+    assert(id && len == sizeof(*id));
+    int supplier = fdt_node_offset_by_phandle(fdt, fdt32_to_cpu(*id));
+    assert(supplier >= 0);
+    return supplier;
+}
+
+static void check_video_smi(const void *stock, const void *board)
+{
+    unsigned int seen = 0;
+    int node = -1;
+
+    while ((node = fdt_node_offset_by_compatible(board, node, "mediatek,mt6893-smi-larb")) >= 0) {
+        int len;
+        const fdt32_t *id = fdt_getprop(board, node, "mediatek,larb-id", &len);
+        assert(id && len == sizeof(*id));
+        unsigned int n = fdt32_to_cpu(*id);
+        if (n < 2) continue;
+        assert(n == 4 || n == 5 || n == 7 || n == 8);
+        assert(!(seen & (1U << n)));
+        seen |= 1U << n;
+        char name[40];
+        snprintf(name, sizeof(name), "mediatek,smi_larb%u", n);
+        int source = fdt_node_offset_by_compatible(stock, -1, name);
+        compare_property(stock, source, board, node, "reg", 16);
+        compare_property(stock, source, board, node, "interrupts", 12);
+        compare_property(stock, source, board, node, "mediatek,larb-id", 4);
+        int common = provider(board, node, "mediatek,smi");
+        /* OPPO smi_port.h maps LARB4 and LARB8 to MDP common ports 2 and 3. */
+        int orig = fdt_path_offset(stock, n == 4 || n == 8 ?
+                                   "/mdp_smi_common@1f002000" : "/smi_common@1411f000");
+        compare_property(stock, orig, board, common, "reg", 16);
+        const fdt32_t *port = fdt_getprop(board, node, "mediatek,comm-port-id", &len);
+        assert(port && len == sizeof(*port) && fdt32_to_cpu(*port) == (n < 7 ? 2 : 3));
+    }
+    assert(seen == ((1U << 4) | (1U << 5) | (1U << 7) | (1U << 8)));
+    puts("Verified four codec LARBs and both SMI common routes against OPPO.");
+}
+
 int main(void) {
     static unsigned char lk[2097152], orig[2097152];
     int n = fread(lk, 1, sizeof(lk), stdin);
@@ -69,6 +122,7 @@ int main(void) {
     assert(status && !strcmp(status, "okay"));
     assert(fdt_node_offset_by_compatible(lk, -1, "simple-framebuffer") < 0);
     if (v2) {
+        check_video_smi(orig, lk);
         assert(fdt_path_offset(lk, "/soc/display-refresh@1400e000") < 0);
         assert(fdt_node_offset_by_compatible(lk, -1, "oppo,cph2201-ana6705") >= 0);
         int cnt = 0, comp;
