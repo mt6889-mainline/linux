@@ -302,8 +302,13 @@ static int scpsys_bus_protect_disable(struct scpsys_domain *pd, u8 flags)
 			ret = scpsys_bus_protect_set(pd, bpd);
 		else
 			ret = scpsys_bus_protect_clear(pd, bpd);
-		if (ret)
+		if (ret) {
+			dev_err_ratelimited(pd->scpsys->dev,
+					    "%s: bus protection release failed: %d (offset %#x mask %#x)\n",
+					    pd->genpd.name, ret, bpd->bus_prot_sta,
+					    bpd->bus_prot_sta_mask);
 			return ret;
+		}
 	}
 
 	return 0;
@@ -752,8 +757,11 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	if (!MTK_SCPD_CAPS(pd, MTK_SCPD_SIMPLE_PWRSEQ) &&
 	    !MTK_SCPD_CAPS(pd, MTK_SCPD_MODEM_SECURE_PWRSEQ)) {
 		ret = scpsys_sram_enable(pd);
-		if (ret < 0)
+		if (ret < 0) {
+			dev_err_ratelimited(scpsys->dev, "%s: SRAM power up failed: %d\n",
+					    pd->genpd.name, ret);
 			goto err_disable_subsys_clks;
+		}
 	}
 
 	ret = scpsys_bus_protect_disable(pd, 0);
