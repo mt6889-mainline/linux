@@ -293,7 +293,8 @@ static int mt6885_boot(struct mt6885_scp *scp, void __iomem *sram, struct resour
 	writel(1, scp->core[0] + SCP_CORE_RESET_RELEASE);
 	if (!wait_for_completion_timeout(&scp->ready, msecs_to_jiffies(SCP_BOOT_TIMEOUT_MS))) {
 		dev_err(dev, "SCP ready timeout, core status %#x/%#x\n",
-			readl(scp->core[0] + SCP_CORE_STATUS), readl(scp->core[1] + SCP_CORE_STATUS));
+			readl(scp->core[0] + SCP_CORE_STATUS),
+			readl(scp->core[1] + SCP_CORE_STATUS));
 		ret = -ETIMEDOUT;
 	} else if (READ_ONCE(scp->failed)) {
 		ret = -EIO;

@@ -2,6 +2,7 @@
 /* Direct IIO reads through MT6885's legacy CHRE and sensor IPI protocols. */
 #include <linux/completion.h>
 #include <linux/crc32.h>
+#include <linux/delay.h>
 #include <linux/iio/iio.h>
 #include <linux/io.h>
 #include <linux/mod_devicetable.h>
@@ -20,6 +21,8 @@
 
 #define CHRE_SYNC	0x31
 #define CHRE_ACK	0
+#define CHRE_NACK	1
+#define CHRE_BUSY	2
 #define CHRE_WRITE	0x1091
 #define CHRE_CONFIG	0x300
 #define CHRE_HEADER	10
@@ -73,8 +76,9 @@ static void mt6885_receive(struct mt6885_client *client, u32 id, const u8 *data,
 			break;
 		case HUB_FIFO_FULL:
 		case HUB_DIRECT_PUSH:
-			if (len >= 8) {
-				WRITE_ONCE(hub->wp, get_unaligned_le32(data + 4));
+			/* The notification union also holds two 64-bit timestamps. */
+			if (len >= 12) {
+				WRITE_ONCE(hub->wp, get_unaligned_le32(data + 8));
 				wake_up(&hub->events);
 			}
 			break;
@@ -147,19 +151,26 @@ static u32 mt6885_chre_crc(const u8 *data, size_t len)
 	return crc;
 }
 
-static int mt6885_chre_check(struct mt6885_hub *hub, u32 reason)
+/* A positive result requests the second packet of a two-stage reply. */
+static int mt6885_chre_check(struct mt6885_hub *hub, bool first)
 {
 	u8 *pkt = hub->reply;
 	u32 size = hub->reply_size;
+	u32 reason;
 
 	if (size < CHRE_HEADER + CHRE_CRC || pkt[0] != CHRE_SYNC ||
 	    size != CHRE_HEADER + pkt[9] + CHRE_CRC || get_unaligned_le32(pkt + 1) != hub->seq)
 		return -EPROTO;
 	if (get_unaligned_le32(pkt + size - CHRE_CRC) != mt6885_chre_crc(pkt, size - CHRE_CRC))
 		return -EBADMSG;
-	if (get_unaligned_le32(pkt + 5) != reason)
-		return -EREMOTEIO;
-	return 0;
+	reason = get_unaligned_le32(pkt + 5);
+	if (reason == CHRE_BUSY || reason == CHRE_NACK)
+		return -EAGAIN;
+	if (first && reason == CHRE_ACK)
+		return 1;
+	if (reason != CHRE_WRITE || pkt[9] != 1)
+		return -EPROTO;
+	return pkt[CHRE_HEADER] ? 0 : -EREMOTEIO;
 }
 
 static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
@@ -167,7 +178,7 @@ static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
 	u8 packet[CHRE_HEADER + CHRE_CMD_LEN + CHRE_CRC] = { CHRE_SYNC };
 	u8 *cmd = packet + CHRE_HEADER;
 	__le32 token;
-	int ret, ack;
+	int ret, ack, attempt;
 
 	put_unaligned_le32(++hub->seq, packet + 1);
 	put_unaligned_le32(CHRE_WRITE, packet + 5);
@@ -180,21 +191,33 @@ static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
 	put_unaligned_le32(mt6885_chre_crc(packet, sizeof(packet) - CHRE_CRC),
 			   cmd + CHRE_CMD_LEN);
 
-	/* The firmware waits for a byte count after both ACK and completion. */
-	ret = mt6885_request(hub, IPI_CHRE, packet, sizeof(packet), IPI_CHRE);
-	if (ret)
-		return ret;
-	ret = mt6885_chre_check(hub, CHRE_ACK);
-	token = cpu_to_le32(hub->reply_size);
-	ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token), ret ? 0 : IPI_CHRE);
-	if (ret || ack)
-		return ret ?: ack;
-	ret = mt6885_chre_check(hub, CHRE_WRITE);
-	if (!ret && (hub->reply[9] != 1 || !hub->reply[CHRE_HEADER]))
-		ret = -EREMOTEIO;
-	token = cpu_to_le32(hub->reply_size);
-	ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token), 0);
-	return ret ?: ack;
+	/*
+	 * CPH2201 completes a write directly. Other CHRE revisions first
+	 * send an ACK. Return the received byte count for each packet.
+	 */
+	for (attempt = 0; attempt < 3; attempt++) {
+		if (attempt)
+			msleep(100);
+		ret = mt6885_request(hub, IPI_CHRE, packet, sizeof(packet), IPI_CHRE);
+		if (ret)
+			return ret;
+		ret = mt6885_chre_check(hub, true);
+		token = cpu_to_le32(hub->reply_size);
+		ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token),
+				     ret > 0 ? IPI_CHRE : 0);
+		if (ack)
+			return ack;
+		if (ret == -EAGAIN)
+			continue;
+		if (ret <= 0)
+			return ret;
+		ret = mt6885_chre_check(hub, false);
+		token = cpu_to_le32(hub->reply_size);
+		ack = mt6885_request(hub, IPI_CHREX, &token, sizeof(token), 0);
+		if (ack || ret != -EAGAIN)
+			return ack ?: ret;
+	}
+	return -EAGAIN;
 }
 
 static bool mt6885_decode(struct mt6885_sample *sample, const u8 *event)
@@ -247,7 +270,16 @@ static int mt6885_sample_fifo(struct mt6885_hub *hub, u8 type)
 static int mt6885_sample_once(struct mt6885_hub *hub, u8 type)
 {
 	struct mt6885_sample *sample = &hub->samples[type];
+	u32 wp = READ_ONCE(hub->wp);
 	int ret, off;
+
+	/* Drop reports queued while the preceding disable was in flight. */
+	if (wp > FIFO_BYTES || wp % FIFO_EVENT_SIZE)
+		return -EPROTO;
+	if (hub->rp != wp) {
+		hub->rp = wp;
+		writel(wp, hub->client.fifo);
+	}
 
 	ret = mt6885_sensor_power(hub, type, true);
 	if (ret) {
