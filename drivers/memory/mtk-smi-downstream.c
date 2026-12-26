@@ -54,6 +54,7 @@
 /* mt2712 */
 #define SMI_LARB_NONSEC_CON(id)	(0x380 + ((id) * 4))
 #define F_MMU_EN		BIT(0)
+#define F_BANK_SEL		GENMASK(15, 8)
 
 #define BANK_SEL(id)		({			\
 	u32 _id = (id) & 0x3;				\
@@ -600,6 +601,7 @@ mtk_smi_larb_bind(struct device *dev, struct device *master, void *data)
 static void mtk_smi_larb_config_port_gen2_general(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
+	unsigned long ports;
 	u32 reg;
 	int i;
 
@@ -609,14 +611,12 @@ static void mtk_smi_larb_config_port_gen2_general(struct device *dev)
 	if (log_level & 1 << log_config_bit)
 		dev_notice(dev, "[SMI]larb%d config port\n", larb->larbid);
 	if (larb->mmu) {
-		if (log_level & 1 << log_config_bit)
-			dev_notice(dev, "[SMI]larb%d config mmu:0x%lx mmu_32:0x%x\n",
-				larb->larbid, *((unsigned long *)(larb->mmu)),
-				*((unsigned int *)(larb->mmu)));
-		for_each_set_bit(i, (unsigned long *)larb->mmu, 32) {
+		ports = READ_ONCE(*larb->mmu);
+		for_each_set_bit(i, &ports, 32) {
 			reg = readl_relaxed(larb->base + SMI_LARB_NONSEC_CON(i));
-			reg |= F_MMU_EN;
-			reg |= BANK_SEL(larb->bank[i]);
+			/* Restore all selectors, including bank zero for JPEG. */
+			reg &= ~F_BANK_SEL;
+			reg |= F_MMU_EN | BANK_SEL(larb->bank[i]);
 			writel(reg, larb->base + SMI_LARB_NONSEC_CON(i));
 			if (log_level & 1 << log_config_bit)
 				dev_notice(dev,
@@ -1730,6 +1730,8 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
 	const struct mtk_smi_larb_gen *larb_gen = larb->larb_gen;
+	unsigned long ports;
+	unsigned int i;
 	int ret;
 
 	atomic_inc(&larb->smi.ref_count);
@@ -1752,6 +1754,24 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 
 	/* Configure the basic setting for this larb */
 	larb_gen->config_port(dev);
+
+	/* Ensure a codec never starts DMA with a bypassed or stale port. */
+	if (larb_gen == &mtk_smi_larb_mt6893 && larb->mmu) {
+		ports = READ_ONCE(*larb->mmu);
+		for_each_set_bit(i, &ports, 32) {
+			u32 val = readl(larb->base + SMI_LARB_NONSEC_CON(i));
+
+			if ((val & (F_BANK_SEL | F_MMU_EN)) ==
+			    (BANK_SEL(larb->bank[i]) | F_MMU_EN))
+				continue;
+
+			dev_err(dev, "port %u failed to enable M4U bank %u (0x%x)\n",
+				i, larb->bank[i], val);
+			mtk_smi_clk_disable(&larb->smi);
+			atomic_dec(&larb->smi.ref_count);
+			return -EIO;
+		}
+	}
 
 	return 0;
 }
