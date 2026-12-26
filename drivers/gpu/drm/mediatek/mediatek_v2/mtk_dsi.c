@@ -2193,6 +2193,9 @@ static void mtk_dsi_measure_te(struct mtk_dsi *dsi)
 	u64 interval = now - dsi->te_last_ns;
 	u32 hz;
 
+	if (dsi->te_start_ns && interval > 100 * NSEC_PER_MSEC)
+		dev_warn_ratelimited(dsi->dev, "panel TE gap %llu ms\n",
+				     div_u64(interval, NSEC_PER_MSEC));
 	dsi->te_last_ns = now;
 	if (!dsi->te_start_ns || interval < 8 * NSEC_PER_MSEC ||
 	    interval > 22 * NSEC_PER_MSEC) {
@@ -6431,6 +6434,51 @@ static const struct mipi_dsi_host_ops mtk_dsi_ops = {
 	.detach = mtk_dsi_host_detach,
 	.transfer = mtk_dsi_host_transfer,
 };
+
+/* Serialize the DCS read with commits and the command-mode trigger loop. */
+int mtk_dsi_panel_get_brightness(struct mipi_dsi_device *device)
+{
+	u8 cmd = MIPI_DCS_GET_DISPLAY_BRIGHTNESS;
+	u8 data[2] = { 0xff, 0xff };
+	struct mtk_ddic_dsi_msg msg = {
+		.channel = device->channel,
+		.flags = MIPI_DSI_MSG_USE_LPM,
+		.type = { MIPI_DSI_DCS_READ },
+		.tx_len = { sizeof(cmd) },
+		.tx_buf = { &cmd },
+		.tx_cmd_num = 1,
+		.rx_len = { sizeof(data) },
+		.rx_buf = { data },
+		.rx_cmd_num = 1,
+	};
+	struct mtk_drm_private *priv;
+	struct mtk_drm_crtc *mtk_crtc;
+	struct drm_crtc *crtc;
+	struct mtk_dsi *dsi;
+	int ret = -ENODEV;
+
+	if (device->host->ops != &mtk_dsi_ops)
+		return -ENODEV;
+	dsi = host_to_dsi(device->host);
+	crtc = READ_ONCE(dsi->encoder.crtc);
+	if (!crtc)
+		return -ENODEV;
+	priv = crtc->dev->dev_private;
+	mtk_crtc = to_mtk_crtc(crtc);
+	mutex_lock(&priv->commit.lock);
+	mutex_lock(&mtk_crtc->lock);
+	if (mtk_crtc->enabled && mtk_crtc->ddp_mode != DDP_NO_USE &&
+	    mtk_ddp_comp_request_output(mtk_crtc) == &dsi->ddp_comp) {
+		mtk_drm_idlemgr_kick(__func__, crtc, 0);
+		ret = mtk_mipi_dsi_read_gce(dsi, NULL, mtk_crtc, &msg);
+		if (!ret && (msg.rx_len[0] != sizeof(data) || data[0] > 0xf))
+			ret = -EIO;
+	}
+	mutex_unlock(&mtk_crtc->lock);
+	mutex_unlock(&priv->commit.lock);
+
+	return ret ?: (data[0] << 8 | data[1]);
+}
 
 int mtk_dsi_panel_set_brightness(struct mipi_dsi_device *device, unsigned int level)
 {

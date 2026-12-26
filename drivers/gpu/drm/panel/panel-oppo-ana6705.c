@@ -341,7 +341,17 @@ static int ana6705_update(struct backlight_device *bl)
 	return mtk_dsi_panel_set_brightness(p->dsi, backlight_get_brightness(bl));
 }
 
+static int ana6705_get_brightness(struct backlight_device *bl)
+{
+	struct ana6705 *p = bl_get_data(bl);
+
+	if (!p->panel.enabled)
+		return 0;
+	return mtk_dsi_panel_get_brightness(p->dsi);
+}
+
 static const struct backlight_ops ana6705_bl_ops = {
+	.get_brightness = ana6705_get_brightness,
 	.update_status = ana6705_update,
 };
 

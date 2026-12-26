@@ -31,6 +31,7 @@
 
 struct mtk_dsi;
 struct mipi_dsi_device;
+int mtk_dsi_panel_get_brightness(struct mipi_dsi_device *device);
 int mtk_dsi_panel_set_brightness(struct mipi_dsi_device *device, unsigned int level);
 struct cmdq_pkt;
 struct mtk_panel_para_table {
