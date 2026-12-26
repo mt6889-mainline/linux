@@ -557,6 +557,17 @@ static void check_sleep(void)
 		check_s2idle();
 }
 
+static void report_power(void)
+{
+	report_class("power_supply", "status");
+	report_class("power_supply", "voltage_now");
+	report_class("power_supply", "current_now");
+	report_class("power_supply", "temp");
+	report_class("power_supply", "input_current_limit");
+	report_class("power_supply", "constant_charge_current");
+	report_class("power_supply", "charge_term_current");
+}
+
 static void report_hardware(void)
 {
 	report_driver("mtk_cmdq");
@@ -589,8 +600,7 @@ static void report_hardware(void)
 	report_class("rtc", "date");
 	report_class("input", "name");
 	report_class("power_supply", "capacity");
-	report_class("power_supply", "voltage_now");
-	report_class("power_supply", "temp");
+	report_power();
 	report_class("thermal", "temp");
 	report_class("block", "device/model");
 	report_class("i2c-adapter", "name");
@@ -698,7 +708,7 @@ int main(void)
 				check_gpu();
 				report_rails();
 				report_class("block", "device/model");
-				report_class("power_supply", "voltage_now");
+				report_power();
 			}
 			if (TIMEOUT && !(i % 50)) {
 				snprintf(line, sizeof(line),

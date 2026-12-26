@@ -62,6 +62,12 @@ def check_boot(log, require_input, require_s2idle=False):
     check('unused regulator shutdown', bool(marker) and 'regulator_ignore_unused' not in log and
           'Not disabling unused regulators' not in log and found(r': disabling$'))
     for phase, part in [('initial', before), ('post-cleanup', after)]:
+        check(f'{phase} battery current',
+              re.search(r'bq28z610-0/current_now -?\d+$', part, re.MULTILINE) is not None)
+        check(f'{phase} MP2650 state and limits',
+              re.search(r'mp2650/status (Charging|Not charging|Full)$', part, re.MULTILINE)
+              and all(re.search(rf'mp2650/{prop} \d+$', part, re.MULTILINE) for prop in
+                      ('input_current_limit', 'constant_charge_current', 'charge_term_current')))
         check(f'{phase} G77 identification',
               'CPH2201 Panfrost product 0x9080 shader mask 0x660067' in part)
         jobs = part.partition('CPH2201 Panfrost runtime suspended')[2]
