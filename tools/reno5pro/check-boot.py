@@ -45,7 +45,8 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         levels = re.findall(r'ana6705/actual_brightness (\d+)', phases[-1])
         if continuous:
             check('continuous display without blanking tests', len(phases) == 1 and
-                  'ANA6705 brightness 400' not in log and levels == ['640', '640'])
+                  'ANA6705 brightness 400' not in log and
+                  levels == 2 * re.findall(r'ana6705/brightness ([1-9]\d*)', log) and len(levels) == 2)
         else:
             check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
                   and 'backlight request failed' not in log)
