@@ -72,6 +72,7 @@ struct scpsys_domain {
 	int num_subsys_clks;
 	struct clk_bulk_data *subsys_clks;
 	struct regulator *supply;
+	u32 bus_prot_owned[SPM_MAX_BUS_PROT_DATA];
 };
 
 struct scpsys {
@@ -223,6 +224,30 @@ static int scpsys_bus_protect_clear(struct scpsys_domain *pd,
 	u32 expected_ack;
 	u32 val;
 
+	/*
+	 * A powered-down peer may keep the status high even after the
+	 * request clears. Check the request register on these links and
+	 * leave isolation owned by the peer intact.
+	 */
+	if (bpd->bus_prot_en) {
+		u32 *owned = &pd->bus_prot_owned[bpd - pd->data->bp_cfg];
+		int ret;
+
+		if (!*owned)
+			return 0;
+
+		ret = regmap_write(regmap, bpd->bus_prot_clr, *owned);
+		if (ret)
+			return ret;
+
+		ret = regmap_read_poll_timeout(regmap, bpd->bus_prot_en, val,
+					       !(val & *owned), MTK_POLL_DELAY_US,
+					       MTK_POLL_TIMEOUT);
+		if (!ret)
+			*owned = 0;
+		return ret;
+	}
+
 	expected_ack = (bpd->bus_prot_sta_block == BUS_PROT_BLOCK_INFRA_NAO ? sta_mask : 0);
 
 	if (bpd->flags & BUS_PROT_REG_UPDATE)
@@ -246,10 +271,24 @@ static int scpsys_bus_protect_set(struct scpsys_domain *pd,
 	u32 sta_mask = bpd->bus_prot_sta_mask;
 	u32 val;
 
-	if (bpd->flags & BUS_PROT_REG_UPDATE)
+	if (bpd->bus_prot_en) {
+		u32 *owned = &pd->bus_prot_owned[bpd - pd->data->bp_cfg];
+		int ret;
+
+		ret = regmap_read(regmap, bpd->bus_prot_en, &val);
+		if (ret)
+			return ret;
+
+		/* The genpd hierarchy keeps the child domains off this whole time. */
+		*owned |= bpd->bus_prot_set_clr_mask & ~val;
+		ret = regmap_write(regmap, bpd->bus_prot_set, *owned);
+		if (ret)
+			return ret;
+	} else if (bpd->flags & BUS_PROT_REG_UPDATE) {
 		regmap_set_bits(regmap, bpd->bus_prot_set, bpd->bus_prot_set_clr_mask);
-	else
+	} else {
 		regmap_write(regmap, bpd->bus_prot_set, bpd->bus_prot_set_clr_mask);
+	}
 
 	return regmap_read_poll_timeout(sta_regmap, bpd->bus_prot_sta,
 					val, (val & sta_mask) == sta_mask,
@@ -709,16 +748,6 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
 
-	/* Take a clock reference without touching firmware-owned isolation. */
-	if (MTK_SCPD_CAPS(pd, MTK_SCPD_FIRMWARE_ON)) {
-		if (!scpsys_domain_is_on(pd))
-			return dev_err_probe(scpsys->dev, -ENODEV,
-					     "%s: firmware left domain off\n",
-					     pd->genpd.name);
-
-		return clk_bulk_prepare_enable(pd->num_clks, pd->clks);
-	}
-
 	ret = scpsys_regulator_enable(pd->supply);
 	if (ret)
 		return ret;
@@ -809,14 +838,13 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
 
-	if (MTK_SCPD_CAPS(pd, MTK_SCPD_FIRMWARE_ON)) {
-		clk_bulk_disable_unprepare(pd->num_clks, pd->clks);
-		return 0;
-	}
-
 	ret = scpsys_bus_protect_enable(pd, 0);
-	if (ret < 0)
+	if (ret < 0) {
+		/* Roll back only requests made by this domain. */
+		if (pd->data->bp_cfg[0].bus_prot_en)
+			scpsys_bus_protect_disable(pd, 0);
 		return ret;
+	}
 
 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MODEM_SECURE_PWRSEQ)) {
 		ret = scpsys_modem_sec_power_on(false);
@@ -1028,7 +1056,7 @@ generic_pm_domain *scpsys_add_one_domain(struct scpsys *scpsys, struct device_no
 		if (domain_is_on)
 			dev_warn(scpsys->dev,
 				 "%pOF: A default off power domain has been ON\n", node);
-	} else if (MTK_SCPD_CAPS(pd, MTK_SCPD_ALWAYS_ON | MTK_SCPD_FIRMWARE_ON)) {
+	} else if (MTK_SCPD_CAPS(pd, MTK_SCPD_ALWAYS_ON)) {
 		pd->genpd.flags |= GENPD_FLAG_ALWAYS_ON;
 	}
 
@@ -1490,6 +1518,13 @@ static int scpsys_probe(struct platform_device *pdev)
 		pd = to_scpsys_domain(scpsys->domains[added_pds_idx[num_powered_pds]]);
 		if (MTK_SCPD_CAPS(pd, MTK_SCPD_KEEP_DEFAULT_OFF))
 			continue;
+
+		/* An off domain gives us no way to identify firmware's shared votes. */
+		if (pd->data && pd->data->bp_cfg[0].bus_prot_en && !scpsys_domain_is_on(pd)) {
+			ret = dev_err_probe(dev, -ENODEV, "%s: firmware left domain off\n",
+					    pd->genpd.name);
+			goto err_cleanup_domains;
+		}
 
 		ret = pd->genpd.power_on(&pd->genpd);
 		if (ret < 0) {
