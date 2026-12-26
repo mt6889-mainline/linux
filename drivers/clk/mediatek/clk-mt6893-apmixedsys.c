@@ -5,6 +5,7 @@
  */
 
 #include <linux/clk-provider.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
 
@@ -40,6 +41,16 @@
 		.en_reg = 0,						\
 		.pll_en_bit = 0,					\
 	}
+
+/* MT6885 uses /2 for the 1500, 1526 and 1540 MHz OPPs and /4 below 750 MHz. */
+static const struct mtk_pll_div_table mt6885_mcu_divs[] = {
+	{ .div = 0, .freq = MT6893_PLL_FMAX },
+	{ .div = 1, .freq = 1540 * MHZ },
+	{ .div = 2, .freq = 750 * MHZ },
+	{ .div = 3, .freq = 375 * MHZ },
+	{ .div = 4, .freq = 187500000 },
+	{ }
+};
 
 static const struct mtk_pll_data plls[] = {
 	/*
@@ -92,13 +103,27 @@ static int clk_mt6893_apmixed_probe(struct platform_device *pdev)
 {
 	struct clk_hw_onecell_data *clk_data;
 	struct device_node *node = pdev->dev.of_node;
+	const struct mtk_pll_data *pll_data = plls;
 	int ret;
+
+	if (of_device_is_compatible(node, "mediatek,mt6885-apmixedsys")) {
+		struct mtk_pll_data *mt6885;
+		int i;
+
+		mt6885 = devm_kmemdup(&pdev->dev, plls, sizeof(plls), GFP_KERNEL);
+		if (!mt6885)
+			return -ENOMEM;
+		for (i = 0; i < ARRAY_SIZE(plls); i++)
+			if (mt6885[i].id <= CLK_APMIXED_CCIPLL)
+				mt6885[i].div_table = mt6885_mcu_divs;
+		pll_data = mt6885;
+	}
 
 	clk_data = mtk_devm_alloc_clk_data(&pdev->dev, ARRAY_SIZE(plls));
 	if (!clk_data)
 		return -ENOMEM;
 
-	ret = mtk_clk_register_plls(&pdev->dev, plls, ARRAY_SIZE(plls), clk_data);
+	ret = mtk_clk_register_plls(&pdev->dev, pll_data, ARRAY_SIZE(plls), clk_data);
 	if (ret)
 		return ret;
 
