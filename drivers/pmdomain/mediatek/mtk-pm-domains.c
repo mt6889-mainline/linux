@@ -273,8 +273,13 @@ static int scpsys_bus_protect_enable(struct scpsys_domain *pd, u8 flags)
 			ret = scpsys_bus_protect_clear(pd, bpd);
 		else
 			ret = scpsys_bus_protect_set(pd, bpd);
-		if (ret)
+		if (ret) {
+			dev_err_ratelimited(pd->scpsys->dev,
+					    "%s: bus protection failed: %d (offset %#x mask %#x)\n",
+					    pd->genpd.name, ret, bpd->bus_prot_sta,
+					    bpd->bus_prot_sta_mask);
 			return ret;
+		}
 	}
 
 	return 0;
@@ -787,11 +792,8 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 	int ret;
 
 	ret = scpsys_bus_protect_enable(pd, 0);
-	if (ret < 0) {
-		dev_err_ratelimited(scpsys->dev, "%s: bus protection failed: %d\n",
-				    pd->genpd.name, ret);
+	if (ret < 0)
 		return ret;
-	}
 
 	if (MTK_SCPD_CAPS(pd, MTK_SCPD_MODEM_SECURE_PWRSEQ)) {
 		ret = scpsys_modem_sec_power_on(false);
