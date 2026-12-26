@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTK_BTIF
+	bool "MediaTek BTIF transport for integrated Bluetooth"
+	depends on ARCH_MEDIATEK && OF && COMMON_CLK && HAS_DMA
+	help
+	  Enable the MediaTek Bluetooth interface and AP DMA channels
+	  used by integrated Connac Bluetooth controllers on MT6885.
