@@ -19,7 +19,6 @@
 #define MTK_SCPD_INFRA_PWR_CTL		BIT(12)
 #define MTK_SCPD_SIMPLE_PWRSEQ		BIT(13)
 #define MTK_SCPD_MODEM_SECURE_PWRSEQ	BIT(14)
-#define MTK_SCPD_FIRMWARE_ON		BIT(15)
 #define MTK_SCPD_CAPS(_scpd, _x)	((_scpd)->data ?		\
 					 (_scpd)->data->caps & (_x) :	\
 					 (_scpd)->hwv_data->caps & (_x))
@@ -117,6 +116,7 @@ enum scpsys_bus_prot_block {
 struct scpsys_bus_prot_data {
 	u8 bus_prot_block;
 	u8 bus_prot_sta_block;
+	u16 bus_prot_en;	/* Readable request register for shared protection bits */
 	u32 bus_prot_set_clr_mask;
 	u32 bus_prot_set;
 	u32 bus_prot_clr;

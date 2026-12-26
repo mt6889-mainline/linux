@@ -582,6 +582,19 @@ static const struct scpsys_soc_data mt6893_scpsys_data = {
 	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6893),
 };
 
+/* MDP shares isolation requests with its codec children and other MM blocks. */
+#define MT6885_MDP_PROT(_mask, _en, _reg)			\
+	{							\
+		.bus_prot_block = BUS_PROT_BLOCK_INFRA,		\
+		.bus_prot_sta_block = BUS_PROT_BLOCK_INFRA,	\
+		.bus_prot_en = (_en),				\
+		.bus_prot_set_clr_mask = (_mask),		\
+		.bus_prot_set = _reg ## _SET,			\
+		.bus_prot_clr = _reg ## _CLR,			\
+		.bus_prot_sta_mask = (_mask),			\
+		.bus_prot_sta = _reg ## _STA1,			\
+	}
+
 /* MT6885 uses the same SPM indices but routes the video ports differently. */
 static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
 	[MT6893_POWER_DOMAIN_MFG0] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG0],
@@ -652,14 +665,30 @@ static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
 		},
 		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
 	},
-	/* LK keeps MDP active. Its isolation bits overlap the codec domains. */
 	[MT6893_POWER_DOMAIN_MDP] = {
 		.name = "mdp",
 		.sta_mask = BIT(19),
 		.ctl_offs = 0x34c,
 		.pwr_sta_offs = 0x16c,
 		.pwr_sta2nd_offs = 0x170,
-		.caps = MTK_SCPD_FIRMWARE_ON,
+		.sram_pdn_bits = BIT(8),
+		.sram_pdn_ack_bits = BIT(12),
+		.bp_cfg = {
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MDP_STEP1,
+					0x220, MT8192_TOP_AXI_PROT_EN),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MM_MDP_STEP2,
+					0x2d0, MT8192_TOP_AXI_PROT_EN_MM),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MM_2_MDP_STEP3,
+					0xdc8, MT8192_TOP_AXI_PROT_EN_MM_2),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MDP_STEP4,
+					0x220, MT8192_TOP_AXI_PROT_EN),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MM_MDP_STEP5,
+					0x2d0, MT8192_TOP_AXI_PROT_EN_MM),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_MM_2_MDP_STEP6,
+					0xdc8, MT8192_TOP_AXI_PROT_EN_MM_2),
+			MT6885_MDP_PROT(MT6893_TOP_AXI_PROT_EN_SUB_INFRA_VDNR_MDP_STEP7,
+					0xbb4, MT6893_TOP_AXI_PROT_EN_SUB_INFRA_VDNR),
+		},
 	},
 	[MT6893_POWER_DOMAIN_AUDIO] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_AUDIO],
 };
