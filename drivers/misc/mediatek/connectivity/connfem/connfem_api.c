@@ -42,7 +42,7 @@
 bool connfem_is_available(enum connfem_type fem_type)
 {
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return false;
 	}
 
@@ -72,7 +72,7 @@ int connfem_epaelna_get_fem_info(struct connfem_epaelna_fem_info *fem_info)
 	memset(fem_info, 0, sizeof(*fem_info));
 
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return -EOPNOTSUPP;
 	}
 
@@ -95,7 +95,7 @@ int connfem_epaelna_get_pin_info(struct connfem_epaelna_pin_info *pin_info)
 	memset(pin_info, 0, sizeof(*pin_info));
 
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return -EOPNOTSUPP;
 	}
 
@@ -120,7 +120,7 @@ int connfem_epaelna_laa_get_pin_info(
 	memset(laa_pin_info, 0, sizeof(*laa_pin_info));
 
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return -EOPNOTSUPP;
 	}
 
@@ -153,7 +153,7 @@ int connfem_epaelna_get_flags(enum connfem_subsys subsys, void *flags)
 	}
 
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return -EOPNOTSUPP;
 	}
 
@@ -205,7 +205,7 @@ int connfem_epaelna_get_flags_names(enum connfem_subsys subsys,
 	*names = NULL;
 
 	if (!connfem_ctx) {
-		pr_info("[WARN] %s, No ConnFem context", __func__);
+		pr_debug("%s: no ConnFem context\n", __func__);
 		return -EOPNOTSUPP;
 	}
 
