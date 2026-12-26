@@ -638,7 +638,7 @@ static void report_hardware(void)
 		const char *path = "/sys/class/backlight/ana6705/brightness";
 		int ret = put(path, "400");
 
-		msleep(300);
+		msleep(VENDOR_DISPLAY ? 1500 : 300);
 		if (put(path, "640") || ret)
 			put("/dev/kmsg", "CPH2201 ANA6705 backlight request failed\n");
 		else if (VENDOR_DISPLAY)
@@ -778,8 +778,13 @@ int main(void)
 	arch_ok = arch && !status;
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
-	if (TIMEOUT && !VENDOR_DISPLAY)
+	if (TIMEOUT && (!VENDOR_DISPLAY || TEST_S2IDLE)) {
 		check_sleep();
+		if (VENDOR_DISPLAY) {
+			put("/dev/tty1", "Arch Linux ARM | Display wake test complete\n");
+			check_kms();
+		}
+	}
 	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
 	chdir("/");
 	if (!ret) {
