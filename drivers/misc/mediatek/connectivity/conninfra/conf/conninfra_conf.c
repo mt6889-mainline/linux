@@ -365,21 +365,13 @@ static char *conf_write_byte_array(const struct parse_data *data)
 
 static void conf_release_byte_array(const struct parse_data *data)
 {
-	//unsigned char *buffer;
-	struct conf_byte_ary *ba;
-	unsigned char **src;
+	struct conf_byte_ary **src = (struct conf_byte_ary **)data->param1;
 
-	if (data->param1 != NULL) {
-		src = (unsigned char **) data->param1;
-		ba = (struct conf_byte_ary *) *src;
-		if (ba->data != NULL) {
-			osal_free(ba->data);
-			ba->data = NULL;
-		}
-		osal_free(ba);
-		//data->param1 = NULL;
-		*src = NULL;
-	}
+	if (!src || !*src)
+		return;
+	osal_free((*src)->data);
+	osal_free(*src);
+	*src = NULL;
 }
 
 static int conf_parse_pair(const char *pKey, const char *pVal)
@@ -503,12 +495,16 @@ static int conf_parse(const char *pInBuf, unsigned int size)
 	for (i = 0; i < NUM_CFG_FIELDS; i++) {
 		const struct parse_data *field = &cfg_fields[i];
 
+		/* An optional array has no default value to print. */
+		if (field->writer == conf_write_byte_array &&
+		    !*(struct conf_byte_ary **)field->param1)
+			continue;
 		pa = field->writer(field);
 		if (pa) {
 			pr_debug("#%d(%s)=>%s\n", i, field->name, pa);
 			osal_free(pa);
 		} else
-			pr_err("failed to parse '%s'.\n", field->name);
+			pr_err("failed to format '%s'.\n", field->name);
 	}
 	osal_free(pBuf);
 	return 0;
@@ -632,7 +628,9 @@ int conninfra_conf_deinit(void)
 
 	for (i = 0; i < NUM_CFG_FIELDS; i++) {
 		const struct parse_data *field = &cfg_fields[i];
-		field->relase_mem(field);
+
+		if (field->relase_mem)
+			field->relase_mem(field);
 	}
 	g_conninfra_conf.cfg_exist = 0;
 	return 0;
