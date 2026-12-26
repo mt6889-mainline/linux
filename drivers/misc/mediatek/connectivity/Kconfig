@@ -15,6 +15,14 @@ config MTK_COMBO_CHIP_CONSYS_6885
 config MTK_CONNSYS_DEDICATED_LOG_PATH
 	def_bool y
 
+config MTK_COMBO_WIFI
+	bool "MT6885 Gen4m AXI Wi-Fi"
+	depends on CFG80211=y && INET
+	help
+	  Use the integrated CONNAC2X2 SOC3_0 WLAN controller with cfg80211.
+	  Provide the device's own calibration as mediatek/mt6885/WIFI in
+	  the firmware search path together with the SOC3_0 firmware files.
+
 config MTK_COMBO_BT
 	bool "MT6885 Bluetooth HCI"
 	depends on MTK_BTIF=y && BT=y
