@@ -4,6 +4,8 @@ set -euo pipefail
 umask 077
 if [[ ${1:-} == arch-radios-test ]]; then
     export RENO_DISPLAY=radios
+elif [[ ${1:-} == arch-video-test ]]; then
+    export RENO_DISPLAY=video
 elif [[ ${1:-} == arch-v2-test ]]; then
     export RENO_DISPLAY=v2
 else
@@ -12,14 +14,20 @@ fi
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 case "${1:-}" in
-    test|arch-test|arch-v2-test|arch-radios-test) seconds=45 ;;
+    test|arch-test|arch-v2-test|arch-video-test|arch-radios-test) seconds=45 ;;
     shell|arch-shell) seconds=0 ;;
-    *) echo 'Specify test, shell, arch-test, arch-v2-test, arch-radios-test or arch-shell' >&2; exit 2 ;;
+    *) echo 'Specify test, shell, arch-test, arch-v2-test, arch-video-test, arch-radios-test or arch-shell' >&2; exit 2 ;;
 esac
 kernel_make reno5pro_defconfig
 if [[ $RENO_DISPLAY != lk ]]; then
     kernel_make reno5pro-v2.config
     for opt in DRM_MEDIATEK_V2 DRM_PANEL_OPPO_ANA6705 MTK_CMDQ_MBOX_EXT MTK_MML DRM_PANFROST; do
+        grep -qx "CONFIG_$opt=y" "$RENO_BUILD/.config"
+    done
+fi
+if [[ $RENO_DISPLAY == video ]]; then
+    kernel_make reno5pro-video.config
+    for opt in COMPAT VIDEO_MEDIATEK_JPEG VIDEO_MEDIATEK_VCU MTK_IOMMU; do
         grep -qx "CONFIG_$opt=y" "$RENO_BUILD/.config"
     done
 fi
