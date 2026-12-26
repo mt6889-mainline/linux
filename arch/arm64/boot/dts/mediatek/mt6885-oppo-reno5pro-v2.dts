@@ -126,21 +126,23 @@
 		};
 
 		v2_color0: disp-color@14007000 {
-			compatible = "mediatek,mt6885-disp-color";
+			compatible = "mediatek,mt6885-disp-color", "mediatek,disp_color0";
 			reg = <0 0x14007000 0 0x1000>;
 			interrupts = <GIC_SPI 257 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_COLOR0>;
 		};
 
 		v2_ccorr0: disp-ccorr@14008000 {
-			compatible = "mediatek,mt6885-disp-ccorr";
+			compatible = "mediatek,mt6885-disp-ccorr", "mediatek,disp_ccorr0";
 			reg = <0 0x14008000 0 0x1000>;
 			interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_CCORR0>;
 		};
 
 		v2_aal0: disp-aal@14009000 {
-			compatible = "mediatek,mt6885-disp-aal";
+			compatible = "mediatek,mt6885-disp-aal", "mediatek,disp_aal0";
+			mtk_aal_support = <0>;
+			mtk_dre30_support = <0>;
 			reg = <0 0x14009000 0 0x1000>;
 			interrupts = <GIC_SPI 259 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_AAL0>;
@@ -148,14 +150,14 @@
 		};
 
 		v2_gamma0: disp-gamma@1400a000 {
-			compatible = "mediatek,mt6885-disp-gamma";
+			compatible = "mediatek,mt6885-disp-gamma", "mediatek,disp_gamma0";
 			reg = <0 0x1400a000 0 0x1000>;
 			interrupts = <GIC_SPI 260 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_GAMMA0>;
 		};
 
 		v2_dither0: disp-dither@1400b000 {
-			compatible = "mediatek,mt6885-disp-dither";
+			compatible = "mediatek,mt6885-disp-dither", "mediatek,disp_dither0";
 			reg = <0 0x1400b000 0 0x1000>;
 			interrupts = <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_DITHER0>;
@@ -254,21 +256,23 @@
 		};
 
 		v2_color1: disp-color@14107000 {
-			compatible = "mediatek,mt6885-disp-color";
+			compatible = "mediatek,mt6885-disp-color", "mediatek,disp_color1";
 			reg = <0 0x14107000 0 0x1000>;
 			interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_COLOR1>;
 		};
 
 		v2_ccorr1: disp-ccorr@14108000 {
-			compatible = "mediatek,mt6885-disp-ccorr";
+			compatible = "mediatek,mt6885-disp-ccorr", "mediatek,disp_ccorr1";
 			reg = <0 0x14108000 0 0x1000>;
 			interrupts = <GIC_SPI 269 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_CCORR1>;
 		};
 
 		v2_aal1: disp-aal@14109000 {
-			compatible = "mediatek,mt6885-disp-aal";
+			compatible = "mediatek,mt6885-disp-aal", "mediatek,disp_aal1";
+			mtk_aal_support = <0>;
+			mtk_dre30_support = <0>;
 			reg = <0 0x14109000 0 0x1000>;
 			interrupts = <GIC_SPI 270 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_AAL1>;
@@ -276,14 +280,14 @@
 		};
 
 		v2_gamma1: disp-gamma@1410a000 {
-			compatible = "mediatek,mt6885-disp-gamma";
+			compatible = "mediatek,mt6885-disp-gamma", "mediatek,disp_gamma1";
 			reg = <0 0x1410a000 0 0x1000>;
 			interrupts = <GIC_SPI 271 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_GAMMA1>;
 		};
 
 		v2_dither1: disp-dither@1410b000 {
-			compatible = "mediatek,mt6885-disp-dither";
+			compatible = "mediatek,mt6885-disp-dither", "mediatek,disp_dither1";
 			reg = <0 0x1410b000 0 0x1000>;
 			interrupts = <GIC_SPI 272 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_DITHER1>;
@@ -314,7 +318,8 @@
 		};
 
 		v2_mutex0: disp-mutex@14117000 {
-			compatible = "mediatek,mt6885-disp-mutex";
+			compatible = "mediatek,mt6885-disp-mutex", "mediatek,disp_mutex0";
+			dispsys_num = <1>;
 			reg = <0 0x14117000 0 0x1000>;
 			interrupts = <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_DISP_MUTEX>;
