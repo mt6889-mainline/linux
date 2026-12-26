@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Refresh LK's dual-pipe, command-mode ANA6705 after console updates. */
+#include <linux/backlight.h>
 #include <linux/completion.h>
 #include <linux/dma-mapping.h>
 #include <linux/io.h>
 #include <linux/iopoll.h>
 #include <linux/mailbox_controller.h>
 #include <linux/mfd/syscon.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
@@ -14,6 +16,8 @@
 #include <linux/soc/mediatek/mtk-cmdq.h>
 #include <linux/vt_kern.h>
 #include <linux/workqueue.h>
+
+#include <video/mipi_display.h>
 
 #include "core/fb_internal.h"
 
@@ -42,10 +46,15 @@
 #define DSI_TXRX_CTRL		0x018
 #define DSI_CMDQ_SIZE		0x060
 #define DSI_CMDQ0		0x200
+#define DSI_CMDQ1		0x204
+#define DSI_LONG_PACKET		BIT(1)
+#define DSI_HSTX		BIT(3)
 #define DSI_WRITE_MEMORY_START	0x002c3909
 
 struct lk_display {
 	struct device *dev;
+	struct mutex lock; /* DSI command queue shared with the backlight */
+	bool suspended;
 	void __iomem *dsi;
 	void __iomem *mutex;
 	void __iomem *left;
@@ -195,6 +204,71 @@ static void lk_gce_wait(struct lk_display *d)
 	pm_runtime_put_autosuspend(dev);
 }
 
+/* OPPO oplus20131 ANA6705 normal mode. Level 1 is reserved for AOD. */
+static int ana6705_update_status(struct backlight_device *bl)
+{
+	struct lk_display *d = bl_get_data(bl);
+	void __iomem *dsi = d->dsi;
+	u32 level = backlight_get_brightness(bl);
+	u32 status, saved, size, packet;
+	int ret;
+
+	if (level == 1)
+		level = 2;
+	guard(mutex)(&d->lock);
+	if (d->suspended || d->stopped || !lk_ready(d))
+		return -EBUSY;
+
+	/* MT6885 DSI uses a length header and a little-endian payload word.
+	 * The two brightness bytes within the DCS packet are big-endian.
+	 */
+	saved = readl(dsi + DSI_CMDQ1);
+	size = readl(dsi + DSI_CMDQ_SIZE);
+	packet = MIPI_DCS_SET_DISPLAY_BRIGHTNESS | (level & 0xff00) |
+		 (level & 0xff) << 16;
+	writel(0, dsi + DSI_START);
+	writel(0, dsi + DSI_INTSTA);
+	writel(packet, dsi + DSI_CMDQ1);
+	writel(3 << 16 | MIPI_DSI_DCS_LONG_WRITE << 8 | DSI_HSTX | DSI_LONG_PACKET,
+	       dsi + DSI_CMDQ0);
+	writel(2, dsi + DSI_CMDQ_SIZE);
+	writel(1, dsi + DSI_START);
+	ret = readl_poll_timeout(dsi + DSI_INTSTA, status,
+				 !(status & DSI_BUSY) && (status & DSI_CMD_DONE), 100, 80000);
+	if (status & DSI_BUSY) {
+		d->stopped = true;
+		dev_err(d->dev, "DSI busy after brightness request, stopping refresh\n");
+		return -ETIMEDOUT;
+	}
+	writel(0, dsi + DSI_START);
+	writel(saved, dsi + DSI_CMDQ1);
+	writel(DSI_WRITE_MEMORY_START, dsi + DSI_CMDQ0);
+	writel(size, dsi + DSI_CMDQ_SIZE);
+	if (!ret && !(status & DSI_UNDERRUN))
+		return 0;
+	return ret ?: -EIO;
+}
+
+static const struct backlight_ops ana6705_bl_ops = {
+	.update_status = ana6705_update_status,
+};
+
+static int ana6705_backlight_init(struct lk_display *d)
+{
+	struct backlight_properties props = {
+		.type = BACKLIGHT_RAW,
+		.max_brightness = 2047,
+		.brightness = 640,
+	};
+	struct backlight_device *bl;
+
+	bl = devm_backlight_device_register(d->dev, "ana6705", d->dev, d,
+					    &ana6705_bl_ops, &props);
+	if (IS_ERR(bl))
+		return PTR_ERR(bl);
+	return backlight_update_status(bl);
+}
+
 static void lk_refresh(struct work_struct *work)
 {
 	struct lk_display *d = container_of(to_delayed_work(work), struct lk_display, refresh);
@@ -202,7 +276,8 @@ static void lk_refresh(struct work_struct *work)
 	u32 status;
 	int ret;
 
-	if (d->stopped)
+	guard(mutex)(&d->lock);
+	if (d->stopped || d->suspended)
 		return;
 	if (!lk_ready(d)) {
 		d->stopped = true;
@@ -262,6 +337,7 @@ static int lk_display_probe(struct platform_device *pdev)
 	if (!d)
 		return -ENOMEM;
 	d->dev = dev;
+	mutex_init(&d->lock);
 	d->dsi = devm_platform_ioremap_resource_byname(pdev, "dsi");
 	d->mutex = devm_platform_ioremap_resource_byname(pdev, "mutex");
 	d->left = devm_platform_ioremap_resource_byname(pdev, "left");
@@ -296,6 +372,11 @@ static int lk_display_probe(struct platform_device *pdev)
 		if (ret)
 			dev_warn(dev, "GCE unavailable (%d), using polling\n", ret);
 	}
+	ret = ana6705_backlight_init(d);
+	if (ret)
+		dev_warn(dev, "ANA6705 brightness setup failed (%d)\n", ret);
+	else
+		dev_info(dev, "ANA6705 brightness command complete\n");
 	INIT_DELAYED_WORK(&d->refresh, lk_refresh);
 	d->vt.notifier_call = lk_vt_update;
 	platform_set_drvdata(pdev, d);
@@ -311,6 +392,8 @@ static int lk_display_suspend(struct device *dev)
 	struct lk_display *d = dev_get_drvdata(dev);
 
 	disable_delayed_work_sync(&d->refresh);
+	guard(mutex)(&d->lock);
+	d->suspended = true;
 	return 0;
 }
 
@@ -319,6 +402,8 @@ static int lk_display_resume(struct device *dev)
 	struct lk_display *d = dev_get_drvdata(dev);
 
 	/* The refresh worker rechecks the inherited power and overlay state. */
+	guard(mutex)(&d->lock);
+	d->suspended = false;
 	enable_delayed_work(&d->refresh);
 	schedule_delayed_work(&d->refresh, msecs_to_jiffies(80));
 	return 0;
