@@ -126,6 +126,17 @@ config INPUT_ATMEL_CAPTOUCH
 	  To compile this driver as a module, choose M here: the
 	  module will be called atmel_captouch.
 
+config INPUT_AW8697
+	tristate "Awinic AW8697 haptic feedback for OPPO CPH2201"
+	depends on I2C
+	select REGMAP_I2C
+	select INPUT_FF_MEMLESS
+	help
+	  Provide rumble effects using the RAM waveform for actuator 832.
+	  Install aw8697_haptic_235.bin in the firmware directory.
+t  The driver checks the chip ID and reads back the waveform before
+	  registering the input device. The module is called aw8697.
+
 config INPUT_AW86927
 	tristate "Awinic AW86927 Haptic Driver Support"
 	depends on I2C && INPUT
