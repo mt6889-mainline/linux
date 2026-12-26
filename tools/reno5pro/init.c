@@ -589,6 +589,12 @@ static void report_power(void)
 static void report_hardware(void)
 {
 	report_driver("mtk_cmdq");
+	report_class("backlight", "brightness");
+	if (TIMEOUT && !put("/sys/class/backlight/ana6705/brightness", "400")) {
+		msleep(300);
+		if (!put("/sys/class/backlight/ana6705/brightness", "640"))
+			put("/dev/kmsg", "CPH2201 ANA6705 DCS brightness 400 to 640 passed\n");
+	}
 	report_class("udc", "current_speed");
 	report_class("udc", "state");
 	report_class("leds", "max_brightness");
