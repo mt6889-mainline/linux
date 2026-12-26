@@ -10,6 +10,7 @@
 #define pr_fmt(fmt) "mtk-vcu: " fmt
 
 #include <linux/completion.h>
+#include <linux/delay.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
@@ -17,6 +18,7 @@
 #include <linux/mutex.h>
 #include <linux/pid.h>
 #include <linux/sched/signal.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/videodev2.h>
@@ -122,6 +124,7 @@ struct vcu_channel {
 	struct vcu_transaction *active;
 	u64 serial;
 	bool h264;
+	bool seen_get;
 	struct mtk_vcu_format formats[MTK_VCU_MAX_DEC_FORMATS];
 	unsigned int count;
 	bool pending;
@@ -363,20 +366,31 @@ static int vcu_get_message(struct mtk_vcu_message __user *out)
 
 	if (get_user(id, &out->id))
 		return -EFAULT;
-	if (id < 0 || id >= VCU_IPI_MAX)
+	/* GET uses the id only as a mailbox selector, including IPI_MAX. */
+	if (id < -1 || id > VCU_IPI_MAX) {
+		pr_warn_ratelimited("%s invalid receiver id %d\n", current->comm, id);
 		return -EINVAL;
-	encoder = id >= VCU_ENC_COMMON;
+	}
+	encoder = id < 0 || id >= VCU_ENC_COMMON;
 	chan = &vcu.channels[encoder];
-	ret = wait_event_freezable(vcu_wait, READ_ONCE(chan->pending) || READ_ONCE(vcu.stopped));
-	if (ret)
-		return ret;
-
 	{
+		guard(mutex)(&vcu_lock);
+		if (!chan->seen_get) {
+			pr_info("%s receiver id %d\n", current->comm, id);
+			chan->seen_get = true;
+		}
+	}
+	for (;;) {
+		ret = wait_event_freezable(vcu_wait, READ_ONCE(chan->pending) ||
+					   READ_ONCE(vcu.stopped));
+		if (ret)
+			return ret;
+
 		guard(mutex)(&vcu_lock);
 		if (!vcu.running)
 			return -ESHUTDOWN;
 		if (!chan->pending)
-			return -EAGAIN;
+			continue;
 		serial = chan->serial;
 		if (chan->active)
 			msg = chan->active->request;
@@ -384,6 +398,7 @@ static int vcu_get_message(struct mtk_vcu_message __user *out)
 			vcu_format_query(&msg, encoder);
 		WRITE_ONCE(chan->pending, false);
 		chan->dispatched = true;
+		break;
 	}
 
 	if (copy_to_user(out, &msg, sizeof(msg))) {
@@ -494,7 +509,7 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 	return 0;
 }
 
-static long vcu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct mtk_vcu_message __user *ptr = (void __user *)arg;
 	struct mtk_vcu_message msg;
@@ -517,7 +532,8 @@ static long vcu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 		else
 			ret = vcu_format_ack(&msg);
 		if (ret)
-			pr_warn_ratelimited("IPI %d length %u rejected: %d\n", msg.id, msg.len, ret);
+			pr_warn_ratelimited("%s IPI %d length %u rejected: %d\n",
+					    current->comm, msg.id, msg.len, ret);
 		return ret;
 	case MTK_VCU_GET_LOG_OBJECT:
 		/* This service has no logging requests for the daemon. */
@@ -526,6 +542,46 @@ static long vcu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 	default:
 		pr_warn_ratelimited("unsupported ioctl %#x\n", cmd);
 		return -ENOTTY;
+	}
+}
+
+static long vcu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+{
+	long ret = vcu_handle_ioctl(file, cmd, arg);
+
+	/* The original daemon immediately retries failed ioctls indefinitely. */
+	if (ret < 0 && ret != -ERESTARTSYS && !signal_pending(current))
+		msleep_interruptible(100);
+	return ret;
+}
+
+/*
+ * The GCE path represents registers as offsets from three virtual bases.
+ * Reserve their address space for pointer arithmetic only. Even a correct
+ * address must never turn a direct CPU load or store into hardware access.
+ */
+static vm_fault_t vcu_window_fault(struct vm_fault *vmf)
+{
+	pr_warn_ratelimited("unsupported direct codec access at page %#lx\n", vmf->pgoff);
+	return VM_FAULT_SIGBUS;
+}
+
+static const struct vm_operations_struct vcu_window_ops = {
+	.fault = vcu_window_fault,
+};
+
+static bool vcu_is_window(struct vm_area_struct *vma)
+{
+	unsigned long len = vma->vm_end - vma->vm_start;
+
+	switch (vma->vm_pgoff) {
+	case 0x16000000 >> PAGE_SHIFT:
+		return len == SZ_256K;
+	case 0x17020000 >> PAGE_SHIFT:
+	case 0x17820000 >> PAGE_SHIFT:
+		return len == SZ_64K;
+	default:
+		return false;
 	}
 }
 
@@ -538,6 +594,12 @@ static int vcu_mmap(struct file *file, struct vm_area_struct *vma)
 		return -EPERM;
 	if (!(vma->vm_flags & VM_SHARED) || vma->vm_flags & VM_EXEC)
 		return -EINVAL;
+	vm_flags_clear(vma, VM_MAYEXEC);
+	vm_flags_set(vma, VM_DONTCOPY | VM_DONTDUMP | VM_DONTEXPAND);
+	if (vcu_is_window(vma)) {
+		vma->vm_ops = &vcu_window_ops;
+		return 0;
+	}
 	if (len > MTK_VCU_SHMEM_SIZE ||
 	    (vma->vm_pgoff != MTK_VCU_SHMEM_ALLOC >> PAGE_SHIFT &&
 	     vma->vm_pgoff != MTK_VCU_SHMEM_COMMIT >> PAGE_SHIFT)) {
@@ -545,8 +607,6 @@ static int vcu_mmap(struct file *file, struct vm_area_struct *vma)
 				    vma->vm_pgoff, len);
 		return -EINVAL;
 	}
-	vm_flags_clear(vma, VM_MAYEXEC);
-	vm_flags_set(vma, VM_DONTCOPY | VM_DONTDUMP | VM_DONTEXPAND);
 	ret = remap_vmalloc_range(vma, vcu.shmem, 0);
 	if (!ret && vma->vm_pgoff == MTK_VCU_SHMEM_COMMIT >> PAGE_SHIFT) {
 		guard(mutex)(&vcu_lock);
