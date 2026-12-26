@@ -304,6 +304,32 @@ static int read_value(const char *path, char *value, size_t size)
 	return 0;
 }
 
+/* Read the PMIC selector without changing the caller's policy directory. */
+static void report_voltage(const char *phase, const char *rail)
+{
+	struct dirent ent, *result;
+	DIR *dir = opendir("/sys/class/regulator");
+	char path[320], name[48], voltage[32], line[128];
+
+	if (!dir)
+		return;
+	while (!readdir_r(dir, &ent, &result) && result) {
+		if (ent.d_name[0] == '.')
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/regulator/%s/name", ent.d_name);
+		if (read_value(path, name, sizeof(name)) || strcmp(name, rail))
+			continue;
+		snprintf(path, sizeof(path), "/sys/class/regulator/%s/microvolts", ent.d_name);
+		if (!read_value(path, voltage, sizeof(voltage))) {
+			snprintf(line, sizeof(line), "CPH2201 %s %s selector %s uV\n",
+				 phase, rail, voltage);
+			put("/dev/kmsg", line);
+		}
+		break;
+	}
+	closedir(dir);
+}
+
 static void check_cpufreq(int cpu)
 {
 	char path[96], governor[32], low[32], high[32], line[192], transitions[32];
@@ -319,9 +345,13 @@ static void check_cpufreq(int cpu)
 		goto out;
 	if (TIMEOUT) {
 		failed = put("scaling_governor", "powersave") ||
-			 read_value("cpuinfo_cur_freq", low, sizeof(low)) ||
-			 put("scaling_governor", "performance") ||
+			 read_value("cpuinfo_cur_freq", low, sizeof(low));
+		if (!failed && !cpu)
+			report_voltage("powersave", "6_vbuck3");
+		failed = failed || put("scaling_governor", "performance") ||
 			 read_value("cpuinfo_cur_freq", high, sizeof(high));
+		if (!failed && !cpu)
+			report_voltage("performance", "6_vbuck3");
 		if (put("scaling_governor", governor) ||
 		    read_value("scaling_governor", restored, sizeof(restored)) ||
 		    strcmp(governor, restored) || failed || strcmp(low, min) ||

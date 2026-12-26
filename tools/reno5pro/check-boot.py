@@ -72,6 +72,11 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check(f'CPU{cpu} cluster clock transitions', match is not None and
               0 < int(match[1]) < int(match[2]) and int(match[3]) >= 2)
         check(f'CPU{cpu} cluster cooling device', f'/type cpufreq-cpu{cpu}' in log)
+    if '6_vbuck3 selector' in log or 'vsram_proc2 1031250' in log:
+        check('little CPU supply scaling', all(
+            f'CPH2201 {gov} 6_vbuck3 selector {uv} uV' in log
+            for gov, uv in [('powersave', 800000), ('performance', 931250)]) and
+            log.count('CPH2201 vsram_proc2 1031250 uV enabled') >= 2)
     sensors = set(re.findall(r'CPH2201 thermal_zone(\d+)/type (?:little|big)-cpu[0-3]-thermal', log))
     bound = set(re.findall(r'CPH2201 thermal_zone(\d+)/cdev0_trip_point 0$', log, re.MULTILINE))
     check('CPU thermal maps', len(sensors) == 8 and sensors <= bound)
