@@ -9,6 +9,7 @@ chmod 0755 "$r"
 mkdir -p "$r"/{proc,dev,sys,run,etc/terminfo/v}
 if [[ $3 == arch-* ]]; then
     LC_ALL=C python3 linux-7.4/tools/reno5pro/arch-root.py "$r"
+    install -m755 linux-7.4/tools/reno5pro/transfer.sh "$r/usr/bin/transfer"
 else
     LC_ALL=C python3 linux-7.4/tools/reno5pro/phone-tools.py
     cp -a .work/phone-tools/{system,bin} "$r/"

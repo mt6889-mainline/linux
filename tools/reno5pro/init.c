@@ -24,6 +24,23 @@ static int put(const char *path, const char *s)
 	return ret == len ? 0 : -1;
 }
 
+static void setup_transfer(void)
+{
+	char *const args[] = { "transfer", "init", TIMEOUT ? "timed" : "shell", NULL };
+	int status;
+	pid_t pid;
+
+	if (access("/bin/transfer", X_OK))
+		return;
+	pid = fork();
+	if (!pid) {
+		execve("/bin/transfer", args, env);
+		_exit(127);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid || status)
+		put("/dev/kmsg", "CPH2201 USB RAM disk unavailable, keeping ACM\n");
+}
+
 static int gadget(const char *product, const char *status)
 {
 	struct dirent ent, *result;
@@ -38,6 +55,7 @@ static int gadget(const char *product, const char *status)
 	    symlink("/sys/kernel/config/usb_gadget/reno/functions/acm.usb0",
 		    "configs/c.1/acm.usb0"))
 		return -1;
+	setup_transfer();
 	for (int i = 0; i < 100; i++) {
 		dir = opendir("/sys/class/udc");
 		if (dir) {
@@ -571,6 +589,10 @@ static void report_power(void)
 static void report_hardware(void)
 {
 	report_driver("mtk_cmdq");
+	report_class("udc", "current_speed");
+	report_class("udc", "state");
+	report_class("leds", "max_brightness");
+	report_class("leds", "brightness");
 	report_driver("clk-mt6885-mfg");
 	report_driver("panfrost");
 	check_gpu();
@@ -647,6 +669,7 @@ int main(void)
 	struct utsname u;
 	char product[120], line[160], cpus[32] = "?";
 	int fd, status = -1, n, ret;
+	int arch_ok;
 	int arch = !access("/etc/arch-release", F_OK);
 	pid_t pid;
 
@@ -694,6 +717,7 @@ int main(void)
 		waitpid(pid, &status, 0);
 	snprintf(line, sizeof(line), "CPH2201 Bash/uname/dmesg status %d\n", status);
 	put("/dev/kmsg", line);
+	arch_ok = arch && !status;
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
 	if (TIMEOUT)
@@ -718,6 +742,11 @@ int main(void)
 				report_rails();
 				report_class("block", "device/model");
 				report_power();
+			}
+			if (arch_ok && !(i % 50) && (TIMEOUT || i <= 350)) {
+				put("/dev/tty1", "\033[1;36mArch Linux ARM\033[0m  |  USB Bash ready\n");
+				put("/dev/tty1", product);
+				put("/dev/tty1", "\n");
 			}
 			if (TIMEOUT && !(i % 50)) {
 				snprintf(line, sizeof(line),

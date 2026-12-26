@@ -58,6 +58,12 @@ def install(root, dest):
     (dest / 'etc/os-release').symlink_to('../usr/lib/os-release')
     (binaries / 'sh').symlink_to('bash')
     shutil.copy2(root / 'usr/share/terminfo/v/vt100', dest / 'etc/terminfo/v')
+    # mtools loads its DOS code page through iconv at run time.
+    gconv = root / 'usr/lib/gconv'
+    (libs / 'gconv/gconv-modules.d').mkdir(parents=True)
+    for name in ['gconv-modules', 'gconv-modules.d/gconv-modules-extra.conf',
+                 'IBM850.so', 'UTF-16.so']:
+        shutil.copy2(gconv / name, libs / 'gconv' / name)
     queue = [Path('usr/bin') / cmd for cmd in COMMANDS]
     while queue:
         obj = queue.pop()
