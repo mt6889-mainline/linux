@@ -434,6 +434,11 @@ struct mtk_dsi {
 	struct clk *hs_clk;
 
 	u32 data_rate;
+	u64 te_start_ns;
+	u64 te_last_ns;
+	u32 te_samples;
+	u32 te_rate;
+	bool reported_frame;
 	u32 d_rate;
 
 	unsigned long mode_flags;
@@ -2181,6 +2186,31 @@ static void mtk_dsi_schedule_underrun_recover(struct mtk_drm_crtc *mtk_crtc)
 	schedule_delayed_work(&mtk_dsi_underrun_work, 0);
 }
 
+/* Count hardware TE intervals independently of the requested DRM clock. */
+static void mtk_dsi_measure_te(struct mtk_dsi *dsi)
+{
+	u64 now = ktime_get_mono_fast_ns();
+	u64 interval = now - dsi->te_last_ns;
+	u32 hz;
+
+	dsi->te_last_ns = now;
+	if (!dsi->te_start_ns || interval < 8 * NSEC_PER_MSEC ||
+	    interval > 22 * NSEC_PER_MSEC) {
+		dsi->te_start_ns = now;
+		dsi->te_samples = 0;
+		return;
+	}
+	if (++dsi->te_samples < 30)
+		return;
+	hz = DIV_ROUND_CLOSEST_ULL(30ULL * NSEC_PER_SEC, now - dsi->te_start_ns);
+	dsi->te_start_ns = now;
+	dsi->te_samples = 0;
+	if (hz != dsi->te_rate) {
+		dsi->te_rate = hz;
+		dev_info_ratelimited(dsi->dev, "panel TE %u Hz over 30 intervals\n", hz);
+	}
+}
+
 static irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 {
 	struct mtk_dsi *dsi = dev_id;
@@ -2279,6 +2309,7 @@ static irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 			if (dsi->ddp_comp.id == DDP_COMPONENT_DSI0) {
 				unsigned long long ext_te_time = sched_clock();
 
+				mtk_dsi_measure_te(dsi);
 				lcm_fps_ctx_update(ext_te_time, 0, 0);
 			}
 
@@ -2320,6 +2351,11 @@ static irqreturn_t mtk_dsi_irq_status(int irq, void *dev_id)
 		if (status & FRAME_DONE_INT_FLAG) {
 			struct mtk_drm_private *priv = NULL;
 			int vrefresh = 0;
+
+			if (!dsi->reported_frame && mtk_crtc) {
+				dsi->reported_frame = true;
+				dev_info(dsi->dev, "first DSI frame done interrupt\n");
+			}
 #ifdef CONFIG_MI_DISP_FOD_SYNC
 			if (panel_ext && panel_ext->params->aod_delay_enable) {
 				if (!dsi->mi_cfg.aod_wait_frame) {
