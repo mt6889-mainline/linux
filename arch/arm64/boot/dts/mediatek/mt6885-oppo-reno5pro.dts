@@ -2,6 +2,7 @@
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interconnect/mediatek,mt6885.h>
 #include <dt-bindings/leds/common.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/spmi/spmi.h>
@@ -256,86 +257,106 @@
 		};
 	};
 
+	/*
+	 * MT6885 DDR QoS thresholds in kB/s. Follow the CM manager's
+	 * upper four and next five OPP tiers, releasing the floor at idle.
+	 */
 	cci_opps: opp-table-cci {
 		compatible = "operating-points-v2";
 
 		cci_520: opp-520000000 {
 			opp-hz = /bits/ 64 <520000000>;
+			opp-peak-kBps = <0>;
 			opp-microvolt = <650000>;
 		};
 
 		cci_583: opp-583000000 {
 			opp-hz = /bits/ 64 <583000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <668750>;
 		};
 
 		cci_668: opp-668000000 {
 			opp-hz = /bits/ 64 <668000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <693750>;
 		};
 
 		cci_711: opp-711000000 {
 			opp-hz = /bits/ 64 <711000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <700000>;
 		};
 
 		cci_817: opp-817000000 {
 			opp-hz = /bits/ 64 <817000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <731250>;
 		};
 
 		cci_881: opp-881000000 {
 			opp-hz = /bits/ 64 <881000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <750000>;
 		};
 
 		cci_945: opp-945000000 {
 			opp-hz = /bits/ 64 <945000000>;
+			opp-peak-kBps = <11900000>;
 			opp-microvolt = <768750>;
 		};
 
 		cci_1030: opp-1030000000 {
 			opp-hz = /bits/ 64 <1030000000>;
+			opp-peak-kBps = <15300000>;
 			opp-microvolt = <793750>;
 		};
 
 		cci_1115: opp-1115000000 {
 			opp-hz = /bits/ 64 <1115000000>;
+			opp-peak-kBps = <15300000>;
 			opp-microvolt = <812500>;
 		};
 
 		cci_1195: opp-1195000000 {
 			opp-hz = /bits/ 64 <1195000000>;
+			opp-peak-kBps = <15300000>;
 			opp-microvolt = <837500>;
 		};
 
 		cci_1256: opp-1256000000 {
 			opp-hz = /bits/ 64 <1256000000>;
+			opp-peak-kBps = <15300000>;
 			opp-microvolt = <868750>;
 		};
 
 		cci_1313: opp-1313000000 {
 			opp-hz = /bits/ 64 <1313000000>;
+			opp-peak-kBps = <15300000>;
 			opp-microvolt = <893750>;
 		};
 
 		cci_1370: opp-1370000000 {
 			opp-hz = /bits/ 64 <1370000000>;
+			opp-peak-kBps = <20400000>;
 			opp-microvolt = <918750>;
 		};
 
 		cci_1426: opp-1426000000 {
 			opp-hz = /bits/ 64 <1426000000>;
+			opp-peak-kBps = <20400000>;
 			opp-microvolt = <943750>;
 		};
 
 		cci_1469: opp-1469000000 {
 			opp-hz = /bits/ 64 <1469000000>;
+			opp-peak-kBps = <20400000>;
 			opp-microvolt = <968750>;
 		};
 
 		cci_1540: opp-1540000000 {
 			opp-hz = /bits/ 64 <1540000000>;
+			opp-peak-kBps = <20400000>;
 			opp-microvolt = <1000000>;
 		};
 	};
@@ -428,6 +449,7 @@
 
 /* The CCI shares both rails with the Cortex-A55 cluster. */
 &cci {
+	interconnects = <&emi MT6885_MASTER_MCUSYS &emi MT6885_SLAVE_DDR_EMI>;
 	operating-points-v2 = <&cci_opps>;
 	proc-supply = <&mt6315_6_vbuck3>;
 	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
