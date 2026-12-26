@@ -2410,12 +2410,10 @@ static int ufs_mtk_probe(struct platform_device *pdev)
 	struct ufs_hba *hba;
 	struct ufs_mtk_host *host;
 
-	reset_node = of_find_compatible_node(NULL, NULL,
-					     "ti,syscon-reset");
-	if (!reset_node) {
-		dev_notice(dev, "find ti,syscon-reset fail\n");
+	reset_node = of_parse_phandle(dev->of_node, "resets", 0);
+	if (!of_device_is_compatible(reset_node, "ti,syscon-reset"))
 		goto skip_reset;
-	}
+
 	reset_pdev = of_find_device_by_node(reset_node);
 	if (!reset_pdev) {
 		dev_notice(dev, "find reset_pdev fail\n");
