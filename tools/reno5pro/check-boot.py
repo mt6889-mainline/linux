@@ -42,6 +42,10 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
               not found(r'vblank wait timed out|buffer underrun|cmdq timeout'))
         check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
               and 'backlight request failed' not in log)
+        check('no long TE gap', 'panel TE gap' not in log)
+        if 'ana6705/actual_brightness' in log:
+            check('panel brightness readback', re.findall(
+                r'ana6705/actual_brightness (\d+)', phases[-1]) == ['400', '640'])
         if require_s2idle or len(phases) > 1:
             check('v2 refresh after resume', len(phases) >= 2 and
                   cadence in phases[-1].partition('PM: suspend exit')[2])

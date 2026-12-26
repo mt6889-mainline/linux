@@ -674,11 +674,15 @@ static void report_hardware(void)
 		int ret = put(path, "400");
 
 		msleep(VENDOR_DISPLAY ? 1500 : 300);
+		if (VENDOR_DISPLAY)
+			report_class("backlight", "actual_brightness");
 		if (put(path, "640") || ret)
 			put("/dev/kmsg", "CPH2201 ANA6705 backlight request failed\n");
-		else if (VENDOR_DISPLAY)
+		else if (VENDOR_DISPLAY) {
 			put("/dev/kmsg", "CPH2201 ANA6705 brightness 400 and 640 submitted\n");
-		else
+			msleep(100);
+			report_class("backlight", "actual_brightness");
+		} else
 			put("/dev/kmsg", "CPH2201 ANA6705 DCS brightness 400 to 640 passed\n");
 	}
 	report_class("udc", "current_speed");
