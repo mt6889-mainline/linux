@@ -335,6 +335,14 @@
 	};
 };
 
+/* Match the directly coupled analog inputs in OPPO's MT6359 setup. */
+&mt6359codec {
+	mediatek,dmic-mode = <0>;
+	mediatek,mic-type-0 = <3>;
+	mediatek,mic-type-1 = <3>;
+	mediatek,mic-type-2 = <3>;
+};
+
 /* Keep 100 mV of SRAM headroom at the highest little CPU OPP. */
 &mt6359_vsram_proc2_ldo_reg {
 	regulator-min-microvolt = <1031250>;
