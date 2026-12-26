@@ -343,7 +343,7 @@ int mt6885_dvfsrc_start(struct platform_device *pdev)
 		return ret;
 	dram->profile.target = mt6885_target;
 	dram->profile.get_cur_freq = mt6885_get_freq;
-	df = devm_devfreq_add_device(dev, &dram->profile, DEVFREQ_GOV_PERFORMANCE, NULL);
+	df = devm_devfreq_add_device(dev, &dram->profile, DEVFREQ_GOV_POWERSAVE, NULL);
 	if (IS_ERR(df)) {
 		mt6885_restore_boot_rate(dvfs);
 		return PTR_ERR(df);

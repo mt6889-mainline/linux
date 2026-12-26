@@ -40,7 +40,7 @@ config MTK_DVFSRC
 config MTK_DVFSRC_MT6885
 	bool "MediaTek MT6885 DRAM frequency scaling"
 	depends on MTK_DVFSRC=y && PM_DEVFREQ && REGULATOR && ARM64
-	select DEVFREQ_GOV_PERFORMANCE
+	select DEVFREQ_GOV_POWERSAVE
 	select MFD_SYSCON
 	help
 	  Enable the MT6885 LPDDR4X memory controller through the legacy
