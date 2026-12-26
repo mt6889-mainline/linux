@@ -602,3 +602,10 @@ source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
 endmenu
+
+config MTK_CMDQ_MBOX_EXT
+	bool "MediaTek extended command queue mailbox"
+	depends on ARM64 && ARCH_MEDIATEK && MAILBOX && !MTK_CMDQ_MBOX
+	help
+	  Vendor GCE mailbox and packet helpers for the MediaTek v2
+	  display pipeline. Uses the three-cell mailbox binding.

@@ -33,5 +33,6 @@
 
 /* IOMMU related SMC call */
 #define MTK_SIP_KERNEL_IOMMU_CONTROL	MTK_SIP_SMC_CMD(0x514)
+#define MTK_SIP_CMDQ_CONTROL		MTK_SIP_SMC_CMD(0x518)
 
 #endif
