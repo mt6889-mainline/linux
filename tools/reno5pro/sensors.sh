@@ -13,7 +13,8 @@ cd "$hub" || exit 1
 status=0
 for sensor in accel anglvel magn illuminance; do
     if [[ $sensor == illuminance ]]; then
-        attrs=(in_illuminance_input)
+        attrs=(in_illuminance_raw)
+        sensor=illuminance_raw
     else
         attrs=(in_"$sensor"_{x,y,z}_raw)
     fi

@@ -239,11 +239,11 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
     if require_sensors or 'CPH2201 NanoHub ' in log:
         check('SCP and sensor FIFO', 'LK SCP ready' in log and
               'NanoHub initialized, sensor FIFO configured' in log)
-        for sensor, count in [('accel', 3), ('anglvel', 3), ('magn', 3), ('illuminance', 1)]:
+        for sensor, count in [('accel', 3), ('anglvel', 3), ('magn', 3), ('illuminance_raw', 1)]:
             pattern = rf'CPH2201 NanoHub {sensor}((?: -?\d+){{{count}}})$'
             samples = re.findall(pattern, log, re.MULTILINE)
             check(f'NanoHub {sensor} samples', len(samples) == 2 and
-                  (sensor != 'illuminance' or all(int(v) >= 0 for v in samples)))
+                  (sensor != 'illuminance_raw' or all(int(v) >= 0 for v in samples)))
         check('sensor requests without errors', not found(
             r'CPH2201 NanoHub (read failed|unavailable)|mt6885-nanohub .* (failed|timeout)'))
     if require_radios or 'CPH2201 Wi-Fi ' in log or 'CPH2201 Bluetooth ' in log:
