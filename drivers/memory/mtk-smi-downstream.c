@@ -1596,7 +1596,7 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 {
 	struct mtk_smi_larb *larb;
 	struct resource *res;
-	struct device *dev = &pdev->dev, *smi_dev = &pdev->dev;
+	struct device *dev = &pdev->dev;
 	struct device_node *smi_node;
 	struct platform_device *smi_pdev;
 	struct device_link *link;
@@ -1638,53 +1638,59 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 
 		smi_pdev = of_find_device_by_node(smi_node);
 		of_node_put(smi_node);
-		if (smi_pdev) {
-			if (!platform_get_drvdata(smi_pdev))
-				return -EPROBE_DEFER;
-			larb->smi_common_dev[i] = &smi_pdev->dev;
-			link = device_link_add(dev, larb->smi_common_dev[i],
-					DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
-			if (!link) {
-				dev_notice(dev, "Unable to link smi_common device %d\n", i);
-				return -ENODEV;
-			}
-		} else {
-			dev_notice(dev, "Failed to get the smi_common device %d\n", i);
-			return -EINVAL;
+		if (!smi_pdev)
+			return -EPROBE_DEFER;
+		if (!platform_get_drvdata(smi_pdev)) {
+			put_device(&smi_pdev->dev);
+			return -EPROBE_DEFER;
 		}
+		larb->smi_common_dev[i] = &smi_pdev->dev;
+		link = device_link_add(dev, &smi_pdev->dev,
+				       DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER);
+		put_device(&smi_pdev->dev);
+		if (!link)
+			return dev_err_probe(dev, -EINVAL, "SMI common link %d\n", i);
 		larb->comm_port_id[i] = -1;
 		of_property_read_u32_index(dev->of_node, "mediatek,comm-port-id",
 						i, &larb->comm_port_id[i]);
 	}
 
+	if (!larb->smi_common_dev[0])
+		return -EINVAL;
 
-	/* find smi common dev for mmqos */
+	/* Follow the first common's supplier chain for MMQoS. */
 	larb->smi_common = larb->smi_common_dev[0];
-	for (;;) {
-		smi_node = smi_dev->of_node;
-		smi_node = of_parse_phandle(smi_node, "mediatek,smi", 0);
-		if (smi_node) {
-			smi_pdev = of_find_device_by_node(smi_node);
-			of_node_put(smi_node);
-			if (smi_pdev) {
-				if (of_property_read_bool(smi_pdev->dev.of_node, "smi-common")) {
-					larb->smi_common = &smi_pdev->dev;
-					dev_notice(dev, "Succeed to get smi-comm dev for mmqos\n");
-					break;
-					/* find smi-common dev successfully */
-				} else
-					smi_dev = &smi_pdev->dev;
-			} else {
-				dev_notice(dev, "Failed to get smi-comm dev for mmqos\n");
-				return -EINVAL;
-			}
-		} else {
-			/* skip mmqos fix */
-			dev_notice(dev, "Can not find smi-comm for mmqos\n");
+	smi_node = of_node_get(larb->smi_common->of_node);
+	for (i = 0; smi_node && i < MTK_COMMON_NR_MAX; i++) {
+		struct device_node *parent;
+
+		if (of_property_read_bool(smi_node, "smi-common"))
 			break;
+		parent = of_parse_phandle(smi_node, "mediatek,smi", 0);
+		of_node_put(smi_node);
+		smi_node = parent;
+	}
+	if (smi_node) {
+		if (i == MTK_COMMON_NR_MAX) {
+			of_node_put(smi_node);
+			return -ELOOP;
 		}
+		if (i) {
+			smi_pdev = of_find_device_by_node(smi_node);
+			if (!smi_pdev) {
+				of_node_put(smi_node);
+				return -EPROBE_DEFER;
+			}
+			larb->smi_common = &smi_pdev->dev;
+			put_device(&smi_pdev->dev);
+		}
+		of_node_put(smi_node);
+		dev_notice(dev, "Succeed to get smi-comm dev for mmqos\n");
 	}
 
+	of_property_read_u32(dev->of_node, "mediatek,larb-id", &larb->larbid);
+	if (larb->larbid < 0 || larb->larbid >= MTK_LARB_NR_MAX)
+		return -EINVAL;
 	pm_runtime_enable(dev);
 	platform_set_drvdata(pdev, larb);
 	ret = component_add(dev, &mtk_smi_larb_component_ops);
@@ -1698,7 +1704,6 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 	 */
 	if (ret == -EPROBE_DEFER)
 		ret = 0;
-	of_property_read_u32(dev->of_node, "mediatek,larb-id", &larb->larbid);
 
 	if (of_property_read_bool(dev->of_node, "larb-clamp-ctrl-enable")) {
 		larb_clamp_ctrl[larb->larbid] = larb;
@@ -1745,6 +1750,7 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 
 	ret = mtk_smi_clk_enable(&larb->smi);
 	if (ret < 0) {
+		atomic_dec(&larb->smi.ref_count);
 		dev_err(dev, "Failed to enable clock(%d).\n", ret);
 		return ret;
 	}
@@ -2236,7 +2242,7 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 	struct device_node *smi_node;
 	struct platform_device *smi_pdev;
 	struct device_link *link;
-	int ret;
+	int ret, i;
 
 	common = devm_kzalloc(dev, sizeof(*common), GFP_KERNEL);
 	if (!common)
@@ -2289,54 +2295,33 @@ static int mtk_smi_common_probe(struct platform_device *pdev)
 			return PTR_ERR(common->base);
 	}
 
-	smi_node = of_parse_phandle(dev->of_node, "mediatek,smi", 0);
-	if (smi_node) {
+	for (i = 0; i < LARB_MAX_COMMON; i++) {
+		smi_node = of_parse_phandle(dev->of_node, "mediatek,smi", i);
+		if (!smi_node)
+			continue;
 		smi_pdev = of_find_device_by_node(smi_node);
 		of_node_put(smi_node);
-		if (smi_pdev) {
-			if (!platform_get_drvdata(smi_pdev))
-				return -EPROBE_DEFER;
-			link = device_link_add(dev, &smi_pdev->dev,
-					       DL_FLAG_PM_RUNTIME |
-					       DL_FLAG_STATELESS);
-			if (!link) {
-				dev_notice(dev,
-					"Unable to link sram smi-common dev\n");
-				return -ENODEV;
-			}
-		} else {
-			dev_notice(dev, "Failed to get sram smi_common device\n");
-			return -EINVAL;
+		if (!smi_pdev)
+			return -EPROBE_DEFER;
+		if (!platform_get_drvdata(smi_pdev)) {
+			put_device(&smi_pdev->dev);
+			return -EPROBE_DEFER;
 		}
-	}
-
-	smi_node = of_parse_phandle(dev->of_node, "mediatek,smi", 1);
-	if (smi_node) {
-		smi_pdev = of_find_device_by_node(smi_node);
-		of_node_put(smi_node);
-		if (smi_pdev) {
-			if (!platform_get_drvdata(smi_pdev))
-				return -EPROBE_DEFER;
-			link = device_link_add(dev, &smi_pdev->dev,
-					       DL_FLAG_PM_RUNTIME |
-					       DL_FLAG_STATELESS);
-			if (!link) {
-				dev_notice(dev,
-					"Unable to link sram smi-common dev\n");
-				return -ENODEV;
-			}
-		} else {
-			dev_notice(dev, "Failed to get sram smi_common device\n");
-			return -EINVAL;
-		}
+		link = device_link_add(dev, &smi_pdev->dev,
+				       DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER);
+		put_device(&smi_pdev->dev);
+		if (!link)
+			return dev_err_probe(dev, -EINVAL, "SMI parent link %d\n", i);
 	}
 
 	of_property_read_u32(dev->of_node, "mediatek,common-id", &common->commid);
+	if (common->commid < 0 || common->commid >= MTK_COMMON_NR_MAX)
+		return -EINVAL;
 	pm_runtime_enable(dev);
 	platform_set_drvdata(pdev, common);
 	dev_info(dev, "mtk-smi-common probed, commid=%d\n", common->commid);
 
-	if (of_parse_phandle(dev->of_node, "mediatek,cmdq", 0))
+	if (of_property_present(dev->of_node, "mediatek,cmdq"))
 		kthr = kthread_run(smi_cmdq, dev, __func__);
 
 	if (of_property_read_bool(dev->of_node, "init-power-on")) {
