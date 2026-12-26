@@ -82,53 +82,7 @@
 		};
 	};
 
-	chosen {
-		#address-cells = <2>;
-		#size-cells = <2>;
-		ranges;
-
-		framebuffer@784fc000 {
-			compatible = "simple-framebuffer";
-			reg = <0 0x784fc000 0 0x9f6000>;
-			width = <1080>;
-			height = <2400>;
-			stride = <4352>;
-			format = "a8r8g8b8";
-			/* LK uses both halves of mutex 0 and a single DSC output. */
-			clocks = <&mmsys CLK_MM_DISP_OVL0_2L>,
-				 <&mmsys CLK_MM_DISP_OVL1_2L>,
-				 <&mmsys CLK_MM_DISP_OVL0>,
-				 <&mmsys CLK_MM_DISP_OVL1>,
-				 <&mmsys CLK_MM_DISP_RDMA0>,
-				 <&mmsys CLK_MM_DISP_RDMA1>,
-				 <&mmsys CLK_MM_DISP_COLOR0>,
-				 <&mmsys CLK_MM_DISP_COLOR1>,
-				 <&mmsys CLK_MM_DISP_CCORR0>,
-				 <&mmsys CLK_MM_DISP_CCORR1>,
-				 <&mmsys CLK_MM_MDP_AAL4>,
-				 <&mmsys CLK_MM_MDP_AAL5>,
-				 <&mmsys CLK_MM_DISP_AAL0>,
-				 <&mmsys CLK_MM_DISP_AAL1>,
-				 <&mmsys CLK_MM_DISP_GAMMA0>,
-				 <&mmsys CLK_MM_DISP_GAMMA1>,
-				 <&mmsys CLK_MM_DISP_POSTMASK0>,
-				 <&mmsys CLK_MM_DISP_POSTMASK1>,
-				 <&mmsys CLK_MM_DISP_DITHER0>,
-				 <&mmsys CLK_MM_DISP_DITHER1>,
-				 <&mmsys CLK_MM_DISP_DSC_WRAP>,
-				 <&mmsys CLK_MM_DISP_MUTEX>,
-				 <&mmsys CLK_MM_DSI0_MM_CLK>,
-				 <&mmsys CLK_MM_DSI0_INTF_CLK>,
-				 <&mmsys CLK_MM_SMI_COMMON>,
-				 <&mmsys CLK_MM_SMI_GALS>,
-				 <&mmsys CLK_MM_SMI_INFRA>,
-				 <&mmsys CLK_MM_SMI_IOMMU>,
-				 <&mmsys CLK_MM_CK_26_MHZ>,
-				 <&mmsys CLK_MM_CK_32_KHZ>,
-				 <&infracfg CLK_INFRA_AO_DISP_PWM>;
-			status = "disabled";
-		};
-	};
+	chosen { };
 
 	/* LK supplies the full DRAM layout and each firmware reservation. */
 	memory@40000000 {
@@ -605,8 +559,41 @@
 		reg = <0 0x1400e000 0 0x1000>,
 		      <0 0x14117000 0 0x1000>,
 		      <0 0x14001000 0 0x1000>,
-		      <0 0x14101000 0 0x1000>;
-		reg-names = "dsi", "mutex", "left", "right";
+		      <0 0x14101000 0 0x1000>,
+		      <0 0x784fc000 0 0x9f6000>;
+		reg-names = "dsi", "mutex", "left", "right", "scanout";
+		/* LK uses both halves of mutex 0 and a single DSC output. */
+		clocks = <&mmsys CLK_MM_DISP_OVL0_2L>,
+			 <&mmsys CLK_MM_DISP_OVL1_2L>,
+			 <&mmsys CLK_MM_DISP_OVL0>,
+			 <&mmsys CLK_MM_DISP_OVL1>,
+			 <&mmsys CLK_MM_DISP_RDMA0>,
+			 <&mmsys CLK_MM_DISP_RDMA1>,
+			 <&mmsys CLK_MM_DISP_COLOR0>,
+			 <&mmsys CLK_MM_DISP_COLOR1>,
+			 <&mmsys CLK_MM_DISP_CCORR0>,
+			 <&mmsys CLK_MM_DISP_CCORR1>,
+			 <&mmsys CLK_MM_MDP_AAL4>,
+			 <&mmsys CLK_MM_MDP_AAL5>,
+			 <&mmsys CLK_MM_DISP_AAL0>,
+			 <&mmsys CLK_MM_DISP_AAL1>,
+			 <&mmsys CLK_MM_DISP_GAMMA0>,
+			 <&mmsys CLK_MM_DISP_GAMMA1>,
+			 <&mmsys CLK_MM_DISP_POSTMASK0>,
+			 <&mmsys CLK_MM_DISP_POSTMASK1>,
+			 <&mmsys CLK_MM_DISP_DITHER0>,
+			 <&mmsys CLK_MM_DISP_DITHER1>,
+			 <&mmsys CLK_MM_DISP_DSC_WRAP>,
+			 <&mmsys CLK_MM_DISP_MUTEX>,
+			 <&mmsys CLK_MM_DSI0_MM_CLK>,
+			 <&mmsys CLK_MM_DSI0_INTF_CLK>,
+			 <&mmsys CLK_MM_SMI_COMMON>,
+			 <&mmsys CLK_MM_SMI_GALS>,
+			 <&mmsys CLK_MM_SMI_INFRA>,
+			 <&mmsys CLK_MM_SMI_IOMMU>,
+			 <&mmsys CLK_MM_CK_26_MHZ>,
+			 <&mmsys CLK_MM_CK_32_KHZ>,
+			 <&infracfg CLK_INFRA_AO_DISP_PWM>;
 		mboxes = <&gce_d 0 4>;
 		panel-supply = <&vmc>;
 		mediatek,mmsys = <&mmsys>;

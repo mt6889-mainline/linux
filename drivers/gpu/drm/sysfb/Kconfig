@@ -86,4 +86,17 @@ config DRM_VESADRM
 	  by the firmware or bootloader before the kernel boots. Scanout
 	  buffer, size, and display format must be provided via VBE interfaces.
 
+config DRM_RENO5PRO
+	bool "OPPO Reno5 Pro command-mode display"
+	depends on DRM=y && MTK_RENO5PRO_LK && MTK_CMDQ=y
+	depends on BACKLIGHT_CLASS_DEVICE=y
+	select DRM_CLIENT_SELECTION
+	select DRM_GEM_SHMEM_HELPER
+	select DRM_KMS_HELPER
+	select DRM_SYSFB_HELPER
+	help
+	  Use the MT6885 dual-pipe scanout set up by LK on CPH2201. Copy
+	  damaged regions to the reserved buffer and trigger DSI0 for
+	  each atomic update. Only the inherited ANA6705 mode is supported.
+
 endmenu
