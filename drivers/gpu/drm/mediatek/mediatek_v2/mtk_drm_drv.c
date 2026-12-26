@@ -20,6 +20,7 @@
 #include <linux/iommu.h>
 #include <linux/of_address.h>
 #include <linux/of_platform.h>
+#include <drm/drm_panel.h>
 #include <linux/pm_runtime.h>
 #include <linux/kthread.h>
 #include <linux/reboot.h>
@@ -5587,6 +5588,21 @@ static int mtk_drm_probe(struct platform_device *pdev)
 	struct device_node *side_node = NULL;
 	struct device_node *aod_scp_node = NULL;
 	const __be32 *ranges = NULL;
+
+	/*
+	 * The host must register before its DSI child can probe. Defer only
+	 * the master so fbcon cannot start a trigger loop with fallback modes
+	 * while the panel is still waiting for its regulators.
+	 */
+	node = of_parse_phandle(dev->of_node, "panel", 0);
+	if (node) {
+		struct drm_panel *panel = of_drm_find_panel(node);
+
+		of_node_put(node);
+		if (IS_ERR(panel))
+			return dev_err_probe(dev, PTR_ERR(panel), "waiting for panel\n");
+		drm_panel_put(panel);
+	}
 
 	disp_dbg_probe();
 	PanelMaster_probe();
