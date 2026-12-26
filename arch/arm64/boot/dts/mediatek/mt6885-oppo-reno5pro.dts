@@ -34,6 +34,12 @@
 			opp-suspend;
 		};
 
+		opp-1343249359 {
+			opp-hz = /bits/ 64 <1343249359>;
+			opp-microvolt = <812500>;
+			clock-latency-ns = <100000>;
+		};
+
 		opp-1790999146 {
 			opp-hz = /bits/ 64 <1790999146>;
 			opp-microvolt = <931250>;
@@ -49,6 +55,11 @@
 			opp-hz = /bits/ 64 <364999954>;
 			clock-latency-ns = <100000>;
 			opp-suspend;
+		};
+
+		opp-547499931 {
+			opp-hz = /bits/ 64 <547499931>;
+			clock-latency-ns = <100000>;
 		};
 
 		opp-729999909 {
