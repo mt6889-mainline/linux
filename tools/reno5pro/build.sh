@@ -4,15 +4,15 @@ set -euo pipefail
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 case "${1:-}" in
-    test) seconds=45 ;;
-    shell) seconds=0 ;;
-    *) echo 'Specify test or shell' >&2; exit 2 ;;
+    test|arch-test) seconds=45 ;;
+    shell|arch-shell) seconds=0 ;;
+    *) echo 'Specify test, shell, arch-test or arch-shell' >&2; exit 2 ;;
 esac
 kernel_make reno5pro_defconfig
 kernel_make Image headers mediatek/mt6885-oppo-reno5pro.dtb
 bash linux-7.4/tools/reno5pro/check-handoff.sh
 ramdisk="out/initramfs-$1.cpio.gz"
-bash linux-7.4/tools/reno5pro/ramdisk.sh "$seconds" "$ramdisk"
+bash linux-7.4/tools/reno5pro/ramdisk.sh "$seconds" "$ramdisk" "$1"
 img="out/boot-$1.img"
 python3 -E linux-7.4/tools/reno5pro/pack.py "$img" "$ramdisk"
 key=.work/reno5pro-development.pem

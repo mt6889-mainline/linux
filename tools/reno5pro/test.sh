@@ -6,8 +6,8 @@ source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 variant=${1:-test}
 case "$variant" in
-    test|shell) img="out/boot-$variant.img" ;;
-    *) echo 'Specify test or shell' >&2; exit 2 ;;
+    test|shell|arch-test|arch-shell) img="out/boot-$variant.img" ;;
+    *) echo 'Specify test, shell, arch-test or arch-shell' >&2; exit 2 ;;
 esac
 serial=$(adb get-serialno)
 [[ $serial == $(cat .work/device/serial) ]]

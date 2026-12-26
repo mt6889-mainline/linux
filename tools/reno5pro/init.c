@@ -8,8 +8,8 @@
 #include <drm/panfrost_drm.h>
 
 static char *env[] = {
-	"PATH=/bin", "HOME=/", "TERM=vt100", "LD_LIBRARY_PATH=/system/lib64",
-	"TERMINFO=/etc/terminfo", "TMPDIR=/run", "PS1=reno5pro# ", "HISTFILE=/dev/null", NULL
+	"PATH=/bin", "HOME=/", "TERM=vt100",
+	"TERMINFO=/etc/terminfo", "TMPDIR=/run", "PS1=reno5pro# ", "HISTFILE=/dev/null", NULL, NULL
 };
 
 static int put(const char *path, const char *s)
@@ -647,8 +647,11 @@ int main(void)
 	struct utsname u;
 	char product[120], line[160], cpus[32] = "?";
 	int fd, status = -1, n, ret;
+	int arch = !access("/etc/arch-release", F_OK);
 	pid_t pid;
 
+	if (!arch)
+		env[7] = "LD_LIBRARY_PATH=/system/lib64";
 	mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	mount("proc", "/proc", "proc", 0, NULL);
 	mount("sysfs", "/sys", "sysfs", 0, NULL);
@@ -671,11 +674,17 @@ int main(void)
 	put("/dev/tty1", "\n\033[1;36mOPPO Reno5 Pro 5G   |   RAM console\033[0m\n");
 	put("/dev/tty1", product);
 	put("/dev/tty1", "\n");
+	if (arch)
+		put("/dev/tty1", "Arch Linux ARM on RAM disk\n");
 	check_display();
 	pid = fork();
 	if (!pid) {
 		char *const args[] = {
-			"bash", "--norc", "-c", "uname -a && dmesg >/dev/null", NULL
+			"bash", "--norc", "-c",
+			arch ? ". /etc/os-release && [[ $ID == archarm ]] && "
+			       "echo CPH2201 $PRETTY_NAME Bash $BASH_VERSION && "
+			       "uname -a && dmesg >/dev/null" :
+			       "uname -a && dmesg >/dev/null", NULL
 		};
 
 		execve("/bin/bash", args, env);
