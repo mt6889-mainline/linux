@@ -130,8 +130,6 @@ EXPORT_SYMBOL(skip_poll_sleep);
 bool gce_in_vcp;
 EXPORT_SYMBOL(gce_in_vcp);
 
-static void __iomem *xaga_mdp_iommu_base;
-
 /* CMDQ log flag */
 int mtk_cmdq_log;
 EXPORT_SYMBOL(mtk_cmdq_log);
@@ -248,13 +246,16 @@ void cmdq_dump_usage(void)
 {
 	s32 i;
 
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < ARRAY_SIZE(g_cmdq); i++) {
+		if (!g_cmdq[i])
+			continue;
 		cmdq_msg(
 			"%s: hwid:%d suspend:%d usage:%d mbox_usage:%d wake_lock:%d",
 			__func__, g_cmdq[i]->hwid, g_cmdq[i]->suspended,
 			atomic_read(&g_cmdq[i]->usage),
 			atomic_read(&g_cmdq[i]->mbox_usage),
 			g_cmdq[i]->wake_locked);
+	}
 }
 EXPORT_SYMBOL(cmdq_dump_usage);
 
@@ -860,18 +861,6 @@ static void cmdq_task_exec(struct cmdq_pkt *pkt, struct cmdq_thread *thread)
 		writel(CMDQ_THR_IRQ_EN, thread->base + CMDQ_THR_IRQ_ENABLE);
 		writel(CMDQ_THR_ENABLED, thread->base + CMDQ_THR_ENABLE_TASK);
 
-		if (thread->idx == 22) {
-			/* DEBUG: force MDP IOMMU ctrl to Android's working value */
-			u32 xaga_iommu_ctrl = xaga_mdp_iommu_base ?
-				readl(xaga_mdp_iommu_base + 0x110) : 0;
-
-			if (xaga_mdp_iommu_base &&
-			    (xaga_iommu_ctrl & 0x100a) != 0x100a) {
-				writel(0x100a, xaga_mdp_iommu_base + 0x110);
-				xaga_iommu_ctrl =
-					readl(xaga_mdp_iommu_base + 0x110);
-			}
-		}
 #if IS_ENABLED(CMDQ_MMPROFILE_SUPPORT)
 		mmprofile_log_ex(cmdq_mmp.thread_en, MMPROFILE_FLAG_PULSE,
 			MMP_THD(thread, cmdq), CMDQ_THR_ENABLED);
@@ -2223,14 +2212,36 @@ static int cmdq_probe(struct platform_device *pdev)
 		return PTR_ERR(cmdq->base);
 	}
 
-	if (!xaga_mdp_iommu_base)
-		xaga_mdp_iommu_base = ioremap(0x1e810000, 0x1000);
+	if (hwid >= ARRAY_SIZE(g_cmdq))
+		return -ENOSPC;
+
+	cmdq->clock = devm_clk_get(dev, "gce");
+	if (IS_ERR(cmdq->clock))
+		return dev_err_probe(dev, PTR_ERR(cmdq->clock), "missing GCE clock\n");
+
+	if (of_device_is_compatible(dev->of_node, "mediatek,mt6885-gce"))
+		cmdq->clock_timer = devm_clk_get(dev, "gce-timer");
+	else
+		cmdq->clock_timer = devm_clk_get_optional(dev, "gce-timer");
+	if (IS_ERR(cmdq->clock_timer))
+		return dev_err_probe(dev, PTR_ERR(cmdq->clock_timer), "GCE timer clock\n");
+
+	node = of_parse_phandle(dev->of_node, "mediatek,smi", 0);
+	if (node) {
+		smi = of_find_device_by_node(node);
+		of_node_put(node);
+		if (!smi)
+			return -EPROBE_DEFER;
+		link = device_link_add(dev, &smi->dev,
+				       DL_FLAG_PM_RUNTIME | DL_FLAG_AUTOREMOVE_CONSUMER);
+		put_device(&smi->dev);
+		if (!link)
+			return -EINVAL;
+	}
 
 	cmdq->irq = platform_get_irq(pdev, 0);
-	if (!cmdq->irq) {
-		cmdq_err("failed to get irq");
-		return -EINVAL;
-	}
+	if (cmdq->irq < 0)
+		return cmdq->irq;
 
 	err = devm_request_irq(dev, cmdq->irq, cmdq_irq_handler, IRQF_SHARED,
 			       "mtk_cmdq", cmdq);
@@ -2274,32 +2285,6 @@ static int cmdq_probe(struct platform_device *pdev)
 	cmdq_config_default_token(dev, cmdq);
 	cmdq_config_dma_mask(dev);
 	cmdq_config_init_buf(dev, cmdq);
-
-	cmdq->clock = devm_clk_get(dev, "gce");
-	if (IS_ERR(cmdq->clock)) {
-		cmdq_err("failed to get gce clk");
-		cmdq->clock = NULL;
-	}
-
-	cmdq->clock_timer = devm_clk_get(dev, "gce-timer");
-	if (IS_ERR(cmdq->clock_timer)) {
-		cmdq_err("failed to get gce timer clk");
-		cmdq->clock_timer = NULL;
-	}
-
-	node = of_parse_phandle(dev->of_node, "mediatek,smi", 0);
-	if (!node)
-		cmdq_msg("failed to get mediatek,smi");
-
-	smi = of_find_device_by_node(node);
-	if (!smi)
-		cmdq_msg("failed to find smi node");
-	else {
-		link = device_link_add(dev, &smi->dev,
-			DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS);
-		if (!link)
-			cmdq_msg("failed to create device link with smi");
-	}
 
 	g_cmdq[hwid] = cmdq;
 	cmdq->hwid = hwid++;
