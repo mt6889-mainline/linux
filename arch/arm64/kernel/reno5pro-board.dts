@@ -1,2 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
+#ifdef CONFIG_DRM_MEDIATEK_V2
+#include "../boot/dts/mediatek/mt6885-oppo-reno5pro-v2.dts"
+#else
 #include "../boot/dts/mediatek/mt6885-oppo-reno5pro.dts"
+#endif

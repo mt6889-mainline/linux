@@ -93,7 +93,16 @@ static int __init import_memory(const void *lk, int chosen)
 	if (i != -FDT_ERR_NOTFOUND || !count)
 		return -EINVAL;
 	if (have_fb && samsung_panel(lk, chosen)) {
-		node = fdt_path_offset(board, "/soc/display-refresh@1400e000");
+		node = fdt_path_offset(board, "/display-subsystem");
+		if (node >= 0) {
+			int dest = fdt_path_offset(board, "/chosen");
+
+			if (copy_prop(lk, chosen, dest, "atag,videolfb"))
+				return -EINVAL;
+			node = fdt_path_offset(board, "/display-subsystem");
+		} else {
+			node = fdt_path_offset(board, "/soc/display-refresh@1400e000");
+		}
 		if (fdt_setprop_string(board, node, "status", "okay"))
 			return -EINVAL;
 	}
