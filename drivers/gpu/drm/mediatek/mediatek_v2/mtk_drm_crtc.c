@@ -6818,6 +6818,10 @@ static void mtk_drm_crtc_release_fence(struct drm_crtc *crtc)
 	unsigned int id = drm_crtc_index(crtc), i;
 	int session_id = -1;
 
+	/* Native KMS clients such as fbcon have no Android fence timelines. */
+	if (!priv->num_sessions)
+		return;
+
 	for (i = 0; i < MAX_SESSION_COUNT; i++) {
 		if (id + 1 == MTK_SESSION_TYPE(priv->session_id[i])) {
 			session_id = priv->session_id[i];
