@@ -8,7 +8,11 @@ trap 'rm -rf -- "$r"' EXIT
 chmod 0755 "$r"
 mkdir -p "$r"/{proc,dev,sys,run,etc/terminfo/v}
 if [[ $3 == arch-* ]]; then
-    LC_ALL=C python3 linux-7.4/tools/reno5pro/arch-root.py "$r"
+    arch_args=()
+    if [[ $3 == arch-radios-test ]]; then
+        arch_args+=(--radios)
+    fi
+    LC_ALL=C python3 linux-7.4/tools/reno5pro/arch-root.py "$r" "${arch_args[@]}"
     wave=.work/device/aw8697_haptic_235.bin
     if [[ -f $wave ]] && grep -qx CONFIG_INPUT_AW8697=y "$RENO_BUILD/.config"; then
         hash=293b0d5283f7e11364dfe44e43dd3ad99fc187d1ee1ee92a318b6ac4b6864d73

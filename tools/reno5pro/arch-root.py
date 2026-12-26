@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 """Assemble a small, signed Arch Linux ARM userspace without host root."""
+import argparse
 import hashlib
 from pathlib import Path
 import re
@@ -26,11 +27,13 @@ def fetch(name):
     return path
 
 
-def stage(root):
+def stage(root, radios):
     CACHE.mkdir(parents=True, exist_ok=True)
     key = CACHE.parent / 'builder.gpg'
     for line in Path(__file__).with_suffix('.sha256').read_text().splitlines():
         digest, name = line.split()
+        if name.startswith('wireless-regdb-') and not radios:
+            continue
         pkg = fetch(name)
         if hashlib.sha256(pkg.read_bytes()).hexdigest() != digest:
             sys.exit(f'Wrong package hash for {name}')
@@ -48,7 +51,7 @@ def stage(root):
                         '--exclude', '.*'], check=True)
 
 
-def install(root, dest):
+def install(root, dest, radios):
     binaries = dest / 'usr/bin'
     libs = dest / 'usr/lib'
     binaries.mkdir(parents=True)
@@ -58,6 +61,11 @@ def install(root, dest):
     (dest / 'etc/os-release').symlink_to('../usr/lib/os-release')
     (binaries / 'sh').symlink_to('bash')
     shutil.copy2(root / 'usr/share/terminfo/v/vt100', dest / 'etc/terminfo/v')
+    if radios:
+        firmware = Path('usr/lib/firmware')
+        (dest / firmware).mkdir()
+        for name in ['regulatory.db', 'regulatory.db.p7s']:
+            shutil.copy2(root / firmware / name, dest / firmware / name)
     # mtools loads its DOS code page through iconv at run time.
     gconv = root / 'usr/lib/gconv'
     (libs / 'gconv/gconv-modules.d').mkdir(parents=True)
@@ -81,7 +89,11 @@ def install(root, dest):
 
 if __name__ == '__main__':
     import tempfile
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('dest', type=Path)
+    parser.add_argument('--radios', action='store_true')
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory(dir='.work') as directory:
         root = Path(directory).resolve()
-        stage(root)
-        install(root, Path(sys.argv[1]))
+        stage(root, args.radios)
+        install(root, args.dest, args.radios)
