@@ -289,13 +289,13 @@ struct PCIE_CHIP_CR_MAPPING soc3_0_bus2chip_cr_mapping[] = {
 
 struct wfdma_group_info soc3_0_wfmda_host_tx_group[] = {
 	{"P1T0:AP DATA0", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING0_CTRL0_ADDR, true},
-	{"P1T1:AP DATA1", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING1_CTRL0_ADDR, true},
-	{"P1T2:AP DATA2", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING2_CTRL0_ADDR, true},
+	{"P1T1:AP DATA1", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING2_CTRL0_ADDR, true},
+	{"P1T2:AP DATA2", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING4_CTRL0_ADDR, true},
 	{"P1T17:AP CMD", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING17_CTRL0_ADDR, true},
 	{"P1T16:FWDL", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING16_CTRL0_ADDR, true},
 	{"P1T8:MD DATA0", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING8_CTRL0_ADDR},
-	{"P1T9:MD DATA1", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING9_CTRL0_ADDR},
-	{"P1T10:MD DATA2", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING10_CTRL0_ADDR},
+	{"P1T9:MD DATA1", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING10_CTRL0_ADDR},
+	{"P1T10:MD DATA2", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING12_CTRL0_ADDR},
 	{"P1T18:MD CMD", WF_WFDMA_HOST_DMA1_WPDMA_TX_RING18_CTRL0_ADDR},
 };
 
@@ -457,8 +457,8 @@ static void soc3_0asicConnac2xInterruptSettings(
 		IntMask.word = 0;
 
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_0 = 1;
-		IntMask.field_wfdma1_ena.wfdma1_tx_done_1 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_2 = 1;
+		IntMask.field_wfdma1_ena.wfdma1_tx_done_4 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_16 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_17 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_coherent = 1;
@@ -478,8 +478,8 @@ static void soc3_0asicConnac2xInterruptSettings(
 
 		IntMask.word = 0;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_0 = 1;
-		IntMask.field_wfdma1_ena.wfdma1_tx_done_1 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_2 = 1;
+		IntMask.field_wfdma1_ena.wfdma1_tx_done_4 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_16 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_done_17 = 1;
 		IntMask.field_wfdma1_ena.wfdma1_tx_coherent = 0;
@@ -681,14 +681,14 @@ void soc3_0asicConnac2xProcessTxInterrupt(IN struct ADAPTER *prAdapter)
 		kalSetTxEvent2Hif(prAdapter->prGlueInfo);
 	}
 
-	if (rIntrStatus.field_conn2x_ext.wfdma1_tx_done_1) {
+	if (rIntrStatus.field_conn2x_ext.wfdma1_tx_done_2) {
 		halWpdmaProcessDataDmaDone(prAdapter->prGlueInfo,
 			TX_RING_DATA1_IDX_1);
 
 		kalSetTxEvent2Hif(prAdapter->prGlueInfo);
 	}
 
-	if (rIntrStatus.field_conn2x_ext.wfdma1_tx_done_2) {
+	if (rIntrStatus.field_conn2x_ext.wfdma1_tx_done_4) {
 		halWpdmaProcessDataDmaDone(prAdapter->prGlueInfo,
 			TX_RING_DATA2_IDX_2);
 
@@ -758,13 +758,53 @@ static void soc3_0SetMDRXRingPriorityInterrupt(struct ADAPTER *prAdapter)
 		WF_WFDMA_HOST_DMA1_WPDMA_INT_RX_PRI_SEL_ADDR, val);
 }
 
-void soc3_0asicConnac2xWfdmaManualPrefetch(
-	struct GLUE_INFO *prGlueInfo);
+#define TX_DATA_RING_MAX_NUM 3
+static void soc3_0EnableTxDataRingPrefetch(
+	struct GLUE_INFO *prGlueInfo, uint32_t u4Port)
+{
+	struct ADAPTER *prAdapter = prGlueInfo->prAdapter;
+	struct GL_HIF_INFO *prHifInfo = &prGlueInfo->rHifInfo;
+	uint32_t u4Val = 0, u4Addr = 0;
 
-void soc3_0asicConnac2xWfdmaManualPrefetch(
+	if (u4Port >= TX_DATA_RING_MAX_NUM ||
+	    prHifInfo->fgTxRingPrefetchEn[u4Port])
+		return;
+
+	prHifInfo->fgTxRingPrefetchEn[u4Port] = TRUE;
+	u4Addr = WF_WFDMA_HOST_DMA1_WPDMA_TX_RING0_EXT_CTRL_ADDR +
+		u4Port * 2 * 0x4;
+	u4Val = prHifInfo->u4TxRingPrefetchDefaultVal +
+		u4Port * 2 * 0x00400000;
+
+	HAL_MCR_WR(prAdapter, u4Addr, u4Val);
+	/* boundary */
+	HAL_MCR_WR(prAdapter, u4Addr + 0x4, u4Val + 0x00400000);
+}
+
+static void soc3_0ResetTxDataRingPrefetch(struct GLUE_INFO *prGlueInfo)
+{
+	struct ADAPTER *prAdapter = prGlueInfo->prAdapter;
+	struct GL_HIF_INFO *prHifInfo = &prGlueInfo->rHifInfo;
+	uint32_t u4Val = 0, u4Addr = 0, u4Idx;
+
+	u4Addr = WF_WFDMA_HOST_DMA1_WPDMA_TX_RING0_EXT_CTRL_ADDR;
+	u4Val = prHifInfo->u4TxRingPrefetchDefaultVal;
+	for (u4Idx = 0; u4Idx < TX_DATA_RING_MAX_NUM; u4Idx++) {
+		prHifInfo->fgTxRingPrefetchEn[u4Idx] = FALSE;
+		HAL_MCR_WR(prAdapter, u4Addr, u4Val);
+		u4Addr += 0x4;
+
+		/* boundary */
+		HAL_MCR_WR(prAdapter, u4Addr, u4Val + 0x00400000);
+		u4Addr += 0x4;
+	}
+}
+
+static void soc3_0asicConnac2xWfdmaManualPrefetch(
 	struct GLUE_INFO *prGlueInfo)
 {
 	struct ADAPTER *prAdapter = prGlueInfo->prAdapter;
+	struct GL_HIF_INFO *prHifInfo = &prGlueInfo->rHifInfo;
 	u_int32_t val = 0;
 	uint32_t u4WrVal = 0x00000004, u4Addr = 0;
 
@@ -797,15 +837,17 @@ void soc3_0asicConnac2xWfdmaManualPrefetch(
 	}
 
 	/* Tx ring */
+	prHifInfo->u4TxRingPrefetchDefaultVal = u4WrVal;
 	for (u4Addr = WF_WFDMA_HOST_DMA1_WPDMA_TX_RING0_EXT_CTRL_ADDR;
-	     u4Addr <= WF_WFDMA_HOST_DMA1_WPDMA_TX_RING3_EXT_CTRL_ADDR;
+	     u4Addr <= WF_WFDMA_HOST_DMA1_WPDMA_TX_RING5_EXT_CTRL_ADDR;
 	     u4Addr += 0x4) {
 		HAL_MCR_WR(prAdapter, u4Addr, u4WrVal);
 		u4WrVal += 0x00400000;
 	}
+	soc3_0ResetTxDataRingPrefetch(prGlueInfo);
 
 	for (u4Addr = WF_WFDMA_HOST_DMA1_WPDMA_TX_RING8_EXT_CTRL_ADDR;
-	     u4Addr <= WF_WFDMA_HOST_DMA1_WPDMA_TX_RING11_EXT_CTRL_ADDR;
+	     u4Addr <= WF_WFDMA_HOST_DMA1_WPDMA_TX_RING13_EXT_CTRL_ADDR;
 	     u4Addr += 0x4) {
 		HAL_MCR_WR(prAdapter, u4Addr, u4WrVal);
 		u4WrVal += 0x00400000;
@@ -939,8 +981,7 @@ struct BUS_INFO soc3_0_bus_info = {
 	.tx_ring_fwdl_idx = CONNAC2X_FWDL_TX_RING_IDX,
 	.tx_ring_cmd_idx = CONNAC2X_CMD_TX_RING_IDX,
 	.tx_ring0_data_idx = 0,
-	.tx_ring1_data_idx = 1,
-	.tx_ring2_data_idx = 2,
+	.tx_ring1_data_idx = 2,
 	.fw_own_clear_addr = CONNAC2X_BN0_IRQ_STAT_ADDR,
 	.fw_own_clear_bit = PCIE_LPCR_FW_CLR_OWN,
 	.fgCheckDriverOwnInt = FALSE,
@@ -974,6 +1015,8 @@ struct BUS_INFO soc3_0_bus_info = {
 	.rx_ring_ext_ctrl = asicConnac2xWfdmaRxRingExtCtrl,
 	/* null wfdmaManualPrefetch if want to disable manual mode */
 	.wfdmaManualPrefetch = soc3_0asicConnac2xWfdmaManualPrefetch,
+	.enableTxDataRingPrefetch = soc3_0EnableTxDataRingPrefetch,
+	.resetTxDataRingPrefetch = soc3_0ResetTxDataRingPrefetch,
 	.lowPowerOwnRead = asicConnac2xLowPowerOwnRead,
 	.lowPowerOwnSet = asicConnac2xLowPowerOwnSet,
 	.lowPowerOwnClear = asicConnac2xLowPowerOwnClear,
