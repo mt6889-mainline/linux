@@ -9,6 +9,13 @@ config DRM_PANEL
 menu "Display Panels"
 	depends on DRM && DRM_PANEL
 
+config DRM_PANEL_OPPO_ANA6705
+	bool "OPPO Reno5 Pro Samsung ANA6705 AMOLED panel"
+	depends on DRM_MEDIATEK_V2 && BACKLIGHT_CLASS_DEVICE=y && GPIOLIB
+	help
+	  Enable the four-lane 1080x2400 command-mode panel on CPH2201.
+	  Requires LK to leave the shared panel rails enabled.
+
 config DRM_PANEL_ABT_Y030XX067A
 	tristate "ABT Y030XX067A 320x480 LCD panel"
 	depends on OF && SPI
