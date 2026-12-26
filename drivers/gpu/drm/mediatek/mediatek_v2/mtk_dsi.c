@@ -3274,6 +3274,10 @@ static void mtk_output_dsi_disable(struct mtk_dsi *dsi,
 		mtk_dsi_stop(dsi->slave_dsi);
 		mtk_dsi_poweroff(dsi->slave_dsi);
 	}
+	/* A new link must establish its own frame completion and TE rate. */
+	dsi->reported_frame = false;
+	dsi->te_start_ns = 0;
+	dsi->te_rate = 0;
 	dsi->output_en = false;
 	dsi->doze_enabled = new_doze_state;
 	DDPINFO("%s-", __func__);
