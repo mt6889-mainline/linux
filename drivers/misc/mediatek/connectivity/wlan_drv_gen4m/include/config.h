@@ -1551,7 +1551,12 @@
  *       COUNTRY_CHANNEL_TXPOWER_LIMIT_TYPE_COMP_11AC_V2
  *------------------------------------------------------------------------------
  */
+#ifdef CONFIG_MTK_COMBO_CHIP_CONSYS_6885
+/* The MT6885 firmware expects nine limits per 11ac channel. */
+#define CFG_SUPPORT_DYNA_TX_PWR_CTRL_11AC_V2_SETTING 0
+#else
 #define CFG_SUPPORT_DYNA_TX_PWR_CTRL_11AC_V2_SETTING 1
+#endif
 
 /*------------------------------------------------------------------------------
  * tx power control:
