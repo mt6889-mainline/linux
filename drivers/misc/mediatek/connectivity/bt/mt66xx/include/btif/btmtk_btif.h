@@ -121,13 +121,6 @@ struct bt_irq_ctrl {
 	bool wake_enabled;
 };
 
-struct btif_deepidle_ctrl {
-	struct semaphore sem;
-	struct workqueue_struct *task;
-	struct delayed_work work;
-	u_int8_t is_dpidle;
-};
-
 enum bt_reset_level {
 	RESET_LEVEL_NONE,
 	RESET_LEVEL_0_5,	/* subsys reset */
@@ -321,9 +314,7 @@ struct btmtk_btif_dev {
 	/* blank status */
 	int32_t		blank_state;
 
-	/* btif deep idle ctrl */
-	struct btif_deepidle_ctrl btif_dpidle_ctrl;
-
+	struct delayed_work idle_work;
 };
 
 #define BTMTK_GET_DEV(bdev) (&bdev->pdev->dev)
