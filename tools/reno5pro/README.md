@@ -166,24 +166,37 @@ had a failed check. Both ended with a verified restore of the original
 Android boot partition. These are short hardware tests. A full Arch
 installation and a graphical session remain untested.
 
+Boot 68 ran the combined sensor and radio image. Its USB shell reported
+Linux 7.4.0-reno5pro and CPUs 0–7. The Wi-Fi firmware dump filled the
+circular log buffer. The recovered timestamps run in order through the
+restart to LK, but the single-boot check cannot verify the missing start
+of the log. The Android boot partition matched the backup after restore.
+
 | Component | Status | Evidence and limits |
 | --- | --- | --- |
-| Boot | Works | LK starts Linux. All eight CPUs come online. Bash, uname and dmesg run from the initramfs. |
+| Boot, memory and chip ID | Works | LK starts Linux. All eight CPUs come online. Linux sees 12 GiB of RAM and detects the MT6885 family. Bash, uname and dmesg run from the initramfs. |
 | CPU and power | Partial | Both clusters enter PSCI power-down and switch between three divider settings. Little cluster runs at 895, 1343 and 1791 MHz with 800, 812.5 and 931.25 mV. Big cluster runs at 365, 547 and 730 MHz at 650 mV. Values are rounded. |
 | Suspend | Partial | Device suspend and an RTC wake from suspend-to-idle after 4091 ms on IRQ 236 passed on boot 61. Deep sleep remains untested. |
-| Display | Partial | Downstream DRM v2 drives the 1080 × 2400 console and Linux logos. Panel TE and DRM vblank measured about 60 Hz across resume. Brightness read back as 400 and 640 on boot 61. Boot 62 held 1023 at all three checks with no visible blanking. No 90 Hz result yet. |
-| Touch and volume keys | Works | Samsung touch and both volume keys delivered events on boot 28. |
+| Display | Partial | Downstream DRM v2 drives the 1080 × 2400 console and Linux logos. The ANA6705 panel measured about 60 Hz across resume. Brightness read back as 400 and 640 on boot 61. Boot 62 had no visible blanking. Boot 68 maintained 60 Hz and brightness 1023 across the video power tests. No 90 Hz result yet. |
+| Touch and volume keys | Works | Samsung S6SY792 touch and both volume keys delivered events on boot 28. The separate PMIC power key registers and still needs a press test. |
 | GPU | Partial | Panfrost G77 completed WRITE_VALUE jobs across runtime suspend. The clock and voltage changed between 350 MHz at 625 mV and 836 MHz at 750 mV. Mesa rendering remains untested. |
-| MDP and video power | Works in timed tests | The MDP domain shuts off at idle and wakes on demand. Both decoder and both encoder clock controllers and all four SMI larbs passed three runtime PM cycles each on boots 61 and 62. No bus protection timeouts recurred. |
+| MDP and video power | Works in timed tests | MDP shuts off at idle and wakes on demand. Both decoder and both encoder clock controllers and all four video SMI larbs passed three runtime PM cycles each on boots 61, 62 and 68. The MDP protection timeouts did not recur. |
+| Clocks and interconnect | Partial | MM and MDP gates, display CMDQ, SMI, DVFSRC and EMI interconnect drivers bind. Dynamic CCI and DRAM scaling remain incomplete. |
 | Hardware video | Pending | No decoded or encoded frame yet. Codec buffers still need IOMMU mappings and VCU integration. |
 | UFS | Partial | Three logical units enumerated, including the 256 GB user unit. No filesystem mount or write test. |
 | USB | Partial | ACM and a read-only 64 MiB FAT RAM disk enumerate. The host read UNAME.TXT. Host mode and writable transfers remain unverified. |
-| Pinctrl and I²C | Partial | Active board devices include the touchscreen and battery gauge. Other pins and buses are untested. |
+| Pinctrl, GPIO and I²C | Partial | Active board devices include the touchscreen, volume keys and battery gauge. Other pins and buses are untested. |
 | Battery and thermals | Partial | Gauge current, voltage, temperature, MP2650 status and limits, LVTS readings and cooling maps are present. Sustained load and charge control need validation. |
-| Audio | Partial | MT6885 and MT6359 register playback and capture. At 48 kHz the capture pointer advanced 3256 frames on boot 61 and 3252 on boot 62. The microphone signal and speaker output remain unverified. |
-| Torch and vibration | Unverified | Two MT6360 flash channels registered with brightness zero. No confirmed light or haptic response. |
-| Wi-Fi, Bluetooth and GPS | Pending | Requires OPPO connectivity firmware, board data and driver integration. |
-| Sensor hub | Pending | No accelerometer, gyro, compass or light samples in Linux. |
+| Audio | Partial | MT6885 and MT6359 register playback and capture. The 48 kHz capture pointer advanced 3104 frames on boot 68 and VAUD18 switched on and off. Microphone signal, headset routing and speaker output remain unverified. |
+| Torch and notification light | Unverified | Two MT6360 flash channels registered at brightness zero. Neither has a confirmed light output. A physical notification LED is unconfirmed. |
+| Vibration | Failing | The AW8697 ID read timed out. I²C9 is disabled until the actuator responds. |
+| Wi-Fi | Failing | Gen4m binds and allocates AXI rings. On boots 67 and 68 the WFSYS firmware crashed before wlan0 could come up. The interface test returned ENODEV. Scanning and association remain blocked. |
+| Radio power management | Failing | The shared connectivity driver reported three AHB RX sleep protection failures on boot 68. This is separate from the multimedia power controller. |
+| Bluetooth | Partial | On boots 67 and 68 hci0 powered up, returned its version and verified factory address, then closed. Pairing, LE peripherals, data transfer and Bluetooth audio remain untested. |
+| Accelerometer and gyroscope | Works on demand | The LK-staged SCP runs NanoHub. The BMI160 returned changing three-axis readings through IIO. The driver sent factory calibration for acceleration, gyro and light. Continuous streaming remains untested. |
+| Compass | Partial | The AKM09918 supplies changing magnetic field samples. The field magnitude needs investigation before using these readings for heading. |
+| Ambient light | Partial | The TCS3701 returned raw IIO readings of 712 and 1032 on boot 68. Lux conversion and automatic brightness are unverified. See the [NanoHub guide](../../Documentation/iio/mt6885-nanohub.rst) for units and calibration. |
+| Proximity, barometer and GPS | Pending | No Linux proximity reading or GNSS fix yet. Android's sensor list did not expose a barometer. |
 | UART and SPI | Untested | No external loopback or peripheral transfer test. |
 | Camera, modem and fingerprint | Deferred | No functional test on this kernel. |
 
@@ -216,3 +229,6 @@ python3 "$T/check-boot.py" --require-input "$snapshot.log"
 For the full timed check, tap the screen and press both volume keys after
 hardware detection. Omit `--require-input` to skip missing manual events.
 Use `--require-s2idle` to require the optional RTC wake test.
+For the `arch-radios-test` image, use `--require-sensors --require-radios`
+to check sensor readings, Bluetooth commands, Wi-Fi firmware and station
+readiness, and the connectivity power transitions.
