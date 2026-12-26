@@ -375,6 +375,12 @@ enum {
 	 */
 	HCI_QUIRK_BROKEN_READ_PAGE_SCAN_TYPE,
 
+	/* Some MediaTek Connac controllers advertise synchronization train
+	 * support, but reject Read Synchronization Train Parameters with
+	 * Unknown HCI Command during initialization.
+	 */
+	HCI_QUIRK_BROKEN_READ_SYNC_TRAIN_PARAMS,
+
 	__HCI_NUM_QUIRKS,
 };
 
