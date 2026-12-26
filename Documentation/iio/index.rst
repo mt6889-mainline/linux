@@ -42,4 +42,5 @@ Industrial I/O Kernel Drivers
    adxl345
    bno055
    ep93xx_adc
+   mt6885-nanohub
    opt4060
