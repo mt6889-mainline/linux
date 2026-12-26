@@ -6056,7 +6056,7 @@ static struct platform_driver mtk_drm_platform_driver = {
 	.shutdown = mtk_drm_shutdown,
 	.driver = {
 
-			.name = "mediatek-drm",
+			.name = "mediatek-drm-v2",
 			.of_match_table = mtk_drm_of_ids,
 			.pm = &mtk_drm_pm_ops,
 		},
