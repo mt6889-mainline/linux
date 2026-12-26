@@ -41,13 +41,16 @@ enum panfrost_drv_comp_bits {
  * enum panfrost_gpu_pm - Supported kernel power management features
  * @GPU_PM_CLK_DIS:  Allow disabling clocks during system suspend
  * @GPU_PM_VREG_OFF: Allow turning off regulators during system suspend
+ * @GPU_PM_VOLTAGE_ONLY: Set the core voltage while the power domains
+ *  sequence the supplies and own their enable counts.
  * @GPU_PM_RT: Allow disabling clocks and asserting the reset control during
  *  system runtime suspend
  */
 enum panfrost_gpu_pm {
 	GPU_PM_CLK_DIS,
 	GPU_PM_VREG_OFF,
-	GPU_PM_RT
+	GPU_PM_RT,
+	GPU_PM_VOLTAGE_ONLY
 };
 
 /**

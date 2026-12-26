@@ -116,6 +116,43 @@ static int panfrost_read_speedbin(struct device *dev)
 	return devm_pm_opp_set_supported_hw(dev, &val, 1);
 }
 
+/*
+ * MFG1 gates the core only after MFG0 has powered SRAM. A separate
+ * regulator_enable() here would leave the core live without its SRAM.
+ */
+static int panfrost_set_core_voltage(struct device *dev, struct dev_pm_opp *old,
+				     struct dev_pm_opp *opp, struct regulator **regs,
+				     unsigned int count)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	unsigned long uv = dev_pm_opp_get_voltage(opp);
+
+	if (!uv || count != 1)
+		return -EINVAL;
+
+	return regulator_set_voltage(pfdev->pfdevfreq.core_supply, uv, uv);
+}
+
+static int panfrost_init_supplies(struct panfrost_device *pfdev)
+{
+	struct device *dev = pfdev->base.dev;
+	struct dev_pm_opp_config config = {
+		.config_regulators = panfrost_set_core_voltage,
+	};
+	struct regulator *supply;
+
+	if (!(pfdev->comp->pm_features & BIT(GPU_PM_VOLTAGE_ONLY)))
+		return devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+
+	/* Older descriptions have fixed voltages and no OPP supply. */
+	supply = devm_regulator_get_optional(dev, "mali");
+	if (IS_ERR(supply))
+		return PTR_ERR(supply);
+
+	pfdev->pfdevfreq.core_supply = supply;
+	return devm_pm_opp_set_config(dev, &config);
+}
+
 int panfrost_devfreq_init(struct panfrost_device *pfdev)
 {
 	int ret;
@@ -140,7 +177,7 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
 	if (ret)
 		return ret;
 
-	ret = devm_pm_opp_set_regulators(dev, pfdev->comp->supply_names);
+	ret = panfrost_init_supplies(pfdev);
 	if (ret) {
 		/* Continue if the optional regulator is missing */
 		if (ret != -ENODEV) {
