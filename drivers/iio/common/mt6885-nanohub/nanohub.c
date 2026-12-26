@@ -32,6 +32,9 @@
 
 #define HUB_GET_DATA	2
 #define HUB_SET_CONFIG	4
+#define HUB_SET_CUST	5
+#define HUB_SENSOR_INFO	12
+#define HUB_NAME_LEN	16
 #define HUB_NOTIFY	6
 #define HUB_INIT_DONE	0
 #define HUB_FIFO_FULL	1
@@ -63,6 +66,7 @@ struct mt6885_hub {
 	u32 rp;
 	u32 wp;
 	struct mt6885_sample samples[TYPE_LIGHT + 1];
+	char names[TYPE_LIGHT + 1][HUB_NAME_LEN + 1];
 };
 
 static void mt6885_receive(struct mt6885_client *client, u32 id, const u8 *data, u32 len)
@@ -124,6 +128,8 @@ static int mt6885_sensor_cmd(struct mt6885_hub *hub, u8 sensor_id, u8 command)
 
 	if (command == HUB_SET_CONFIG)
 		put_unaligned_le32(hub->client.fifo_phys, req + 4);
+	if (command == HUB_SET_CUST)
+		put_unaligned_le32(HUB_SENSOR_INFO, req + 4);
 	ret = mt6885_request(hub, IPI_SENSOR, req, sizeof(req), IPI_SENSOR);
 	if (ret)
 		return ret;
@@ -365,17 +371,30 @@ static const struct iio_chan_spec mt6885_channels[] = {
 	},
 };
 
+static int mt6885_read_label(struct iio_dev *indio_dev, const struct iio_chan_spec *chan,
+			     char *label)
+{
+	struct mt6885_hub *hub = iio_priv(indio_dev);
+	const char *name = hub->names[chan->address];
+
+	if (!*name)
+		return -ENODATA;
+	return sysfs_emit(label, "%s\n", name);
+}
+
 static const struct iio_info mt6885_info = {
 	.read_raw = mt6885_read_raw,
+	.read_label = mt6885_read_label,
 };
 
 static int mt6885_nanohub_probe(struct platform_device *pdev)
 {
+	static const u8 sensors[] = { TYPE_ACCEL, TYPE_GYRO, TYPE_MAGN, TYPE_LIGHT };
 	struct device *dev = &pdev->dev;
 	struct mt6885_hub *hub;
 	struct iio_dev *indio_dev;
 	__le32 start = 0;
-	int ret;
+	int i, ret;
 
 	indio_dev = devm_iio_device_alloc(dev, sizeof(*hub));
 	if (!indio_dev)
@@ -403,6 +422,18 @@ static int mt6885_nanohub_probe(struct platform_device *pdev)
 	ret = mt6885_sensor_cmd(hub, 0, HUB_SET_CONFIG);
 	if (ret)
 		return dev_err_probe(dev, ret, "NanoHub FIFO setup failed\n");
+
+	for (i = 0; i < ARRAY_SIZE(sensors); i++) {
+		u8 type = sensors[i];
+
+		ret = mt6885_sensor_cmd(hub, type - 1, HUB_SET_CUST);
+		if (ret || hub->reply_size < 8 + HUB_NAME_LEN ||
+		    get_unaligned_le32(hub->reply + 4) != HUB_SENSOR_INFO)
+			continue;
+		/* The name field may use all 16 bytes without a terminator. */
+		memcpy(hub->names[type], hub->reply + 8, HUB_NAME_LEN);
+		dev_info(dev, "sensor %u %s\n", type, hub->names[type]);
+	}
 
 	indio_dev->name = "mt6885-nanohub";
 	indio_dev->info = &mt6885_info;
