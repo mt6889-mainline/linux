@@ -1016,6 +1016,17 @@ static void check_haptics(void)
 	}
 }
 
+/* A slow firmware response must not delay the return to LK. */
+static void sample_hub(void)
+{
+	char *const args[] = { "sensors", NULL };
+
+	if (access("/bin/sensors", X_OK) || fork())
+		return;
+	execve("/bin/sensors", args, env);
+	exit(1);
+}
+
 static void check_input(void)
 {
 	static int fds[8], seen;
@@ -1130,6 +1141,8 @@ int main(void)
 		for (int i = 0; pid > 0 && (!TIMEOUT || i < TIMEOUT * 10); i++) {
 			if (TIMEOUT)
 				check_input();
+			if (TIMEOUT && (i == 85 || i == 270))
+				sample_hub();
 			if (i == 30)
 				report_hardware();
 			if (TIMEOUT && i == 100 && !access("/lib/firmware/aw8697_haptic_235.bin", R_OK))

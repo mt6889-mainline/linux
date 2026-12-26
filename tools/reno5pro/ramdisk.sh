@@ -15,6 +15,9 @@ if [[ $3 == arch-* ]]; then
         echo "$hash  $wave" | sha256sum -c -
         install -Dm644 "$wave" "$r/usr/lib/firmware/aw8697_haptic_235.bin"
     fi
+    if grep -qx CONFIG_MTK_MT6885_NANOHUB=y "$RENO_BUILD/.config"; then
+        install -m755 linux-7.4/tools/reno5pro/sensors.sh "$r/usr/bin/sensors"
+    fi
     install -m755 linux-7.4/tools/reno5pro/transfer.sh "$r/usr/bin/transfer"
 else
     LC_ALL=C python3 linux-7.4/tools/reno5pro/phone-tools.py

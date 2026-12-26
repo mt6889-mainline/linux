@@ -7,7 +7,7 @@ import re
 
 
 def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False,
-               require_audio=False):
+               require_audio=False, require_sensors=False):
     missing = []
 
     def check(label, passed):
@@ -236,6 +236,16 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
               'capture failed' not in after and 'capture route restore failed' not in after)
         check('MT6359 capture power cycle', re.search(
             r'CPH2201 capture vaud18 state enabled[\s\S]*?CPH2201 idle vaud18 state disabled', after))
+    if require_sensors or 'CPH2201 NanoHub ' in log:
+        check('SCP and sensor FIFO', 'LK SCP ready' in log and
+              'NanoHub initialized, sensor FIFO configured' in log)
+        for sensor, count in [('accel', 3), ('anglvel', 3), ('magn', 3), ('illuminance', 1)]:
+            pattern = rf'CPH2201 NanoHub {sensor}((?: -?\d+){{{count}}})$'
+            samples = re.findall(pattern, log, re.MULTILINE)
+            check(f'NanoHub {sensor} samples', len(samples) == 2 and
+                  (sensor != 'illuminance' or all(int(v) >= 0 for v in samples)))
+        check('sensor requests without errors', not found(
+            r'CPH2201 NanoHub (read failed|unavailable)|mt6885-nanohub .* (failed|timeout)'))
     check('Samsung touch registration', 'name Samsung S6SY792' in log)
     check('RTC', found(r'rtc0/date 20\d\d-\d\d-\d\d'))
     check('battery telemetry', all(found(rf'bq28z610-0/{attr} -?\d+')
@@ -267,6 +277,9 @@ if __name__ == '__main__':
                         help='require active DSI scanout and normal brightness controls')
     parser.add_argument('--require-audio', action='store_true',
                         help='require capture DMA and VAUD18 power cycling')
+    parser.add_argument('--require-sensors', action='store_true',
+                        help='require two readings of each NanoHub sensor')
     args = parser.parse_args()
     raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle,
-                                    args.require_arch, args.require_kms, args.require_audio))
+                                    args.require_arch, args.require_kms, args.require_audio,
+                                    args.require_sensors))
