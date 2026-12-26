@@ -3299,7 +3299,7 @@ static const struct proc_ops debug_proc_fops = {
 	.proc_open = debug_open,
 };
 
-static int idletime_set(void *data, u64 val)
+static int __maybe_unused idletime_set(void *data, u64 val)
 {
 	struct drm_crtc *crtc;
 	u64 ret = 0;
@@ -3327,7 +3327,7 @@ static int idletime_set(void *data, u64 val)
 	return 0;
 }
 
-static int idletime_get(void *data, u64 *val)
+static int __maybe_unused idletime_get(void *data, u64 *val)
 {
 	struct drm_crtc *crtc;
 
@@ -3441,7 +3441,7 @@ int disp_met_set(void *data, u64 val)
 	return 0;
 }
 
-static int disp_met_get(void *data, u64 *val)
+static int __maybe_unused disp_met_get(void *data, u64 *val)
 {
 	*val = disp_met_en;
 	return 0;
@@ -3477,7 +3477,7 @@ int disp_met_stop_set(void *data, u64 val)
 	return 0;
 }
 
-static int disp_met_stop_get(void *data, u64 *val)
+static int __maybe_unused disp_met_stop_get(void *data, u64 *val)
 {
 	switch (disp_met_condition) {
 	case 1: //underrun
@@ -3634,7 +3634,7 @@ int disp_lfr_dbg_set(void *data, u64 val)
 	return 0;
 }
 
-static int disp_lfr_dbg_get(void *data, u64 *val)
+static int __maybe_unused disp_lfr_dbg_get(void *data, u64 *val)
 {
 	*val = lfr_dbg;
 	return 0;
@@ -3654,7 +3654,7 @@ int disp_lfr_params_set(void *data, u64 val)
 	return 0;
 }
 
-static int disp_lfr_params_get(void *data, u64 *val)
+static int __maybe_unused disp_lfr_params_get(void *data, u64 *val)
 {
 	*val = lfr_params;
 	return 0;
