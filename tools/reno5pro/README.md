@@ -79,6 +79,12 @@ bash "$T/build.sh" test
 bash "$T/build.sh" shell
 ```
 
+The timed image first checks the RTC and runs the kernel device suspend
+self-test. To also enter suspend-to-idle before USB setup, build with
+`TEST_S2IDLE=1 bash "$T/build.sh" test`. This sets an RTC wake alarm for
+five seconds. The automatic return to fastboot requires a successful wake.
+The shell image skips both sleep tests.
+
 Each build replaces its corresponding image and checksum in `out/`.
 The first build copies Bash, uname and dmesg from the phone's Termux
 installation, with its 64-bit Android linker and shared libraries. Later
@@ -99,7 +105,7 @@ phone binaries and generated images private.
 The OPPO 4.19 tree and Chopin Linux 7.3.3 at `db705ec9e` were used as
 references. The CPH2201 handoff check matched all 30 fixed reservations,
 DRAM ranges and initrd bounds. Linux saw 12 GiB of RAM and brought all
-eight CPUs online. Boot 17 ran Bash, uname and dmesg successfully and
+eight CPUs online. Boot 26 ran Bash, uname and dmesg successfully and
 returned to LK after sending 30 console frames. The original Android boot
 partition was restored and verified against the saved SHA-256 digest.
 
@@ -109,8 +115,13 @@ at `0x784fc000` and `0x784fc870`. Each row occupies 4352 bytes. The screen
 holds its previous frame until a DSI memory write. The refresh driver
 checks the inherited display state and schedules a transfer after VT
 updates, using display mutex 0 at `0x14117000`. It leaves LK's panel,
-clock and compression settings in place. This console does not handle
-arbitrary mmap updates, modesetting, suspend or panel power cycling.
+clock rates and compression settings in place. Simplefb holds the clocks
+for both pipes, including MDP AAL4 and AAL5. The refresh driver holds the
+panel supply, pauses updates during suspend and checks the inherited
+state on resume. The display GCE observes DSI0 frame completion, with a
+polling fallback. See [the display port notes](display-port.md) for the
+DRM handoff plan. Arbitrary mmap updates, modesetting and panel power
+cycling remain unsupported.
 
 The fourth boot visibly replaced the OPPO splash. Framebuffer readback
 matched eight 80 by 80 Tux logos and showed text beneath them. The check
@@ -120,31 +131,40 @@ of `drivers/video/logo/logo_linux_clut224.ppm` is `0x642ef53e`. The font is
 Terminus 16 by 32. The VT displays kernel messages and the initramfs check
 result. Bash input is on USB serial.
 
-## Boot 17 hardware checks
+## Boot 26 hardware checks
 
-The timed image had SHA-256
-`959a07aee8242c387dc0d8fe9c2122005ca4720e19d5fc81cc1fc5678b3df4b0`.
+The timed image with the optional sleep test had SHA-256
+`8bdc3b0a79066fb90eb2dbc9fe1bcc48f7e539bc88e5bdb7eb4c6903feb38a6e`.
 The untimed shell image was verified offline. USB ACM enumerated on the
 Arch host. Interactive USB input remains unverified.
 
-* A tap and both volume keys generated input events. The RTC, battery
-  gauge, USB voltage and thermal sensors returned readings.
-* UFS enumerated three logical units including the 256 GB user unit.
-  These checks do not mount filesystems or test writes.
-* Panfrost reported product 0x9080 with shader mask 0x660067. After
-  runtime suspend, the GPU timestamp advanced and a WRITE_VALUE job
-  wrote the expected pattern into a private buffer. Only the timed
-  image submits this job. Mesa rendering remains untested.
-* All eight cores entered their PSCI power-down states. Linux enabled
-  unused power domain shutdown. The clock driver reads the CPU and CCI
-  dividers set by LK. CPU, GPU and DRAM frequency scaling remain inactive.
-  Keep unused clocks and regulators on while supplies are incomplete.
-* The MT6885 and MT6359 sound card registered playback and capture with
-  238 controls. Speaker output and microphone capture remain untested.
+* The RTC woke the system from suspend-to-idle after 4712 ms on IRQ 236.
+  Both the device sleep test and actual suspend completed before USB
+  gadget setup. The display reported 30 GCE completions for 30 console
+  frames. Touch and both volume keys produced events on boot 20.
+* All eight CPUs entered PSCI power-down. CPUFreq changed the little
+  cluster between 895499 and 1790999 kHz and the big cluster between
+  364999 and 729999 kHz, then restored schedutil. Both policies use
+  dividers at the voltage left by LK. All eight CPU and both GPU sensor
+  zones have passive cooling maps. Thermal trip behavior under sustained
+  load remains untested.
+* Linux disabled unused clocks, power domains and regulators. The timed
+  check repeated the GPU jobs, read the gauge and checked the DRAM,
+  panel and UFS rails after the delayed regulator cleanup. UFS enumerated
+  three logical units, including the 256 GB user unit. This checks device
+  registration only. The test does not mount filesystems or write to UFS.
+* Panfrost reported product 0x9080 with shader mask 0x660067. The test
+  verified runtime suspend, a moving timestamp and WRITE_VALUE jobs at
+  both 350 and 675 MHz. Intermediate 492 and 614 MHz operating points
+  are configured. The rails stay at 750 mV. Mesa remains untested.
+* The MT6885 and MT6359 sound card registered playback and capture.
+  Speaker output and microphone capture remain untested.
 
 LK places the kernel at 0x40080000, which produces a nonfatal alignment
-warning. Charging and system suspend are incomplete. Use this target for
-short, attended tests.
+warning. Deep sleep, voltage scaling across the full CPU and GPU ranges,
+CCI and DRAM scaling, and charger control remain incomplete. The gauge
+and USB voltage readings alone cannot establish charging. Use short,
+attended tests until the thermal and charging paths have been validated.
 
 ## Collect a console after returning to Android
 
@@ -163,3 +183,4 @@ python3 "$T/check-boot.py" --require-input "$snapshot.log"
 
 For the full timed check, tap the screen and press both volume keys after
 hardware detection. Omit `--require-input` to skip missing manual events.
+Use `--require-s2idle` to require the optional RTC wake test.

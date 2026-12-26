@@ -54,8 +54,10 @@ The extended GCE driver lives under drivers/misc/mediatek/cmdq/mailbox.
 
 ## Handoff tests
 
-1. Verify the display GCE with a completion interrupt and a bounded
-   transaction independent of the active pipes. Check its runtime PM.
+1. Boots 26 and 27 verified the display GCE with a completion interrupt
+   and a bounded
+   wait for DSI0 frame completion. All 30 and 29 frames completed,
+   respectively, including updates after suspend-to-idle.
 2. Validate the MT6885 route selectors and both mutex module masks against
    the live path. Keep existing SMI and Panfrost. MML post-processing can
    wait until basic scanout works.
