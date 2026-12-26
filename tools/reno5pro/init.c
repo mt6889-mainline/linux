@@ -750,13 +750,18 @@ out:
 static int check_alarm(void)
 {
 	unsigned long event;
+	char line[96];
 	int fd = open("/dev/rtc0", O_RDONLY | O_NONBLOCK);
 	int ret = -1;
 
 	if (fd < 0)
 		return -1;
-	if (put("/sys/class/rtc/rtc0/wakealarm", "+3"))
+	if (put("/sys/class/rtc/rtc0/wakealarm", "+3")) {
+		snprintf(line, sizeof(line), "CPH2201 RTC wakealarm write failed errno %d\n",
+			 errno);
+		put("/dev/kmsg", line);
 		goto out;
+	}
 	for (int i = 0; i < 50; i++) {
 		msleep(100);
 		if (read(fd, &event, sizeof(event)) == sizeof(event) && (event & RTC_AF)) {
