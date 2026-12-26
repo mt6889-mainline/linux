@@ -961,7 +961,7 @@ static const struct panfrost_compatible mediatek_mt8188_data = {
 static const struct panfrost_compatible mediatek_mt6885_data = {
 	.num_pm_domains = ARRAY_SIZE(mediatek_pm_domains),
 	.pm_domain_names = mediatek_pm_domains,
-	.pm_features = BIT(GPU_PM_RT),
+	.pm_features = BIT(GPU_PM_RT) | BIT(GPU_PM_VOLTAGE_ONLY),
 	.gpu_quirks = BIT(GPU_QUIRK_FORCE_AARCH64_PGTABLE),
 };
 
