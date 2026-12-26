@@ -671,6 +671,23 @@ static void report_power(void)
 	report_class("power_supply", "charge_term_current");
 }
 
+static void report_video_clocks(void)
+{
+	static const unsigned int base[] = { 0x1600f000, 0x1602f000, 0x17000000, 0x17800000 };
+	char path[128], state[32], line[96];
+
+	put("/dev/kmsg", "CPH2201 checking video clocks\n");
+	for (int i = 0; i < 4; i++) {
+		snprintf(path, sizeof(path),
+			 "/sys/bus/platform/drivers/clk-mt6885-vcodec/%x.clock-controller/power/runtime_status",
+			 base[i]);
+		if (read_value(path, state, sizeof(state)))
+			continue;
+		snprintf(line, sizeof(line), "CPH2201 video clock %x %s\n", base[i], state);
+		put("/dev/kmsg", line);
+	}
+}
+
 static void report_hardware(void)
 {
 	report_driver(VENDOR_DISPLAY ? "mtk_cmdq_mbox" : "mtk_cmdq");
@@ -698,6 +715,7 @@ static void report_hardware(void)
 	report_class("leds", "max_brightness");
 	report_class("leds", "brightness");
 	report_driver("clk-mt6885-mfg");
+	report_video_clocks();
 	report_driver("panfrost");
 	check_gpu();
 	report_driver("spmi-mtk");
@@ -886,6 +904,7 @@ int main(void)
 				if (VENDOR_DISPLAY && !TEST_S2IDLE)
 					report_class("backlight", "actual_brightness");
 				check_kms();
+				report_video_clocks();
 				check_gpu();
 				report_rails();
 				report_class("block", "device/model");

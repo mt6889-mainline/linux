@@ -113,7 +113,17 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
     before, marker, after = log.partition('CPH2201 checking post-cleanup devices')
     check('unused regulator shutdown', bool(marker) and 'regulator_ignore_unused' not in log and
           'Not disabling unused regulators' not in log and found(r': disabling$'))
+    if 'CPH2201 checking video clocks' in log:
+        times = re.findall(r'\[\s*(\d+\.\d+)\] (?:clk: Disabling unused clocks|'
+                           r'PM: genpd: Disabling unused power domains|ALSA device list:)', log)
+        check('clock and power cleanup without stalls', len(times) == 3 and
+              0 <= float(times[-1]) - float(times[0]) < 1 and
+              not found(r'(?:bus protection|SRAM power down|power off) failed:'))
     for phase, part in [('initial', before), ('post-cleanup', after)]:
+        if 'CPH2201 checking video clocks' in log:
+            check(f'{phase} codec clock controllers idle', all(
+                f'CPH2201 video clock {base} suspended' in part
+                for base in ('1600f000', '1602f000', '17000000', '17800000')))
         if kms:
             check(f'{phase} active DSI mode', re.search(
                 r'CPH2201 KMS DSI 1080x2400 clock 163530 kHz fb [1-9]\d*$', part, re.MULTILINE))
@@ -142,6 +152,10 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
                              jobs, re.MULTILINE)
             check(f'{phase} GPU {governor} clock', rate is not None and
                   abs(int(rate[1]) - target) <= 1000)
+    if '6_vbuck3 selector' in log:
+        for rail in ('6_vbuck1', '6_vbuck3', 'vsram_proc1', 'vsram_proc2'):
+            check(f'post-cleanup CPU supply {rail}',
+                  re.search(rf'CPH2201 {rail} [1-9]\d* uV enabled$', after, re.MULTILINE))
     for rail, uv in [('vdram1', 600000), ('vdram2', 1800000), ('vmc', 3000000),
                      ('vufs', 1800000), ('vemc_1', 3000000)]:
         check(f'post-cleanup {rail}', f'CPH2201 {rail} {uv} uV enabled' in after)
