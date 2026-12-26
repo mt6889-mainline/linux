@@ -370,7 +370,8 @@ static int ana6705_probe(struct mipi_dsi_device *dsi)
 	struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
 		.max_brightness = 2047,
-		.brightness = 640,
+		/* LK leaves the command-mode panel lit at this level. */
+		.brightness = 1023,
 	};
 	struct device *dev = &dsi->dev;
 	struct ana6705 *p;
