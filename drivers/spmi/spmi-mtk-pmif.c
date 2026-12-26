@@ -34,7 +34,6 @@
 #define PMIF_CHAN_OFFSET 0x5
 #define PMIF_RCS_IRQ_MASK	GENMASK(7, 0)
 
-#define PMIF_MAX_BUSES	2
 #define PMIF_MAX_CLKS	3
 
 #define SPMI_OP_ST_BUSY 1
@@ -70,7 +69,6 @@ struct pmif_bus {
 };
 
 struct pmif {
-	struct pmif_bus bus[PMIF_MAX_BUSES];
 	struct ch_reg	chan;
 	const struct pmif_data *data;
 };
@@ -702,12 +700,22 @@ static void mtk_spmi_irq_remove(struct pmif_bus *pbus)
 	irq_domain_remove(pbus->dom);
 }
 
+static void mtk_spmi_bus_remove(void *data)
+{
+	struct pmif_bus *pbus = data;
+
+	spmi_controller_remove(pbus->ctrl);
+	mtk_spmi_irq_remove(pbus);
+	clk_bulk_disable_unprepare(pbus->nclks, pbus->clks);
+	clk_bulk_put(pbus->nclks, pbus->clks);
+}
+
 static int mtk_spmi_bus_probe(struct platform_device *pdev,
 			      struct device_node *node,
-			      const struct pmif_data *pdata,
-			      struct pmif_bus *pbus)
+			      const struct pmif_data *pdata)
 {
 	struct spmi_controller *ctrl;
+	struct pmif_bus *pbus;
 	int err, idx, bus_id, i;
 
 	if (pdata->num_spmi_buses > 1)
@@ -780,7 +788,7 @@ static int mtk_spmi_bus_probe(struct platform_device *pdev,
 	if (pbus->dom)
 		irq_set_chained_handler_and_data(pbus->irq, mtk_spmi_handle_chained_irq, pbus);
 
-	return 0;
+	return devm_add_action_or_reset(&pdev->dev, mtk_spmi_bus_remove, pbus);
 
 err_remove_irq:
 	mtk_spmi_irq_remove(pbus);
@@ -819,42 +827,23 @@ static int mtk_spmi_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, arb);
 
-	if (!arb->data->num_spmi_buses) {
-		ret = mtk_spmi_bus_probe(pdev, node, arb->data, &arb->bus[cur_bus]);
+	if (!arb->data->num_spmi_buses)
+		return mtk_spmi_bus_probe(pdev, node, arb->data);
+
+	for_each_available_child_of_node_scoped(node, child) {
+		if (!of_node_name_eq(child, "spmi"))
+			continue;
+
+		if (cur_bus >= arb->data->num_spmi_buses)
+			return dev_err_probe(&pdev->dev, -EINVAL, "Too many SPMI buses\n");
+
+		ret = mtk_spmi_bus_probe(pdev, child, arb->data);
 		if (ret)
 			return ret;
-	} else {
-		for_each_available_child_of_node_scoped(node, child) {
-			if (!of_node_name_eq(child, "spmi"))
-				continue;
-
-			ret = mtk_spmi_bus_probe(pdev, child, arb->data,
-						 &arb->bus[cur_bus]);
-			if (ret)
-				return ret;
-			cur_bus++;
-		}
+		cur_bus++;
 	}
 
 	return 0;
-}
-
-static void mtk_spmi_remove(struct platform_device *pdev)
-{
-	struct pmif *arb = platform_get_drvdata(pdev);
-	int i;
-
-	for (i = 0; i < PMIF_MAX_BUSES; i++) {
-		struct pmif_bus *pbus = &arb->bus[i];
-
-		if (!pbus->ctrl)
-			continue;
-
-		mtk_spmi_irq_remove(pbus);
-		spmi_controller_remove(pbus->ctrl);
-		clk_bulk_disable_unprepare(pbus->nclks, pbus->clks);
-		clk_bulk_put(pbus->nclks, pbus->clks);
-	}
 }
 
 static const struct of_device_id mtk_spmi_match_table[] = {
@@ -879,7 +868,6 @@ static struct platform_driver mtk_spmi_driver = {
 		.of_match_table = mtk_spmi_match_table,
 	},
 	.probe		= mtk_spmi_probe,
-	.remove		= mtk_spmi_remove,
 };
 module_platform_driver(mtk_spmi_driver);
 
