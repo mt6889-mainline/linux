@@ -480,6 +480,47 @@ out:
 	}
 }
 
+/* The policy workqueue applies scaling_min_freq changes asynchronously. */
+static int wait_policy_value(const char *attr, const char *expected)
+{
+	char value[32];
+
+	for (int i = 0; i < 50; i++) {
+		if (read_value(attr, value, sizeof(value)))
+			return -1;
+		if (!strcmp(value, expected))
+			return 0;
+		msleep(5);
+	}
+	return -1;
+}
+
+static int check_middle_rate(int cpu)
+{
+	const char *target = cpu ? "547499" : "1343249";
+	char saved[32], line[96];
+	int ret;
+
+	put("/dev/kmsg", "CPH2201 checking intermediate CPU rate\n");
+	if (read_value("scaling_min_freq", saved, sizeof(saved)) ||
+	    put("scaling_min_freq", target))
+		return -1;
+	ret = wait_policy_value("cpuinfo_cur_freq", target);
+	if (!ret) {
+		snprintf(line, sizeof(line), "CPH2201 policy%d intermediate %s kHz\n",
+			 cpu, target);
+		put("/dev/kmsg", line);
+		report_voltage("intermediate", cpu ? "6_vbuck1" : "6_vbuck3");
+	}
+	if (put("scaling_min_freq", saved) ||
+	    wait_policy_value("scaling_min_freq", saved) ||
+	    wait_policy_value("cpuinfo_cur_freq", saved)) {
+		put("/dev/kmsg", "CPH2201 CPUFreq minimum restore failed\n");
+		return -1;
+	}
+	return ret;
+}
+
 static void check_cpufreq(int cpu)
 {
 	char path[96], governor[32], low[32], high[32], line[192], transitions[32];
@@ -498,7 +539,8 @@ static void check_cpufreq(int cpu)
 			 read_value("cpuinfo_cur_freq", low, sizeof(low));
 		if (!failed && !cpu)
 			report_voltage("powersave", "6_vbuck3");
-		failed = failed || put("scaling_governor", "performance") ||
+		failed = failed || check_middle_rate(cpu) ||
+			 put("scaling_governor", "performance") ||
 			 read_value("cpuinfo_cur_freq", high, sizeof(high));
 		if (!failed && !cpu)
 			report_voltage("performance", "6_vbuck3");

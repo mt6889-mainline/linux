@@ -88,6 +88,11 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check(f'CPU{cpu} cluster clock transitions', match is not None and
               0 < int(match[1]) < int(match[2]) and int(match[3]) >= 2)
         check(f'CPU{cpu} cluster cooling device', f'/type cpufreq-cpu{cpu}' in log)
+    if 'CPH2201 checking intermediate CPU rate' in log:
+        for cpu, khz, rail, uv in [(0, 1343249, '6_vbuck3', 812500), (4, 547499, '6_vbuck1', 650000)]:
+            check(f'CPU{cpu} intermediate operating point',
+                  f'CPH2201 policy{cpu} intermediate {khz} kHz' in log and
+                  f'CPH2201 intermediate {rail} selector {uv} uV' in log)
     if '6_vbuck3 selector' in log or 'vsram_proc2 1031250' in log:
         check('little CPU supply scaling', all(
             f'CPH2201 {gov} 6_vbuck3 selector {uv} uV' in log
