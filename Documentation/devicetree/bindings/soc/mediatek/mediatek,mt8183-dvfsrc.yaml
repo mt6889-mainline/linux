@@ -32,8 +32,35 @@ properties:
           - const: mediatek,mt8195-dvfsrc
 
   reg:
-    maxItems: 1
-    description: DVFSRC common register address and length.
+    minItems: 1
+    items:
+      - description: DVFSRC common registers
+      - description: Non-always-on DDR PHY status registers for channel A
+      - description: Always-on DDR PHY PLL registers for channel A
+
+  reg-names:
+    items:
+      - const: dvfsrc
+      - const: ddrphy-nao
+      - const: ddrphy-ao
+
+  mediatek,spm:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: System power manager containing the VCORE command slots.
+
+  mediatek,vcore-bin:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 7
+    description: Three-bit VCORE voltage bin supplied by boot firmware.
+
+  mediatek,dram-rates:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    minItems: 7
+    maxItems: 7
+    description: DRAM rates trained by boot firmware, in descending MT/s.
+
+  vcore-supply:
+    description: Shared core supply sequenced by the system power manager.
 
   clocks:
     items:
@@ -50,6 +77,30 @@ properties:
 required:
   - compatible
   - reg
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: mediatek,mt6885-dvfsrc
+    then:
+      properties:
+        reg:
+          oneOf:
+            - maxItems: 1
+            - minItems: 3
+      dependencies:
+        mediatek,dram-rates: [reg-names, "mediatek,vcore-bin", "mediatek,spm", vcore-supply]
+    else:
+      properties:
+        reg:
+          maxItems: 1
+        reg-names: false
+        mediatek,spm: false
+        mediatek,vcore-bin: false
+        mediatek,dram-rates: false
+        vcore-supply: false
 
 additionalProperties: false
 

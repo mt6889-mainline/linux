@@ -369,6 +369,10 @@
 	domain-supply = <&mt6315_7_vbuck1>;
 };
 
+&dvfsrc {
+	vcore-supply = <&mt6359_vgpu11_buck_reg>;
+};
+
 /* Firmware owns the core and memory supplies on this board. */
 &mt6359_vgpu11_buck_reg {
 	regulator-always-on;

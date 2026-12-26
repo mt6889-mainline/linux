@@ -41,6 +41,10 @@ namespace.default.isolated = false
 namespace.default.search.paths = /system/lib64
 END
 fi
+if [[ ${TEST_DEEP:-0} == 1 && ( $1 == 0 || ${TEST_S2IDLE:-0} != 0 || $3 != arch-*-test ) ]]; then
+    echo 'Use TEST_DEEP=1 alone on a timed v2 build' >&2
+    exit 2
+fi
 compile=(clang/bin/clang --target=aarch64-linux-gnu -fuse-ld=lld -Os -static -nostdlib -nostdinc
     -fno-stack-protector -fno-asynchronous-unwind-tables -ffreestanding -Wall
     -isystem linux-7.4/tools/include/nolibc -isystem "$RENO_BUILD/usr/include")
@@ -59,7 +63,7 @@ fi
 "${compile[@]}" \
     -DVENDOR_DISPLAY=$([[ $3 == arch-v2-test || $3 == arch-video-test || $3 == arch-radios-test ]] && echo 1 || echo 0) \
     -DTEST_AUDIO="${TEST_AUDIO:-0}" -DTIMEOUT="$1" -DTEST_S2IDLE="${TEST_S2IDLE:-0}" \
-    -o "$r/init" linux-7.4/tools/reno5pro/init.c
+    -DTEST_DEEP="${TEST_DEEP:-0}" -o "$r/init" linux-7.4/tools/reno5pro/init.c
 (
     cd "$r"
     find . -print0 | sort -z | cpio --quiet --null -o --format=newc --owner=0:0 | gzip -n -9

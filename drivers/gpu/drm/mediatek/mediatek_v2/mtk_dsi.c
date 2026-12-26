@@ -2869,37 +2869,29 @@ static void mtk_dsi_disable_vfp_early_stop(struct mtk_dsi *dsi, struct cmdq_pkt 
 
 /***********************Msync 2.0 function end************************/
 /*
- * chopin: on GNU/Linux a refresh change arrives as a standard CRTC mode, not
- * through the MTK CRTC_PROP_DISP_MODE_IDX property that Android's display HAL
- * writes.  The stack keys the whole dynamic-frame-rate path off that property,
- * so without this the panel driver's ext params - and with them
- * ctx->dynamic_fps and the per-refresh DDIC register (page 0x25 reg 0x18) -
- * stay at whatever they were, and switching refresh gives a torn picture.
- *
- * Derive the mode index from the connector's current mode and hand it to the
- * panel driver, so it re-selects its per-rate parameter set.  This is the fix
- * the MT6895 port uses, and it needs to happen for both paths through
- * mtk_output_dsi_enable() - including the one that adopts the state LK left,
- * which is the path a normal boot actually takes.
+ * Native KMS clients select a CRTC mode without writing DISP_MODE_IDX.
+ * Use the same connector index for the PHY parameters and for the panel's
+ * post-reset refresh command. Leave the private property alone so a full
+ * modeset cannot also trigger the live timing-change path in atomic_begin.
  */
-static void chopin_sync_panel_ext_params(struct mtk_dsi *dsi,
-					 struct drm_crtc *crtc)
+static int mtk_dsi_sync_panel_ext_params(struct mtk_dsi *dsi, struct drm_crtc *crtc)
 {
 	struct drm_display_mode *m;
 	int idx = 0;
 
 	if (dsi->doze_enabled || !dsi->ext || !dsi->ext->funcs ||
 	    !dsi->ext->funcs->ext_param_set || !crtc || !crtc->state)
-		return;
+		return -ENOENT;
 
 	list_for_each_entry(m, &dsi->conn.modes, head) {
 		if (drm_mode_equal(m, &crtc->state->mode)) {
-			dsi->ext->funcs->ext_param_set(dsi->panel, &dsi->conn,
-						      idx);
-			return;
+			if (dsi->ext->funcs->ext_param_set(dsi->panel, &dsi->conn, idx))
+				return -EINVAL;
+			return idx;
 		}
 		idx++;
 	}
+	return -ENOENT;
 }
 
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
@@ -2926,7 +2918,9 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 	 * skips everything after it, including the ext-param sync the rest of
 	 * the dynamic-frame-rate path hangs off.
 	 */
-	chopin_sync_panel_ext_params(dsi, crtc);
+	ret = mtk_dsi_sync_panel_ext_params(dsi, crtc);
+	if (!mode_id && ret > 0 && mtk_dsi_is_cmd_mode(&dsi->ddp_comp))
+		mode_id = ret;
 
 	if (dsi->output_en) {
 		/* Probe masks LK interrupts. The adopted link never runs the
@@ -2979,7 +2973,6 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 
 	if (dsi->panel) {
 		DDP_PROFILE("%s panel init start", __func__);
-		chopin_sync_panel_ext_params(dsi, crtc);
 		if (!dsi->doze_enabled || force_lcm_update)
 			drm_panel_prepare(dsi->panel);
 
@@ -3014,8 +3007,11 @@ static void mtk_output_dsi_enable(struct mtk_dsi *dsi,
 				dsi->ext->funcs->mode_switch) {
 				DDPMSG("%s do lcm mode_switch to %u",
 					__func__, mode_id);
-				dsi->ext->funcs->mode_switch(dsi->panel, &dsi->conn, 0,
-					mode_id, AFTER_DSI_POWERON);
+				ret = dsi->ext->funcs->mode_switch(dsi->panel, &dsi->conn,
+								  0, mode_id, AFTER_DSI_POWERON);
+				if (ret < 0)
+					dev_err(dsi->dev, "panel mode %u failed: %d\n",
+						mode_id, ret);
 			}
 		}
 
@@ -3325,6 +3321,8 @@ static void mtk_dsi_encoder_mode_set(struct drm_encoder *encoder,
 {
 	struct mtk_dsi *dsi = encoder_to_dsi(encoder);
 
+	/* The CRTC prepares the DSI PLL before the encoder enable callback. */
+	mtk_dsi_sync_panel_ext_params(dsi, encoder->crtc);
 	mtk_dsi_mode_set(dsi, adjusted);
 	if (dsi->slave_dsi)
 		mtk_dsi_mode_set(dsi->slave_dsi, adjusted);

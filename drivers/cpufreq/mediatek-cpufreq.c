@@ -15,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mtk-cpu-dvfs.h>
 
 struct mtk_cpufreq_platform_data {
 	int min_volt_shift;
@@ -23,6 +24,7 @@ struct mtk_cpufreq_platform_data {
 	int sram_min_volt;
 	int sram_max_volt;
 	bool ccifreq_supported;
+	bool shared_vtrack;
 };
 
 /*
@@ -75,25 +77,23 @@ static struct mtk_cpu_dvfs_info *mtk_cpu_dvfs_info_lookup(int cpu)
 	return NULL;
 }
 
-static int mtk_cpufreq_voltage_tracking(struct mtk_cpu_dvfs_info *info,
-					int new_vproc)
+static int mtk_cpufreq_voltage_tracking(struct device *dev,
+					const struct mtk_cpufreq_platform_data *soc_data,
+					struct regulator *proc_reg, struct regulator *sram_reg,
+					int new_vproc, int retry)
 {
-	const struct mtk_cpufreq_platform_data *soc_data = info->soc_data;
-	struct regulator *proc_reg = info->proc_reg;
-	struct regulator *sram_reg = info->sram_reg;
 	int pre_vproc, pre_vsram, new_vsram, vsram, vproc, ret;
-	int retry = info->vtrack_max;
 
 	pre_vproc = regulator_get_voltage(proc_reg);
 	if (pre_vproc < 0) {
-		dev_err(info->cpu_dev,
+		dev_err(dev,
 			"invalid Vproc value: %d\n", pre_vproc);
 		return pre_vproc;
 	}
 
 	pre_vsram = regulator_get_voltage(sram_reg);
 	if (pre_vsram < 0) {
-		dev_err(info->cpu_dev, "invalid Vsram value: %d\n", pre_vsram);
+		dev_err(dev, "invalid Vsram value: %d\n", pre_vsram);
 		return pre_vsram;
 	}
 
@@ -150,7 +150,7 @@ static int mtk_cpufreq_voltage_tracking(struct mtk_cpu_dvfs_info *info,
 		pre_vsram = vsram;
 
 		if (--retry < 0) {
-			dev_err(info->cpu_dev,
+			dev_err(dev,
 				"over loop count, failed to set voltage\n");
 			return -EINVAL;
 		}
@@ -159,13 +159,68 @@ static int mtk_cpufreq_voltage_tracking(struct mtk_cpu_dvfs_info *info,
 	return 0;
 }
 
+static const struct mtk_cpufreq_platform_data mt6885_platform_data = {
+	.min_volt_shift = 100000,
+	.max_volt_shift = 250000,
+	.proc_max_volt = 1000000,
+	.sram_min_volt = 850000,
+	.sram_max_volt = 1118750,
+	.ccifreq_supported = true,
+	.shared_vtrack = true,
+};
+
+/*
+ * The A55s and CCI vote independently on the same VPROC2/VSRAM2 pair.
+ * The regulator core combines votes on each rail separately. Serialize a
+ * complete staircase so the other consumer cannot change the effective
+ * voltage between the VPROC and VSRAM steps. Check the resulting pair,
+ * allowing the other consumer to hold both rails above our request.
+ */
+int mt6885_dvfs_set_voltage(struct device *dev, struct regulator *proc,
+			    struct regulator *sram, int uv)
+{
+	const struct mtk_cpufreq_platform_data *data = &mt6885_platform_data;
+	static DEFINE_MUTEX(vtrack_lock);
+	int vproc, vsram, ret;
+
+	if (!sram || uv < data->sram_min_volt - data->max_volt_shift ||
+	    uv > data->proc_max_volt)
+		return -EINVAL;
+
+	guard(mutex)(&vtrack_lock);
+	/* At most 400 mV in steps of 150 mV, plus an initial SRAM correction. */
+	ret = mtk_cpufreq_voltage_tracking(dev, data, proc, sram, uv, 4);
+	if (ret)
+		return ret;
+
+	vproc = regulator_get_voltage(proc);
+	if (vproc < 0)
+		return vproc;
+	vsram = regulator_get_voltage(sram);
+	if (vsram < 0)
+		return vsram;
+	if (vproc < uv || vproc > data->proc_max_volt ||
+	    vsram < max(data->sram_min_volt, vproc + data->min_volt_shift) ||
+	    vsram > min(data->sram_max_volt, vproc + data->max_volt_shift)) {
+		dev_err(dev, "invalid rail pair %d/%d uV for %d uV\n", vproc, vsram, uv);
+		return -EIO;
+	}
+	return 0;
+}
+EXPORT_SYMBOL_GPL(mt6885_dvfs_set_voltage);
+
 static int mtk_cpufreq_set_voltage(struct mtk_cpu_dvfs_info *info, int vproc)
 {
 	const struct mtk_cpufreq_platform_data *soc_data = info->soc_data;
 	int ret;
 
-	if (info->need_voltage_tracking)
-		ret = mtk_cpufreq_voltage_tracking(info, vproc);
+	if (soc_data->shared_vtrack)
+		ret = mt6885_dvfs_set_voltage(info->cpu_dev, info->proc_reg,
+					      info->sram_reg, vproc);
+	else if (info->need_voltage_tracking)
+		ret = mtk_cpufreq_voltage_tracking(info->cpu_dev, soc_data,
+						   info->proc_reg, info->sram_reg,
+						   vproc, info->vtrack_max);
 	else
 		ret = regulator_set_voltage(info->proc_reg, vproc,
 					    soc_data->proc_max_volt);
@@ -208,6 +263,9 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 	struct dev_pm_opp *opp;
 	long freq_hz, pre_freq_hz;
 	int vproc, pre_vproc, inter_vproc, target_vproc, ret;
+
+	if (info->soc_data->shared_vtrack && (!armpll || clk_is_match(armpll, info->inter_clk)))
+		return -EIO;
 
 	inter_vproc = info->intermediate_voltage;
 
@@ -271,10 +329,16 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 	}
 
 	/* Set the original PLL to target rate. */
-	ret = clk_set_rate(armpll, freq_hz);
+	if (info->soc_data->shared_vtrack)
+		ret = mt6885_dvfs_set_rate(armpll, freq_hz);
+	else
+		ret = clk_set_rate(armpll, freq_hz);
 	if (ret) {
 		dev_err(cpu_dev,
 			"cpu%d: failed to scale cpu clock rate!\n", policy->cpu);
+		if (info->soc_data->shared_vtrack &&
+		    mt6885_dvfs_set_rate(armpll, pre_freq_hz))
+			goto out;
 		clk_set_parent(cpu_clk, armpll);
 		mtk_cpufreq_set_voltage(info, pre_vproc);
 		goto out;
@@ -298,7 +362,12 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 		if (ret) {
 			dev_err(cpu_dev,
 				"cpu%d: failed to scale down voltage!\n", policy->cpu);
-			clk_set_parent(cpu_clk, info->inter_clk);
+			/* A failed down-step can leave only part of the old voltage. */
+			if (info->soc_data->shared_vtrack &&
+			    mtk_cpufreq_set_voltage(info, pre_vproc))
+				goto out;
+			if (clk_set_parent(cpu_clk, info->inter_clk))
+				goto out;
 			clk_set_rate(armpll, pre_freq_hz);
 			clk_set_parent(cpu_clk, armpll);
 			goto out;
@@ -481,6 +550,15 @@ static int mtk_cpu_dvfs_info_init(struct mtk_cpu_dvfs_info *info, int cpu)
 		if (info->vproc_on_boot < 0) {
 			ret = dev_err_probe(info->cpu_dev, info->vproc_on_boot,
 					    "invalid Vproc value\n");
+			goto out_disable_inter_clock;
+		}
+	}
+
+	/* Establish our own votes before the CCI driver can drop its rails. */
+	if (info->soc_data->shared_vtrack) {
+		ret = mtk_cpufreq_set_voltage(info, info->vproc_on_boot);
+		if (ret) {
+			dev_err_probe(cpu_dev, ret, "cpu%d: unsafe boot voltage pair\n", cpu);
 			goto out_disable_inter_clock;
 		}
 	}
@@ -749,6 +827,7 @@ static const struct mtk_cpufreq_platform_data mt8516_platform_data = {
 static const struct of_device_id mtk_cpufreq_machines[] __initconst __maybe_unused = {
 	{ .compatible = "mediatek,mt2701", .data = &mt2701_platform_data },
 	{ .compatible = "mediatek,mt2712", .data = &mt2701_platform_data },
+	{ .compatible = "mediatek,mt6885", .data = &mt6885_platform_data },
 	{ .compatible = "mediatek,mt7622", .data = &mt7622_platform_data },
 	{ .compatible = "mediatek,mt7623", .data = &mt7623_platform_data },
 	{ .compatible = "mediatek,mt7988a", .data = &mt7988_platform_data },

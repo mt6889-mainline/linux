@@ -203,11 +203,30 @@ int main(void) {
         assert(cal && len == 88 && !memcmp(cal, fuses + 117 * 4, 16));
         assert(!memcmp(cal + 16, fuses + 191 * 4, 72));
     }
+    int dvfsrc = fdt_path_offset(lk, "/soc/system-controller@10012000");
+    int dramc = fdt_node_offset_by_compatible(orig, -1, "mediatek,mt6885-dramc");
+    assert(dvfsrc >= 0 && dramc >= 0);
+    const fdt32_t *bin = fdt_getprop(lk, dvfsrc, "mediatek,vcore-bin", &len);
+    assert(bin && len == 4 && fdt32_to_cpu(*bin) == (get_unaligned_le32(fuses + 135 * 4) & 7));
+    const void *rates = fdt_getprop(orig, dramc, "freq_step", &len);
+    assert(rates && len == 28);
+    const void *trained = fdt_getprop(lk, dvfsrc, "mediatek,dram-rates", &len);
+    assert(trained && len == 28 && !memcmp(trained, rates, len));
+    puts("Verified the VCORE bin and seven DRAM rates against LK.");
+    memcpy(lk, orig, n);
+    assert(!fdt_nop_property(lk, dramc, "freq_step"));
+    reno5pro_fixup_fdt(lk);
+    dvfsrc = fdt_path_offset(lk, "/soc/system-controller@10012000");
+    assert(dvfsrc >= 0 && !fdt_getprop(lk, dvfsrc, "mediatek,dram-rates", NULL));
+    assert(!fdt_getprop(lk, dvfsrc, "mediatek,vcore-bin", NULL));
     /* An unknown panel must leave DSI alone. */
     memcpy(lk, orig, n);
     assert(!fdt_nop_property(lk, fdt_path_offset(lk, "/chosen"), "atag,videolfb"));
     assert(!fdt_nop_property(lk, fdt_path_offset(lk, "/chosen"), "atag,devinfo"));
     reno5pro_fixup_fdt(lk);
+    dvfsrc = fdt_path_offset(lk, "/soc/system-controller@10012000");
+    assert(dvfsrc >= 0 && !fdt_getprop(lk, dvfsrc, "mediatek,dram-rates", NULL));
+    assert(!fdt_getprop(lk, dvfsrc, "mediatek,vcore-bin", NULL));
     int tc = fdt_node_offset_by_compatible(lk, -1, "mediatek,mt6893-lvts-ap");
     assert(!strcmp(fdt_getprop(lk, tc, "status", NULL), "disabled"));
     dsi = fdt_path_offset(lk, path);

@@ -786,8 +786,9 @@ static long sleep_ms(void)
 	return (boot.tv_sec - mono.tv_sec) * 1000 + (boot.tv_nsec - mono.tv_nsec) / 1000000;
 }
 
-static void check_s2idle(void)
+static void check_rtc_sleep(bool deep)
 {
+	const char *mode = deep ? "deep" : "s2idle";
 	char line[128], model[64], irq[32] = "unknown";
 	unsigned long event;
 	long before, after;
@@ -802,23 +803,54 @@ static void check_s2idle(void)
 	before = sleep_ms();
 	if (before < 0 || put("/sys/class/rtc/rtc0/wakealarm", "+5"))
 		goto out;
-	ret = put("/sys/power/state", "freeze");
+	ret = put("/sys/power/state", deep ? "mem" : "freeze");
 	after = sleep_ms();
 	read_value("/sys/power/pm_wakeup_irq", irq, sizeof(irq));
 	msleep(100);
 	if (ret || after - before < 3000 ||
 	    read(fd, &event, sizeof(event)) != sizeof(event) || !(event & RTC_AF)) {
 		put("/sys/class/rtc/rtc0/wakealarm", "0");
-		snprintf(line, sizeof(line), "CPH2201 s2idle wake check failed after %ld ms IRQ %s\n",
-			 after - before, irq);
+		snprintf(line, sizeof(line), "CPH2201 %s wake check failed after %ld ms IRQ %s\n",
+			 mode, after - before, irq);
 		put("/dev/kmsg", line);
 	} else {
-		snprintf(line, sizeof(line), "CPH2201 s2idle RTC wake after %ld ms IRQ %s\n",
-			 after - before, irq);
+		snprintf(line, sizeof(line), "CPH2201 %s RTC wake after %ld ms IRQ %s\n",
+			 mode, after - before, irq);
 		put("/dev/kmsg", line);
 	}
 out:
 	close(fd);
+}
+
+/* Exercise secondary CPU hotplug and syscore before entering firmware. */
+static void check_deep(void)
+{
+	char buf[64];
+	int ret;
+
+	if (put("/sys/power/mem_sleep", "deep"))
+		goto fail;
+	if (read_value("/sys/power/mem_sleep", buf, sizeof(buf)) || !strstr(buf, "[deep]") ||
+	    put("/sys/power/pm_test", "core"))
+		goto restore;
+	ret = put("/sys/power/state", "mem");
+	if (put("/sys/power/pm_test", "none") || ret ||
+	    read_value("/sys/devices/system/cpu/online", buf, sizeof(buf)) || strcmp(buf, "0-7"))
+		goto restore;
+	put("/dev/kmsg", "CPH2201 deep core test returned CPUs 0-7\n");
+	put("/dev/tty1", "Core test complete. RTC sleep in 2 seconds.\n");
+	msleep(2000);
+	check_rtc_sleep(true);
+	if (!put("/sys/power/mem_sleep", "s2idle") &&
+	    !read_value("/sys/devices/system/cpu/online", buf, sizeof(buf)) && !strcmp(buf, "0-7")) {
+		put("/dev/kmsg", "CPH2201 restored s2idle CPUs 0-7\n");
+		return;
+	}
+	goto fail;
+restore:
+	put("/sys/power/mem_sleep", "s2idle");
+fail:
+	put("/dev/kmsg", "CPH2201 deep suspend test failed\n");
 }
 
 static void check_sleep(void)
@@ -835,7 +867,11 @@ static void check_sleep(void)
 		return;
 	}
 	put("/dev/kmsg", "CPH2201 RTC alarm interrupt received\n");
-	if (VENDOR_DISPLAY && !TEST_S2IDLE) {
+	if (TEST_DEEP) {
+		check_deep();
+		return;
+	}
+	if (VENDOR_DISPLAY && !(TEST_S2IDLE || TEST_DEEP)) {
 		put("/dev/kmsg", "CPH2201 continuous display test\n");
 		return;
 	}
@@ -853,7 +889,7 @@ static void check_sleep(void)
 			put("/dev/tty1", "First wake complete. RTC sleep in 2 seconds.\n");
 			msleep(2000);
 		}
-		check_s2idle();
+		check_rtc_sleep(false);
 	}
 }
 
@@ -923,7 +959,7 @@ static void report_hardware(void)
 {
 	report_driver(VENDOR_DISPLAY ? "mtk_cmdq_mbox" : "mtk_cmdq");
 	report_class("backlight", "brightness");
-	if (TIMEOUT && VENDOR_DISPLAY && !TEST_S2IDLE) {
+	if (TIMEOUT && VENDOR_DISPLAY && !(TEST_S2IDLE || TEST_DEEP)) {
 		report_class("backlight", "actual_brightness");
 	} else if (TIMEOUT) {
 		const char *path = "/sys/class/backlight/ana6705/brightness";
@@ -1144,11 +1180,11 @@ int main(void)
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
 	if (TIMEOUT) {
-		if (VENDOR_DISPLAY && TEST_S2IDLE)
+		if (VENDOR_DISPLAY && (TEST_S2IDLE || TEST_DEEP))
 			put("/dev/tty1",
 			    "Suspend test | Two screen blanks, then a brightness test.\n");
 		check_sleep();
-		if (VENDOR_DISPLAY && TEST_S2IDLE) {
+		if (VENDOR_DISPLAY && (TEST_S2IDLE || TEST_DEEP)) {
 			put("/dev/tty1", "Arch Linux ARM | Display wake test complete\n");
 			check_kms();
 		}
@@ -1188,14 +1224,14 @@ int main(void)
 				check_haptics();
 			if (TIMEOUT && i == 310) {
 				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
-				if (VENDOR_DISPLAY && !TEST_S2IDLE)
+				if (VENDOR_DISPLAY && !(TEST_S2IDLE || TEST_DEEP))
 					report_class("backlight", "actual_brightness");
 				check_kms();
 				if (VENDOR_DISPLAY)
 					put("/dev/kmsg", "CPH2201 testing three video PM cycles\n");
 				for (int n = 0; n < (VENDOR_DISPLAY ? 3 : 1); n++)
 					report_video_power(true);
-				if (VENDOR_DISPLAY && !TEST_S2IDLE) {
+				if (VENDOR_DISPLAY && !(TEST_S2IDLE || TEST_DEEP)) {
 					put("/dev/kmsg",
 					    "CPH2201 checking display after video PM\n");
 					check_kms();
