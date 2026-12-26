@@ -25,6 +25,8 @@
 #include <media/mediatek/mtk-vcu.h>
 #include <uapi/linux/mtk-vcu.h>
 
+#include "mtk-vcu-test.h"
+
 #define VCU_INIT		0
 #define VCU_DEC_COMMON		1
 #define VCU_DEC_H264		2
@@ -487,6 +489,8 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 	chan->h264 = h264;
 	chan->dispatched = false;
 	pr_info("%s formats %u H264 %d\n", encoder ? "encoder" : "decoder", i, h264);
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && vcu.channels[!encoder].count)
+		schedule_work(&mtk_vcu_test_work);
 	return 0;
 }
 
