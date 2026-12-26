@@ -559,6 +559,7 @@ static int32_t _send_wmt_get_cal_data_cmd(
 	ret = btmtk_wmt_cmd(bdev, buffer, pkt_len);
 
 	if (ret <= 0) {
+		cif_dev->event_intercept = FALSE;
 		BTMTK_ERR("unable to get calibration event in time, start dump and reset!");
 		bt_trigger_reset();
 		up(&cif_dev->internal_cmd_sem);
@@ -976,7 +977,7 @@ int32_t btmtk_intcmd_query_thermal(void)
 	down(&cif_dev->internal_cmd_sem);
 	cif_dev->event_intercept = TRUE;
 
-	p_inter_cmd->waiting_event = 0xE4;
+	p_inter_cmd->waiting_event = HCI_EVT_COMPLETE_EVT;
 	p_inter_cmd->pending_cmd_opcode = 0xFD91;
 	p_inter_cmd->wmt_opcode = WMT_OPCODE_RF_CAL;
 	p_inter_cmd->result = WMT_EVT_INVALID;
@@ -984,6 +985,7 @@ int32_t btmtk_intcmd_query_thermal(void)
 	ret = btmtk_wmt_cmd(g_sbdev, cmd, sizeof(cmd));
 
 	if (ret <= 0) {
+		cif_dev->event_intercept = FALSE;
 		BTMTK_ERR("unable to send thermal cmd");
 		up(&cif_dev->internal_cmd_sem);
 		return -1;
@@ -1059,7 +1061,7 @@ int32_t btmtk_intcmd_wmt_utc_sync(void)
 {
 	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
 	struct bt_internal_cmd *p_inter_cmd = &cif_dev->internal_cmd;
-	uint8_t cmd[] =  {0x01, 0x6F, 0xFC, 0x01, 0x0C,
+	uint8_t cmd[] =  {0x01, 0x6F, 0xFC, 0x00, WMT_PKT_DIR_HOST_TO_CHIP,
 			  0xF0, 0x09, 0x00, 0x02,
 			  0x00, 0x00, 0x00, 0x00,	/* UTC time second unit */
 			  0x00, 0x00, 0x00, 0x00};	/* UTC time microsecond unit*/
@@ -1071,6 +1073,7 @@ int32_t btmtk_intcmd_wmt_utc_sync(void)
 	down(&cif_dev->internal_cmd_sem);
 	cif_dev->event_intercept = TRUE;
 
+	cmd[3] = sizeof(cmd) - HCI_CMD_HDR_LEN;
 	connsys_log_get_utc_time(&sec, &usec);
 	memcpy(cmd + 9, &sec, sizeof(uint32_t));
 	memcpy(cmd + 9 + sizeof(uint32_t), &usec, sizeof(uint32_t));

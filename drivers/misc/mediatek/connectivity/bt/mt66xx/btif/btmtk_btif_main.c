@@ -877,6 +877,8 @@ static int32_t _check_wmt_evt_over_hci(
 		break;
 
 	case WMT_OPCODE_RF_CAL:
+		if (param_len != sizeof(p_wmt_evt->params.u.rf_cal_evt))
+			goto check_error;
 		sub_opcode = p_wmt_evt->params.u.rf_cal_evt.subop;
 
 		if (sub_opcode != 0x03) {
@@ -885,11 +887,6 @@ static int32_t _check_wmt_evt_over_hci(
 			break;
 		}
 
-		if (param_len != sizeof(p_wmt_evt->params.u.rf_cal_evt)) {
-			BTMTK_ERR("unexpected event param len %d for WMT OpCode 0x%x!",
-				      param_len, opcode);
-			break;
-		}
 		status = p_wmt_evt->params.u.rf_cal_evt.status;
 		break;
 	case WMT_OPCODE_0XF0:
@@ -927,33 +924,26 @@ static int btmtk_dispatch_event(struct sk_buff *skb)
 {
 	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
 	struct bt_internal_cmd *p_inter_cmd = &cif_dev->internal_cmd;
-	uint8_t event_code = skb->data[0];
+	u8 event_code = skb->data[0];
 
-	BTMTK_DBG("%s: event code=[0x%02x], length = %d", __func__, event_code, skb->len);
-
-	if (event_code == 0xE4) {
-		/* WMT event */
-		p_inter_cmd->result = _check_wmt_evt_over_hci(skb->data,
-					      skb->len,
-					      p_inter_cmd->wmt_opcode,
-					      &p_inter_cmd->wmt_event_params);
-
-		//p_inter_cmd->result = (ret == WMT_EVT_SUCCESS) ? 1: 0;
-	} else if(event_code == 0x0E && skb->len == 10 &&
-		  skb->data[3] == 0x91 && skb->data[4] == 0xFD) {
-		/* Sepcial case for thermal event, currently FW thermal event
-		 * is not a typical WMT event, we have to do it separately
-		 */
-		if (skb->len > sizeof(p_inter_cmd->wmt_event_params.u))
-			return WMT_EVT_INVALID;
+	/* Leave unrelated HCI commands and events for the Bluetooth core. */
+	if (event_code != p_inter_cmd->waiting_event)
+		return WMT_EVT_SKIP;
+	if (event_code == 0xe4) {
+		if (skb->len < HCI_EVT_HDR_LEN + WMT_EVT_HDR_LEN ||
+		    skb->data[3] != p_inter_cmd->wmt_opcode)
+			return WMT_EVT_SKIP;
+		p_inter_cmd->result = _check_wmt_evt_over_hci(skb->data, skb->len,
+							     p_inter_cmd->wmt_opcode,
+							     &p_inter_cmd->wmt_event_params);
+	} else if (event_code == HCI_EVT_COMPLETE_EVT && skb->len == 10 &&
+		   get_unaligned_le16(skb->data + 3) == p_inter_cmd->pending_cmd_opcode) {
+		/* The thermal read returns a normal command complete event. */
 		memcpy(&p_inter_cmd->wmt_event_params.u, skb->data, skb->len);
-		p_inter_cmd->result = WMT_EVT_SUCCESS;
+		p_inter_cmd->result = skb->data[5] ? WMT_EVT_FAIL : WMT_EVT_SUCCESS;
 	} else {
-		/* Not WMT event */
-		p_inter_cmd->result = WMT_EVT_SKIP;
+		return WMT_EVT_SKIP;
 	}
-
-	//return (p_inter_cmd->result == 1) ? 0 : -1;
 	return p_inter_cmd->result;
 }
 
@@ -1100,6 +1090,9 @@ int btmtk_wmt_cmd(struct btmtk_dev *bdev, const u8 *cmd, unsigned int cmd_len)
 	int ret;
 
 	/* The caller holds internal_cmd_sem and supplies a complete H:4 frame. */
+	if (cmd_len < HCI_CMD_HDR_LEN || cmd[0] != HCI_COMMAND_PKT ||
+	    cmd[3] != cmd_len - HCI_CMD_HDR_LEN)
+		return -EINVAL;
 	reinit_completion(&bdev->wmt_done);
 	smp_store_release(&bdev->wmt_pending, true);
 	ret = btmtk_send_data(bdev->hdev, cmd, cmd_len);
@@ -1185,6 +1178,7 @@ static int btmtk_btif_event_filter(struct btmtk_dev *bdev, struct sk_buff *skb)
 
 	if (smp_load_acquire(&bdev->wmt_pending) &&
 	    btmtk_dispatch_event(skb) != WMT_EVT_SKIP) {
+		WRITE_ONCE(bdev->wmt_pending, false);
 		complete(&bdev->wmt_done);
 		return 1;
 	}
