@@ -11,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mtk-cpu-dvfs.h>
 
 struct mtk_ccifreq_platform_data {
 	int min_volt_shift;
@@ -18,6 +19,7 @@ struct mtk_ccifreq_platform_data {
 	int proc_max_volt;
 	int sram_min_volt;
 	int sram_max_volt;
+	bool shared_vtrack;
 };
 
 struct mtk_ccifreq_drv {
@@ -28,6 +30,7 @@ struct mtk_ccifreq_drv {
 	struct clk *cci_clk;
 	struct clk *inter_clk;
 	int inter_voltage;
+	int pre_vproc;
 	unsigned long pre_freq;
 	/* Avoid race condition for regulators between notify and policy */
 	struct mutex reg_lock;
@@ -42,6 +45,14 @@ static int mtk_ccifreq_set_voltage(struct mtk_ccifreq_drv *drv, int new_voltage)
 	struct device *dev = drv->dev;
 	int pre_voltage, pre_vsram, new_vsram, vsram, voltage, ret;
 	int retry_max = drv->vtrack_max;
+
+	/* The CPU can be holding a higher vote on both regulators. */
+	if (soc_data->shared_vtrack) {
+		ret = mt6885_dvfs_set_voltage(dev, drv->proc_reg, drv->sram_reg, new_voltage);
+		if (!ret)
+			drv->pre_vproc = new_voltage;
+		return ret;
+	}
 
 	if (!drv->sram_reg) {
 		ret = regulator_set_voltage(drv->proc_reg, new_voltage,
@@ -141,6 +152,11 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 
 	inter_voltage = drv->inter_voltage;
 	cci_pll = clk_get_parent(drv->cci_clk);
+	if (drv->soc_data->shared_vtrack &&
+	    (!cci_pll || clk_is_match(cci_pll, drv->inter_clk))) {
+		ret = -EIO;
+		goto out_unlock;
+	}
 
 	opp_rate = *freq;
 	opp = devfreq_recommended_opp(dev, &opp_rate, 1);
@@ -153,7 +169,7 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	voltage = dev_pm_opp_get_voltage(opp);
 	dev_pm_opp_put(opp);
 
-	pre_voltage = regulator_get_voltage(drv->proc_reg);
+	pre_voltage = drv->pre_vproc ?: regulator_get_voltage(drv->proc_reg);
 	if (pre_voltage < 0) {
 		dev_err(dev, "invalid vproc value: %d\n", pre_voltage);
 		ret = pre_voltage;
@@ -178,7 +194,18 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	}
 
 	/* set the original clock to target rate. */
-	ret = clk_set_rate(cci_pll, *freq);
+	if (drv->soc_data->shared_vtrack) {
+		unsigned long old_rate = clk_get_rate(cci_pll);
+
+		*freq = opp_rate;
+		ret = mt6885_dvfs_set_rate(cci_pll, opp_rate);
+		if (ret && mt6885_dvfs_set_rate(cci_pll, old_rate)) {
+			dev_err(dev, "failed to restore CCI PLL, staying on intermediate clock\n");
+			goto out_unlock;
+		}
+	} else {
+		ret = clk_set_rate(cci_pll, *freq);
+	}
 	if (ret) {
 		dev_err(dev, "failed to set cci pll rate: %d\n", ret);
 		clk_set_parent(drv->cci_clk, cci_pll);
@@ -201,6 +228,11 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 		ret = mtk_ccifreq_set_voltage(drv, voltage);
 		if (ret) {
 			dev_err(dev, "failed to scale down voltage\n");
+			/* Do not skip the next request after a partial transition. */
+			if (drv->soc_data->shared_vtrack) {
+				drv->pre_freq = 0;
+				mtk_ccifreq_set_voltage(drv, pre_voltage);
+			}
 			goto out_unlock;
 		}
 	}
@@ -242,6 +274,20 @@ static int mtk_ccifreq_opp_notifier(struct notifier_block *nb,
 	return 0;
 }
 
+static int mt6885_ccifreq_get_cur_freq(struct device *dev, unsigned long *freq)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+
+	guard(mutex)(&drv->reg_lock);
+	*freq = clk_get_rate(drv->cci_clk);
+	return 0;
+}
+
+static struct devfreq_dev_profile mt6885_ccifreq_profile = {
+	.target = mtk_ccifreq_target,
+	.get_cur_freq = mt6885_ccifreq_get_cur_freq,
+};
+
 static struct devfreq_dev_profile mtk_ccifreq_profile = {
 	.target = mtk_ccifreq_target,
 };
@@ -251,6 +297,7 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct mtk_ccifreq_drv *drv;
 	struct devfreq_passive_data *passive_data;
+	struct devfreq_dev_profile *profile;
 	struct dev_pm_opp *opp;
 	unsigned long rate, opp_volt;
 	int ret;
@@ -311,9 +358,10 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 	 * min_volt_shift for each iteration.
 	 * The retry_max is 3 times of expected iteration count.
 	 */
-	drv->vtrack_max = 3 * DIV_ROUND_UP(max(drv->soc_data->sram_max_volt,
-					       drv->soc_data->proc_max_volt),
-					   drv->soc_data->min_volt_shift);
+	if (!drv->soc_data->shared_vtrack)
+		drv->vtrack_max = 3 * DIV_ROUND_UP(max(drv->soc_data->sram_max_volt,
+						       drv->soc_data->proc_max_volt),
+						   drv->soc_data->min_volt_shift);
 
 	ret = clk_prepare_enable(drv->cci_clk);
 	if (ret)
@@ -359,7 +407,8 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 	}
 
 	passive_data->parent_type = CPUFREQ_PARENT_DEV;
-	drv->devfreq = devm_devfreq_add_device(dev, &mtk_ccifreq_profile,
+	profile = drv->soc_data->shared_vtrack ? &mt6885_ccifreq_profile : &mtk_ccifreq_profile;
+	drv->devfreq = devm_devfreq_add_device(dev, profile,
 					       DEVFREQ_GOV_PASSIVE,
 					       passive_data);
 	if (IS_ERR(drv->devfreq)) {
@@ -408,6 +457,11 @@ static void mtk_ccifreq_remove(struct platform_device *pdev)
 		regulator_disable(drv->sram_reg);
 }
 
+static const struct mtk_ccifreq_platform_data mt6885_platform_data = {
+	/* Voltage tracking and limits come from the CPU driver. */
+	.shared_vtrack = true,
+};
+
 static const struct mtk_ccifreq_platform_data mt8183_platform_data = {
 	.min_volt_shift = 100000,
 	.max_volt_shift = 200000,
@@ -423,6 +477,7 @@ static const struct mtk_ccifreq_platform_data mt8186_platform_data = {
 };
 
 static const struct of_device_id mtk_ccifreq_machines[] = {
+	{ .compatible = "mediatek,mt6885-cci", .data = &mt6885_platform_data },
 	{ .compatible = "mediatek,mt8183-cci", .data = &mt8183_platform_data },
 	{ .compatible = "mediatek,mt8186-cci", .data = &mt8186_platform_data },
 	{ },
