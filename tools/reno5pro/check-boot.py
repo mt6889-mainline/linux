@@ -40,19 +40,31 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         phases = log.split('PM: suspend entry (s2idle)')
         check('v2 framebuffer and panel', '8 Tux matches' in log and
               'fb0: mediatekdrmfb frame buffer device' in log and cadence in phases[0])
-        check('DSI frame on each enable', all(frame in phase for phase in phases) and
+        check('DSI frame on each enable', all(phase.count(frame) == 1 for phase in phases) and
               not found(r'vblank wait timed out|buffer underrun|cmdq timeout'))
-        if 'CPH2201 checking DRM vblank' in log:
+        post_video = 'CPH2201 checking display after video PM'
+        repeat = continuous and post_video in log
+        if repeat or 'CPH2201 checking DRM vblank' in log:
             samples = re.findall(r'DRM vblank (\d+) intervals in (\d+) us', log)
-            check('active DRM vblank at 60 Hz', len(samples) == (2 if continuous else 3) and
+            expected = 2 if continuous and not repeat else 3
+            check('active DRM vblank at 60 Hz', len(samples) == expected and
                   len(samples) == log.count('CPH2201 checking DRM vblank') and
                   all(int(us) and 57 <= int(n) * 1e6 / int(us) <= 63 for n, us in samples))
         check('no long TE gap', 'panel TE gap' not in log)
         levels = re.findall(r'ana6705/actual_brightness (\d+)', phases[-1])
         if continuous:
+            if repeat:
+                prior, _, later = log.partition(post_video)
+                cycles_log = prior.partition('CPH2201 testing three video PM cycles')[2]
+                check('active display after video power cycles',
+                      cycles_log.count('video clock 17800000 suspended') == 3 and
+                      'ana6705/actual_brightness ' in later and
+                      'CPH2201 DRM vblank ' in later and 'CPH2201 KMS DSI 1080x2400 ' in later)
+            readings = 3 if repeat else 2
             check('continuous display without blanking tests', len(phases) == 1 and
                   'ANA6705 brightness 400' not in log and
-                  levels == 2 * re.findall(r'ana6705/brightness ([1-9]\d*)', log) and len(levels) == 2)
+                  levels == readings * re.findall(r'ana6705/brightness ([1-9]\d*)', log) and
+                  len(levels) == readings)
         else:
             check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
                   and 'backlight request failed' not in log)
@@ -126,7 +138,8 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
           'Not disabling unused regulators' not in log and found(r': disabling$'))
     check('power controller without sequencing errors', not found(
         r'mtk-power-controller .*?(?:failed|undefined domain|default off power domain|'
-        r'timed out|firmware left domain off)|(?:mdp|venc|vdec)_sel already (?:disabled|unprepared)'))
+        r'timed out|firmware left domain off)|failed to restore MDP bus clocks|'
+        r'(?:mdp|venc|vdec)_sel already (?:disabled|unprepared)'))
     if 'CPH2201 checking video clocks' in log:
         times = re.findall(r'\[\s*(\d+\.\d+)\] (?:clk: Disabling unused clocks|'
                            r'PM: genpd: Disabling unused power domains|ALSA device list:)', log)

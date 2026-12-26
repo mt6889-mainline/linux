@@ -1109,6 +1109,9 @@ int main(void)
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
 	if (TIMEOUT) {
+		if (VENDOR_DISPLAY && TEST_S2IDLE)
+			put("/dev/tty1",
+			    "Suspend test | Two screen blanks, then a brightness test.\n");
 		check_sleep();
 		if (VENDOR_DISPLAY && TEST_S2IDLE) {
 			put("/dev/tty1", "Arch Linux ARM | Display wake test complete\n");
@@ -1140,6 +1143,12 @@ int main(void)
 					put("/dev/kmsg", "CPH2201 testing three video PM cycles\n");
 				for (int n = 0; n < (VENDOR_DISPLAY ? 3 : 1); n++)
 					report_video_power(true);
+				if (VENDOR_DISPLAY && !TEST_S2IDLE) {
+					put("/dev/kmsg",
+					    "CPH2201 checking display after video PM\n");
+					check_kms();
+					report_class("backlight", "actual_brightness");
+				}
 				check_gpu();
 				report_rails();
 				if (TEST_AUDIO) {
