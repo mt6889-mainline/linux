@@ -16,6 +16,7 @@
 		i2c0 = &i2c0;
 		i2c5 = &i2c5;
 		i2c7 = &i2c7;
+		i2c9 = &i2c9;
 	};
 
 	/*
@@ -320,6 +321,19 @@
 	};
 };
 
+&i2c9 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c9_pins>;
+	clock-frequency = <400000>;
+	status = "okay";
+
+	haptics@5a {
+		compatible = "oppo,cph2201-aw8697";
+		reg = <0x5a>;
+		reset-gpios = <&pio 110 GPIO_ACTIVE_LOW>;
+	};
+};
+
 /* Keep 100 mV of SRAM headroom at the highest little CPU OPP. */
 &mt6359_vsram_proc2_ldo_reg {
 	regulator-min-microvolt = <1031250>;
@@ -477,6 +491,14 @@
 	i2c7_pins: i2c7-pins {
 		pins {
 			pinmux = <(MTK_PIN_NO(124) | 1)>, <(MTK_PIN_NO(125) | 1)>;
+			input-enable;
+			bias-disable;
+		};
+	};
+
+	i2c9_pins: i2c9-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(120) | 1)>, <(MTK_PIN_NO(121) | 1)>;
 			input-enable;
 			bias-disable;
 		};
