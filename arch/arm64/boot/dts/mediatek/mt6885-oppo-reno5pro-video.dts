@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Keep the active LK display in physical mode while testing the codec ports. */
+#include "mt6885-oppo-reno5pro-v2.dts"
+#include <dt-bindings/memory/mediatek,mt6885-memory-port.h>
+
+&iommu_mm {
+	status = "okay";
+};
+
+&{/soc} {
+	jpeg-encoder@17030000 {
+		compatible = "mediatek,mt6885-jpgenc";
+		reg = <0 0x17030000 0 0x10000>;
+		interrupts = <GIC_SPI 309 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&venc_clk CLK_VENC0_SET2_JPGENC>;
+		clock-names = "jpgenc";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+		iommus = <&iommu_mm M4U_PORT_L7_JPGENC_Y_RDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_C_RDMA_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_Q_TABLE_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_BSDMA_DISP>;
+	};
+
+	jpeg-decoder@17040000 {
+		compatible = "mediatek,mt6885-jpgdec";
+		reg = <0 0x17040000 0 0x10000>;
+		interrupts = <GIC_SPI 310 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&venc_clk CLK_VENC0_SET3_JPGDEC>,
+			 <&venc_clk CLK_VENC0_SET4_JPGDEC_C1>;
+		clock-names = "jpgdec", "jpgdec-c1";
+		power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+		iommus = <&iommu_mm M4U_PORT_L7_JPGENC_WDMA0_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_BSDMA0_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_WDMA1_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_BSDMA1_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_HUFF_OFFSET1_DISP>,
+			 <&iommu_mm M4U_PORT_L7_JPGENC_HUFF_OFFSET0_DISP>;
+	};
+};
