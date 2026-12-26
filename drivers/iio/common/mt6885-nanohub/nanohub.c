@@ -19,6 +19,7 @@
 #define TYPE_MAGN	2
 #define TYPE_GYRO	4
 #define TYPE_LIGHT	5
+#define TYPE_RGBW	70
 
 #define CHRE_SYNC	0x31
 #define CHRE_ACK	0
@@ -30,6 +31,7 @@
 #define CHRE_CRC	4
 #define CHRE_CMD_LEN	20
 #define CHRE_RATE_HZ	(20 * 1024)
+#define CHRE_RGBW_RATE	(10 * 1024)
 #define CHRE_CFG_DATA	3
 #define CHRE_CFG_SIZE	48
 #define CALIBRATION_FILE "mediatek/cph2201-nanohub-cal.bin"
@@ -235,6 +237,12 @@ static int mt6885_config(struct mt6885_hub *hub, u8 type, u8 action, u32 rate, c
 
 static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
 {
+	/*
+	 * TCS3701 uses LIGHT for identification and calibration. The
+	 * measured brightness arrives on the separate RGBW stream.
+	 */
+	if (type == TYPE_LIGHT)
+		return mt6885_config(hub, TYPE_RGBW, enable, CHRE_RGBW_RATE, NULL);
 	return mt6885_config(hub, type, enable, CHRE_RATE_HZ, NULL);
 }
 
@@ -302,6 +310,7 @@ static int mt6885_sample_fifo(struct mt6885_hub *hub, u8 type)
 	unsigned long timeout = msecs_to_jiffies(HUB_TIMEOUT_MS);
 	void __iomem *fifo = hub->client.fifo;
 	u8 event[FIFO_EVENT_SIZE];
+	u8 stream = type == TYPE_LIGHT ? TYPE_RGBW : type;
 	bool found = false;
 	u32 wp;
 
@@ -322,7 +331,7 @@ static int mt6885_sample_fifo(struct mt6885_hub *hub, u8 type)
 			}
 			memcpy_fromio(event, fifo + FIFO_HEADER + hub->rp, sizeof(event));
 			hub->rp += sizeof(event);
-			if (event[0] == type - 1 && mt6885_decode(&hub->samples[type], event))
+			if (event[0] == stream - 1 && mt6885_decode(&hub->samples[type], event))
 				found = true;
 		}
 		writel(wp, fifo);
@@ -350,8 +359,8 @@ static int mt6885_sample_once(struct mt6885_hub *hub, u8 type)
 		goto disable;
 	}
 	ret = mt6885_sample_fifo(hub, type);
-	if (ret == -ETIMEDOUT) {
-		/* Some firmware revisions cache on-change data outside the FIFO. */
+	if (ret == -ETIMEDOUT && type != TYPE_LIGHT) {
+		/* Query the sensor cache if a motion report missed the FIFO. */
 		ret = mt6885_sensor_cmd(hub, type - 1, HUB_GET_DATA);
 		if (!ret && (hub->reply_size != HUB_REQ_SIZE ||
 			     !mt6885_decode(sample, hub->reply + 4)))
@@ -392,7 +401,7 @@ static int mt6885_read_raw(struct iio_dev *indio_dev, const struct iio_chan_spec
 		}
 		return IIO_VAL_INT_PLUS_MICRO;
 	}
-	if (mask != IIO_CHAN_INFO_RAW && mask != IIO_CHAN_INFO_PROCESSED)
+	if (mask != IIO_CHAN_INFO_RAW)
 		return -EINVAL;
 
 	guard(mutex)(&hub->lock);
@@ -424,7 +433,7 @@ static const struct iio_chan_spec mt6885_channels[] = {
 	{
 		.type = IIO_LIGHT,
 		.address = TYPE_LIGHT,
-		.info_mask_separate = BIT(IIO_CHAN_INFO_PROCESSED),
+		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),
 	},
 };
 
