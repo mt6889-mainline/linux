@@ -20,6 +20,7 @@ FILES = {name: '/vendor/firmware/' + name for name in (
     'soc3_0_ram_bt_1_1_hdr.bin',
 )}
 FILES['wifi.cfg'] = '/odm/etc/wifi/wifi.cfg'
+FILES['txpowerctrl.cfg'] = '/odm/etc/wifi/txpowerctrl.cfg'
 FILES[BOARD + 'WIFI'] = NV + 'WIFI'
 FILES[BOARD + 'BT_Addr'] = NV + 'BT_Addr'
 
