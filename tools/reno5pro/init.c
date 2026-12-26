@@ -1027,6 +1027,30 @@ static void run_test(char *path)
 	exit(1);
 }
 
+/* The test and the service need exclusive access to /dev/vcu in turn. */
+static void start_vcu(void)
+{
+	char *const daemon[] = { "/vendor/bin/vpud", NULL };
+	char *const test[] = { "/bin/test-vcu-dma", NULL };
+	int status;
+	pid_t pid;
+
+	if (access(daemon[0], X_OK) || fork())
+		return;
+	pid = fork();
+	if (!pid) {
+		execve(test[0], test, env);
+		_exit(127);
+	}
+	if (pid < 0 || waitpid(pid, &status, 0) != pid || status) {
+		put("/dev/kmsg", "CPH2201 VCU DMA test failed, skipping service\n");
+		_exit(1);
+	}
+	put("/dev/kmsg", "CPH2201 starting VCU service\n");
+	execve(daemon[0], daemon, env);
+	_exit(127);
+}
+
 static void check_input(void)
 {
 	static int fds[8], seen;
@@ -1143,6 +1167,10 @@ int main(void)
 				check_input();
 			if (TIMEOUT && (i == 85 || i == 270))
 				run_test("/bin/sensors");
+			if (TIMEOUT && i == 60)
+				start_vcu();
+			if (TIMEOUT && i == 150)
+				run_test("/bin/test-jpeg");
 			if (TIMEOUT && i == 130)
 				run_test("/bin/test-bt");
 			if (TIMEOUT && i == 210) {
