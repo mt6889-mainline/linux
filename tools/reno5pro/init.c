@@ -727,6 +727,39 @@ static void report_hardware(void)
 }
 
 /* Report only the first press of each kind during a timed test. */
+static void check_haptics(void)
+{
+	struct ff_effect effect = {
+		.type = FF_RUMBLE,
+		.id = -1,
+		.u.rumble.strong_magnitude = 0xc000,
+		.replay.length = 80,
+	};
+	struct input_event play = { .type = EV_FF, .value = 1 };
+	char path[48], name[64];
+	int fd;
+
+	for (int i = 0; i < 16; i++) {
+		snprintf(path, sizeof(path), "/dev/input/event%d", i);
+		fd = open(path, O_RDWR | O_NONBLOCK);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, EVIOCGNAME(sizeof(name)), name) > 0 &&
+		    !strcmp(name, "AW8697 haptics")) {
+			if (!ioctl(fd, EVIOCSFF, &effect)) {
+				play.code = effect.id;
+				if (write(fd, &play, sizeof(play)) == sizeof(play)) {
+					put("/dev/kmsg", "CPH2201 AW8697 80 ms rumble submitted\n");
+					msleep(150);
+				}
+			}
+			close(fd);
+			return;
+		}
+		close(fd);
+	}
+}
+
 static void check_input(void)
 {
 	static int fds[8], seen;
@@ -840,6 +873,8 @@ int main(void)
 				check_input();
 			if (i == 30)
 				report_hardware();
+			if (TIMEOUT && i == 100)
+				check_haptics();
 			if (TIMEOUT && i == 310) {
 				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
 				check_kms();

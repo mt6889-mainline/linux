@@ -9,6 +9,12 @@ chmod 0755 "$r"
 mkdir -p "$r"/{proc,dev,sys,run,etc/terminfo/v}
 if [[ $3 == arch-* ]]; then
     LC_ALL=C python3 linux-7.4/tools/reno5pro/arch-root.py "$r"
+    wave=.work/device/aw8697_haptic_235.bin
+    if [[ -f $wave ]]; then
+        hash=293b0d5283f7e11364dfe44e43dd3ad99fc187d1ee1ee92a318b6ac4b6864d73
+        echo "$hash  $wave" | sha256sum -c -
+        install -Dm644 "$wave" "$r/usr/lib/firmware/aw8697_haptic_235.bin"
+    fi
     install -m755 linux-7.4/tools/reno5pro/transfer.sh "$r/usr/bin/transfer"
 else
     LC_ALL=C python3 linux-7.4/tools/reno5pro/phone-tools.py
