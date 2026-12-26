@@ -2,6 +2,7 @@
 /* RAM-only PID 1. No block device is opened. */
 #include <nolibc.h>
 #include <asm/termbits.h>
+#include <linux/fb.h>
 #include <linux/input.h>
 #include <linux/rtc.h>
 #include <sound/asound.h>
@@ -101,23 +102,29 @@ static int run_shell(void)
 /* FNV-1a over each 80x80 ARGB logo, followed by a sample of the VT. */
 static void check_display(void)
 {
-	unsigned int line[1088], hash[8], ink = 0, logos = 0;
+	struct fb_fix_screeninfo fix;
+	unsigned int line[1152], hash[8], ink = 0, logos = 0;
 	int fd = open("/dev/fb0", O_RDONLY);
 	char report[128];
 
 	if (fd < 0)
 		return;
+	if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) || fix.line_length < 1080 * 4 ||
+	    fix.line_length > sizeof(line)) {
+		close(fd);
+		return;
+	}
 	for (int i = 0; i < 8; i++)
 		hash[i] = 2166136261U;
 	for (int y = 0; y < 480; y++) {
-		if (read(fd, line, sizeof(line)) != sizeof(line)) {
+		if (read(fd, line, fix.line_length) != fix.line_length) {
 			close(fd);
 			return;
 		}
 		if (y < 80) {
 			for (int i = 0; i < 8; i++)
 				for (int x = 0; x < 80; x++)
-					hash[i] = (hash[i] ^ line[88 * i + x]) * 16777619U;
+					hash[i] = (hash[i] ^ (line[88 * i + x] | 0xff000000U)) * 16777619U;
 		} else if (y >= 96) {
 			for (int x = 0; x < 1072; x++)
 				ink += !!(line[x] & 0xffffff);
@@ -130,6 +137,41 @@ static void check_display(void)
 		 "CPH2201 fb0: %u Tux matches, first %x, %u lit VT pixels\n",
 		 logos, hash[0], ink);
 	put("/dev/kmsg", report);
+}
+
+static void check_kms(void)
+{
+	for (int i = 0; i < 4; i++) {
+		unsigned int crtc_id, connector_id;
+		struct drm_mode_card_res res = {
+			.crtc_id_ptr = (uintptr_t)&crtc_id,
+			.connector_id_ptr = (uintptr_t)&connector_id,
+			.count_crtcs = 1, .count_connectors = 1,
+		};
+		struct drm_mode_get_connector conn = { 0 };
+		struct drm_mode_crtc crtc = { 0 };
+		char path[32], line[128];
+		int fd;
+
+		snprintf(path, sizeof(path), "/dev/dri/card%d", i);
+		fd = open(path, O_RDWR);
+		if (fd < 0)
+			continue;
+		if (ioctl(fd, DRM_IOCTL_MODE_GETRESOURCES, &res) ||
+		    res.count_crtcs != 1 || res.count_connectors != 1)
+			goto next;
+		conn.connector_id = connector_id;
+		crtc.crtc_id = crtc_id;
+		if (!ioctl(fd, DRM_IOCTL_MODE_GETCONNECTOR, &conn) &&
+		    conn.connector_type == DRM_MODE_CONNECTOR_DSI && conn.connection == 1 &&
+		    !ioctl(fd, DRM_IOCTL_MODE_GETCRTC, &crtc) && crtc.mode_valid && crtc.fb_id) {
+			snprintf(line, sizeof(line), "CPH2201 KMS DSI %ux%u clock %u kHz fb %u\n",
+				 crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.clock, crtc.fb_id);
+			put("/dev/kmsg", line);
+		}
+next:
+		close(fd);
+	}
 }
 
 /* Read sysfs only. Block devices and filesystems stay untouched. */
@@ -538,7 +580,9 @@ static void check_s2idle(void)
 	if (ret || after - before < 3000 ||
 	    read(fd, &event, sizeof(event)) != sizeof(event) || !(event & RTC_AF)) {
 		put("/sys/class/rtc/rtc0/wakealarm", "0");
-		put("/dev/kmsg", "CPH2201 s2idle wake check failed\n");
+		snprintf(line, sizeof(line), "CPH2201 s2idle wake check failed after %ld ms IRQ %s\n",
+			 after - before, irq);
+		put("/dev/kmsg", line);
 	} else {
 		snprintf(line, sizeof(line), "CPH2201 s2idle RTC wake after %ld ms IRQ %s\n",
 			 after - before, irq);
@@ -706,6 +750,7 @@ int main(void)
 	if (arch)
 		put("/dev/tty1", "Arch Linux ARM on RAM disk\n");
 	check_display();
+	check_kms();
 	pid = fork();
 	if (!pid) {
 		char *const args[] = {
@@ -744,6 +789,7 @@ int main(void)
 				report_hardware();
 			if (TIMEOUT && i == 310) {
 				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
+				check_kms();
 				check_gpu();
 				report_rails();
 				report_class("block", "device/model");

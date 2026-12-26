@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-def check_boot(log, require_input, require_s2idle=False):
+def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False):
     missing = []
 
     def check(label, passed):
@@ -20,10 +20,24 @@ def check_boot(log, require_input, require_s2idle=False):
     check('single boot', log.count('Booting Linux on physical CPU') == 1)
     check('Linux and CPUs', 'CPH2201 initramfs PID 1: Linux 7.4.0-reno5pro CPUs 0-7' in log)
     check('Bash, uname and dmesg', found(r'CPH2201 Bash/uname/dmesg status 0$'))
+    if require_arch:
+        check('Arch Linux ARM userspace', found(r'CPH2201 Arch Linux ARM Bash [0-9]') and
+              found(r'Linux \(none\) 7\.4\.0-reno5pro .* aarch64 GNU/Linux$'))
+        check('USB transfer disk and gadget', 'CPH2201 USB RAM disk ready (timed)' in log and
+              'CPH2201 11201000.usb/current_speed high-speed' in log and
+              'CPH2201 11201000.usb/state configured' in log)
+    if 'white:flash-' in log or require_arch:
+        check('both torch channels registered and off', all(
+            found(rf'CPH2201 white:flash-{channel}/{attr} {value}$')
+            for channel in (1, 2) for attr, value in [('max_brightness', 2), ('brightness', 0)]))
+    kms = require_kms or 'Initialized mt6885-dsi' in log
+    if kms:
+        check('DSI backlight command and restore', 'ANA6705 brightness command complete' in log and
+              'CPH2201 ANA6705 DCS brightness 400 to 640 passed' in log)
     check('display', '8 Tux matches' in log and 'frame done 1' in log and
-          found(r'[1-9]\d* console frames sent') and 'stopping refresh' not in log and
+          found(r'[1-9]\d* (?:console|DRM) frames sent') and 'stopping refresh' not in log and
           'DSI refresh stopped' not in log)
-    frames = re.search(r' (\d+) console frames sent, (\d+) GCE completions$', log, re.MULTILINE)
+    frames = re.search(r' (\d+) (?:console|DRM) frames sent, (\d+) GCE completions$', log, re.MULTILINE)
     check('DSI completion interrupts', frames is not None and int(frames[1]) >= 5 and
           frames[1] == frames[2] and 'using polling' not in log)
     check('unused clock shutdown', 'clk: Disabling unused clocks' in log and
@@ -62,6 +76,9 @@ def check_boot(log, require_input, require_s2idle=False):
     check('unused regulator shutdown', bool(marker) and 'regulator_ignore_unused' not in log and
           'Not disabling unused regulators' not in log and found(r': disabling$'))
     for phase, part in [('initial', before), ('post-cleanup', after)]:
+        if kms:
+            check(f'{phase} active DSI mode', re.search(
+                r'CPH2201 KMS DSI 1080x2400 clock 163530 kHz fb [1-9]\d*$', part, re.MULTILINE))
         check(f'{phase} battery current',
               re.search(r'bq28z610-0/current_now -?\d+$', part, re.MULTILINE) is not None)
         check(f'{phase} MP2650 state and limits',
@@ -121,5 +138,10 @@ if __name__ == '__main__':
                         help='require a tap and both volume keys during this boot')
     parser.add_argument('--require-s2idle', action='store_true',
                         help='require an actual timed RTC wake after the device sleep test')
+    parser.add_argument('--require-arch', action='store_true',
+                        help='require Arch userspace and the timed USB storage gadget')
+    parser.add_argument('--require-kms', action='store_true',
+                        help='require active DSI scanout and normal brightness controls')
     args = parser.parse_args()
-    raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle))
+    raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle,
+                                    args.require_arch, args.require_kms))
