@@ -19,3 +19,14 @@ config VIDEO_MEDIATEK_VCU
 	  32-bit ARM binaries on arm64 also need CONFIG_COMPAT.
 
 	  To build as a module, choose M here. The module is called mtk-vcu.
+
+config VIDEO_MEDIATEK_VCU_TEST
+	bool "Check MediaTek H.264 sessions on daemon startup"
+	depends on VIDEO_MEDIATEK_VCU=y
+	help
+	  After a codec daemon supplies both capability tables, open and
+	  close a single decoder and encoder session and report the results
+	  in the kernel log. This checks the daemon protocol only. It does
+	  not submit frames or access the codec engines.
+
+	  If unsure, say N.
