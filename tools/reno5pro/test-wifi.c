@@ -38,7 +38,7 @@ struct message {
 struct station {
 	int fd, index;
 	uint16_t family;
-	uint32_t seq;
+	uint32_t seq, ps;
 	long deadline;
 	struct message msg;
 };
@@ -147,6 +147,8 @@ static int request(struct station *s, uint8_t cmd, uint16_t flags)
 		} else if (cmd == NL80211_CMD_TRIGGER_SCAN) {
 			/* Omit SCAN_SSIDS for passive scanning. Expire pre-scan entries. */
 			put_attr(msg, NL80211_ATTR_SCAN_FLAGS, &scan_flags, sizeof(scan_flags));
+		} else if (cmd == NL80211_CMD_SET_POWER_SAVE) {
+			put_attr(msg, NL80211_ATTR_PS_STATE, &s->ps, sizeof(s->ps));
 		}
 	}
 	n = __sysret(__nolibc_syscall6(__NR_sendto, s->fd, msg, msg->nl.nlmsg_len,
@@ -218,6 +220,59 @@ static int query(struct station *s, uint8_t cmd, uint8_t reply)
 	if (nl->nlmsg_len < NLMSG_LENGTH(GENL_HDRLEN) ||
 	    nl->nlmsg_type != s->family || s->msg.genl.cmd != reply)
 		return -EPROTO;
+	return 0;
+}
+
+static int get_ps(struct station *s, uint32_t *state)
+{
+	int ret = query(s, NL80211_CMD_GET_POWER_SAVE, NL80211_CMD_GET_POWER_SAVE);
+
+	if (ret)
+		return ret;
+	return get_attr(msg_attrs(&s->msg.nl), NL80211_ATTR_PS_STATE, state, sizeof(*state));
+}
+
+static int set_ps(struct station *s, uint32_t state)
+{
+	const struct nlmsghdr *nl = &s->msg.nl;
+	uint32_t actual;
+	int ret;
+
+	s->ps = state;
+	ret = request(s, NL80211_CMD_SET_POWER_SAVE, NLM_F_ACK);
+	if (ret)
+		return ret;
+	ret = receive(s, 2000);
+	if (ret < 0)
+		return ret;
+	if (nl->nlmsg_seq != s->seq || nl->nlmsg_type != NLMSG_ERROR)
+		return -EPROTO;
+	ret = ack_error(nl);
+	if (ret)
+		return ret;
+	ret = get_ps(s, &actual);
+	if (ret)
+		return ret;
+	return actual == state ? 0 : -EIO;
+}
+
+/* Check the driver's policy callback. This does not measure power draw. */
+static int check_ps(struct station *s)
+{
+	static const char ok[] = "CPH2201 Wi-Fi power save toggled and restored\n";
+	uint32_t saved;
+	int ret, restore;
+
+	ret = get_ps(s, &saved);
+	if (ret)
+		return ret;
+	if (saved != NL80211_PS_ENABLED && saved != NL80211_PS_DISABLED)
+		return -EPROTO;
+	ret = set_ps(s, saved == NL80211_PS_ENABLED ? NL80211_PS_DISABLED : NL80211_PS_ENABLED);
+	restore = set_ps(s, saved);
+	if (restore || ret)
+		return restore ?: ret;
+	write(1, ok, sizeof(ok) - 1);
 	return 0;
 }
 
@@ -360,7 +415,7 @@ static int passive_scan(struct station *s, uint32_t group, const char **stage)
 	return count.band24 || count.band5 ? 0 : -ENODATA;
 }
 
-static int check_station(struct station *s, const char **stage)
+static int check_station(struct station *s, const char **stage, bool opened)
 {
 	static const char ready[] = "CPH2201 Wi-Fi wlan0 up nl80211 station driver ready\n";
 	uint32_t type, phy, vendor_phy, group;
@@ -408,6 +463,12 @@ static int check_station(struct station *s, const char **stage)
 	    vendor_phy != phy || !features)
 		return -EPROTO;
 	write(1, ready, sizeof(ready) - 1);
+	if (opened) {
+		*stage = "power save";
+		ret = check_ps(s);
+		if (ret)
+			return ret;
+	}
 	*stage = "passive scan group";
 	if (group_ret)
 		return group_ret;
@@ -416,6 +477,7 @@ static int check_station(struct station *s, const char **stage)
 
 int main(void)
 {
+	static const char down[] = "CPH2201 Wi-Fi wlan0 returned down\n";
 	static struct station station;
 	struct ifreq req = { .name = "wlan0" };
 	const char *stage = "clock";
@@ -463,12 +525,17 @@ int main(void)
 	else if (!(req.flags & IFF_UP))
 		ret = -ENETDOWN;
 	else
-		ret = check_station(&station, &stage);
+		ret = check_station(&station, &stage, !(flags & IFF_UP));
 	if (!(flags & IFF_UP)) {
 		req.flags = flags;
-		if (ioctl(fd, SIOCSIFFLAGS, &req) < 0 && !ret) {
+		if (ioctl(fd, SIOCSIFFLAGS, &req) < 0 || ioctl(fd, SIOCGIFFLAGS, &req) < 0) {
 			stage = "restore flags";
 			ret = -errno;
+		} else if (req.flags & IFF_UP) {
+			stage = "restore flags";
+			ret = -EIO;
+		} else if (!ret) {
+			write(1, down, sizeof(down) - 1);
 		}
 	}
 out:

@@ -260,16 +260,29 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
             r'<subsys>WFSYS</subsys>|update_driver_reset_status: [1-9]\d*\b|'
             r'\[MTK-WIFI\] wifi_reset_(?:start|end)\b')
         check('No Wi-Fi firmware exception or reset', firmware_ok)
-        ready = re.search(r'CPH2201 Wi-Fi wlan0 up nl80211 station driver ready$', log, re.MULTILINE)
-        station = firmware_ok and ready is not None and 'CPH2201 wlan bound to 18000000.wifi' in log
+        wifi = re.findall(r'CPH2201 Wi-Fi (.*)$', log, re.MULTILINE)
+        cycles = 'testing three interface cycles' in wifi
+        ready = 'wlan0 up nl80211 station driver ready'
+        station = firmware_ok and ready in wifi and 'CPH2201 wlan bound to 18000000.wifi' in log
         check('Wi-Fi station and driver', station)
-        if require_wifi_scan or 'CPH2201 Wi-Fi passive scan ' in log:
-            scan = re.search(r'CPH2201 Wi-Fi passive scan BSS 2\.4GHz ([0-9]{1,10}) '
-                             r'5GHz ([0-9]{1,10})$', log, re.MULTILINE)
-            check('Wi-Fi passive scan received at least one BSS', station and scan and
-                  scan.start() > ready.end() and int(scan[1]) + int(scan[2]) > 0 and
-                  log.count('CPH2201 Wi-Fi passive scan ') == 1 and
-                  not found(r'CPH2201 Wi-Fi .* failed errno'))
+        if require_wifi_scan or cycles or 'CPH2201 Wi-Fi passive scan ' in log:
+            scans = []
+            events = []
+            for line in wifi:
+                scan = re.fullmatch(r'passive scan BSS 2\.4GHz ([0-9]{1,10}) 5GHz ([0-9]{1,10})',
+                                    line)
+                if scan:
+                    scans.append(int(scan[1]) + int(scan[2]))
+                events.append('scan' if scan else line)
+            if cycles:
+                expected = [ready, 'power save toggled and restored', 'scan', 'wlan0 returned down']
+                sequence = events == ['testing three interface cycles'] + expected * 3
+                check('Three Wi-Fi up, power save, scan and down cycles', sequence)
+                check('Wi-Fi regulatory database', not found(
+                    r'regulatory\.db.*(?:failed|malformed|invalid)|failed to load regulatory\.db'))
+            else:
+                sequence = events == [ready, 'scan']
+            check('Wi-Fi reception on every passive scan', station and sequence and all(scans))
         check('Bluetooth HCI commands and calibration', found(
             r'CPH2201 Bluetooth hci0 version \d+ manufacturer \d+ ACL MTU [1-9]\d* address verified$'))
     check('Samsung touch registration', 'name Samsung S6SY792' in log)

@@ -1173,14 +1173,15 @@ int main(void)
 				run_test("/bin/test-jpeg");
 			if (TIMEOUT && i == 130)
 				run_test("/bin/test-bt");
-			if (TIMEOUT && i == 210) {
-				if (!access("/bin/test-wifi", X_OK)) {
-					report_driver("mtk_conninfra");
-					report_driver("wlan");
-					report_class("net", "operstate");
-				}
-				run_test("/bin/test-wifi");
+			if (TIMEOUT && i == 10 && !access("/bin/test-wifi", X_OK)) {
+				report_driver("mtk_conninfra");
+				report_driver("wlan");
+				report_class("net", "operstate");
+				put("/dev/kmsg", "CPH2201 Wi-Fi testing three interface cycles\n");
 			}
+			/* Overlap the middle scan with Bluetooth controller startup. */
+			if (TIMEOUT && (i == 10 || i == 125 || i == 260))
+				run_test("/bin/test-wifi");
 			if (i == 30)
 				report_hardware();
 			if (TIMEOUT && i == 100 && !access("/lib/firmware/aw8697_haptic_235.bin", R_OK))
