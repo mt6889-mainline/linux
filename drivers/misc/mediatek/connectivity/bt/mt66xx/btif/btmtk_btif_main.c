@@ -728,79 +728,40 @@ void bt_pwrctrl_register_evt(void)
 *                        B T I F  F U N C T I O N S
 ********************************************************************************
 */
-static void btmtk_btif_enter_deep_idle(struct work_struct *pwork)
+static void btmtk_btif_enter_deep_idle(struct work_struct *work)
 {
-	int32_t ret = 0;
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
-	struct btif_deepidle_ctrl *idle_ctrl = &cif_dev->btif_dpidle_ctrl;
+	struct btmtk_btif_dev *cif_dev = container_of(to_delayed_work(work),
+						      struct btmtk_btif_dev, idle_work);
+	int ret;
 
-	down(&idle_ctrl->sem);
-	BTMTK_DBG("idle = [%d]", idle_ctrl->is_dpidle);
-	if (idle_ctrl->is_dpidle) {
-		ret = mtk_wcn_btif_dpidle_ctrl(g_btif_id, BTIF_DPIDLE_ENABLE);
-		bt_release_wake_lock(&cif_dev->psm.wake_lock);
-		idle_ctrl->is_dpidle = (ret) ? FALSE : TRUE;
-
-		if (ret)
-			BTMTK_ERR("BTIF enter dpidle failed(%d)", ret);
-		else
-			BTMTK_DBG("BTIF enter dpidle success");
-	} else
-		BTMTK_DBG("idle is set to false, skip this time");
-	up(&idle_ctrl->sem);
+	ret = mtk_wcn_btif_dpidle_ctrl(g_btif_id, BTIF_DPIDLE_ENABLE);
+	bt_release_wake_lock(&cif_dev->psm.wake_lock);
+	if (ret)
+		BTMTK_ERR("BTIF enter dpidle failed(%d)", ret);
 }
 
-/* btmtk_btif_dpidle_ctrl
- *
- *
- *     Ask btif to wakeup / sleep
- *
- * Arguments:
- *     enable    0 to wakeup BTIF, sleep otherwise
- *
- * Return Value:
- *     0 if success, otherwise error code
- */
-static int32_t btmtk_btif_dpidle_ctrl(u_int8_t enable)
+/* Only the TX thread schedules idle work. Close stops that thread first. */
+static int btmtk_btif_dpidle_ctrl(bool enable)
 {
-	int32_t ret = 0;
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
-	struct btif_deepidle_ctrl *idle_ctrl = &cif_dev->btif_dpidle_ctrl;
-	down(&idle_ctrl->sem);
+	struct btmtk_btif_dev *cif_dev = g_sbdev->cif_dev;
+	int ret;
 
-	if (!g_btif_id) {
-		BTMTK_ERR("NULL BTIF ID reference!");
-		return -1;
+	if (!g_btif_id)
+		return -ENODEV;
+
+	cancel_delayed_work_sync(&cif_dev->idle_work);
+	if (enable) {
+		schedule_delayed_work(&cif_dev->idle_work,
+				      msecs_to_jiffies(BTIF_IDLE_WAIT_TIME));
+		return 0;
 	}
 
-	if(idle_ctrl->task != NULL) {
-		BTMTK_DBG("enable = %d", enable);
-		/* 1. Remove active timer, and remove a unschedule timer does no harm */
-		cancel_delayed_work(&idle_ctrl->work);
-
-		/* 2. Check enable or disable */
-		if (!enable) {
-			/* disable deep idle, call BTIF api directly */
-			bt_hold_wake_lock(&cif_dev->psm.wake_lock);
-			ret = mtk_wcn_btif_dpidle_ctrl(g_btif_id, BTIF_DPIDLE_DISABLE);
-			idle_ctrl->is_dpidle = (ret) ? TRUE : FALSE;
-
-			if (ret)
-				BTMTK_ERR("BTIF exit dpidle failed(%d)", ret);
-			else
-				BTMTK_DBG("BTIF exit dpidle success");
-		} else {
-			BTMTK_DBG("create timer for enable deep idle");
-			idle_ctrl->is_dpidle = TRUE;
-			/* enable deep idle, schedule a timer */
-			queue_delayed_work(idle_ctrl->task, &idle_ctrl->work,
-						(BTIF_IDLE_WAIT_TIME * HZ) >> 10);
-		}
-	} else {
-		BTMTK_INFO("idle_ctrl->task already cancelled!");
+	bt_hold_wake_lock(&cif_dev->psm.wake_lock);
+	ret = mtk_wcn_btif_dpidle_ctrl(g_btif_id, BTIF_DPIDLE_DISABLE);
+	if (ret) {
+		bt_release_wake_lock(&cif_dev->psm.wake_lock);
+		BTMTK_ERR("BTIF exit dpidle failed(%d)", ret);
 	}
-
-	up(&idle_ctrl->sem);
 	return ret;
 }
 
@@ -977,9 +938,7 @@ static int btmtk_send_data(struct hci_dev *hdev, const u8 *buf, unsigned int cou
  */
 int32_t btmtk_wcn_btif_open(void)
 {
-	int32_t ret = 0;
-	struct btmtk_btif_dev *cif_dev = (struct btmtk_btif_dev *)g_sbdev->cif_dev;
-	struct btif_deepidle_ctrl *idle_ctrl = &cif_dev->btif_dpidle_ctrl;
+	int ret;
 
 	/* 1. Open BTIF */
 	ret = mtk_wcn_btif_open(BTIF_OWNER_NAME, &g_btif_id);
@@ -987,14 +946,6 @@ int32_t btmtk_wcn_btif_open(void)
 		BTMTK_ERR("BT open BTIF failed(%d)", ret);
 		return -1;
 	}
-
-	idle_ctrl->is_dpidle = FALSE;
-	idle_ctrl->task = create_singlethread_workqueue("dpidle_task");
-	if (!idle_ctrl->task){
-		btmtk_wcn_btif_close();
-		return -ENOMEM;
-	}
-	INIT_DELAYED_WORK(&idle_ctrl->work, btmtk_btif_enter_deep_idle);
 
 	/* 2. Register rx callback */
 	ret = mtk_wcn_btif_rx_cb_register(g_btif_id, bt_receive_data_cb);
@@ -1038,15 +989,7 @@ int32_t btmtk_wcn_btif_close(void)
 		return 0;
 	}
 
-	if(cif_dev->btif_dpidle_ctrl.task != NULL) {
-		cancel_delayed_work(&cif_dev->btif_dpidle_ctrl.work);
-		flush_workqueue(cif_dev->btif_dpidle_ctrl.task);
-		down(&cif_dev->btif_dpidle_ctrl.sem);
-		destroy_workqueue(cif_dev->btif_dpidle_ctrl.task);
-		up(&cif_dev->btif_dpidle_ctrl.sem);
-		cif_dev->btif_dpidle_ctrl.task = NULL;
-	}
-
+	cancel_delayed_work_sync(&cif_dev->idle_work);
 	ret = mtk_wcn_btif_close(g_btif_id);
 	g_btif_rxd_thread = NULL;
 	kfree_skb(g_sbdev->rx_skb);
@@ -1332,7 +1275,7 @@ static int btmtk_cif_probe(struct platform_device *pdev)
 	spin_lock_init(&cif_dev->internal_trx.lock);
 	sema_init(&cif_dev->halt_sem, 1);
 	sema_init(&cif_dev->internal_cmd_sem, 1);
-	sema_init(&cif_dev->btif_dpidle_ctrl.sem, 1);
+	INIT_DELAYED_WORK(&cif_dev->idle_work, btmtk_btif_enter_deep_idle);
 	skb_queue_head_init(&cif_dev->tx_queue);
 	init_waitqueue_head(&cif_dev->rst_onoff_waitq);
 	INIT_WORK(&internal_trx_work, btmtk_btif_internal_trx_work);
