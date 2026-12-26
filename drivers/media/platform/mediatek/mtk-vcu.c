@@ -28,6 +28,7 @@
 #include <uapi/linux/mtk-vcu.h>
 
 #include "mtk-vcu-dma.h"
+#include "mtk-vcu-gce.h"
 #include "mtk-vcu-test.h"
 
 #define VCU_INIT		0
@@ -665,6 +666,13 @@ static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	if (task_tgid(current) != vcu.owner)
 		return -EPERM;
 	switch (cmd) {
+	case MTK_VCU_PA_ALLOC:
+	case MTK_VCU_PA_FREE:
+	case MTK_VCU_GCE_FLUSH:
+	case MTK_VCU_GCE_WAIT:
+		if (!IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE))
+			return -ENOTTY;
+		return mtk_vcu_gce_ioctl(file, cmd, ptr);
 	case MTK_VCU_MVA_ALLOC:
 	case MTK_VCU_MVA_FREE:
 	case MTK_VCU_CACHE_FLUSH_ALL:
@@ -758,6 +766,11 @@ static int vcu_mmap(struct file *file, struct vm_area_struct *vma)
 		vma->vm_ops = &vcu_window_ops;
 		return 0;
 	}
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE) &&
+	    (vma->vm_pgoff >= MTK_VCU_PA_BASE >> PAGE_SHIFT ||
+	     (vma->vm_pgoff >= MTK_VCU_SCRATCH_BASE >> PAGE_SHIFT &&
+	      vma->vm_pgoff < MTK_VCU_SCRATCH_END >> PAGE_SHIFT)))
+		return mtk_vcu_gce_mmap(file, vma);
 	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA) &&
 	    vma->vm_pgoff >= MTK_VCU_MVA_BASE >> PAGE_SHIFT)
 		return mtk_vcu_dma_mmap(file, vma);
@@ -797,6 +810,8 @@ static int vcu_open(struct inode *inode, struct file *file)
 static int vcu_release(struct inode *inode, struct file *file)
 {
 	guard(mutex)(&vcu_lock);
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE))
+		mtk_vcu_gce_release(file);
 	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA))
 		mtk_vcu_dma_release(file);
 	if (!--vcu.opens) {
