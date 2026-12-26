@@ -8,6 +8,8 @@
 #include <sound/asound.h>
 #include <drm/panfrost_drm.h>
 
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+
 static char *env[] = {
 	"PATH=/bin", "HOME=/", "TERM=vt100",
 	"TERMINFO=/etc/terminfo", "TMPDIR=/run", "PS1=reno5pro# ", "HISTFILE=/dev/null", NULL, NULL
@@ -325,9 +327,137 @@ static void report_voltage(const char *phase, const char *rail)
 				 phase, rail, voltage);
 			put("/dev/kmsg", line);
 		}
+		snprintf(path, sizeof(path), "/sys/class/regulator/%s/state", ent.d_name);
+		if (!read_value(path, voltage, sizeof(voltage))) {
+			snprintf(line, sizeof(line), "CPH2201 %s %s state %s\n",
+				 phase, rail, voltage);
+			put("/dev/kmsg", line);
+		}
 		break;
 	}
 	closedir(dir);
+}
+
+/* Follow the CPH2201 builtin_Mic_Mic1 route. Never read or save PCM data. */
+static void check_capture(void)
+{
+	static const struct {
+		const char *name;
+		const char *item;
+	} route[] = {
+		{ "PGA_L_Mux", "AIN0" },
+		{ "ADC_L_Mux", "Left Preamplifier" },
+		{ "UL_SRC_MUX", "AMIC" },
+		{ "MISO0_MUX", "UL1_CH1" },
+		{ "MISO1_MUX", "UL1_CH1" },
+		{ "AIF Out Mux", "Normal Path" },
+		{ "ADDA_UL_Mux", "MTKAIF" },
+		{ "UL1_CH1 ADDA_UL_CH1", NULL },
+		{ "UL1_CH2 ADDA_UL_CH2", NULL },
+	};
+	struct snd_ctl_elem_value saved[ARRAY_SIZE(route)];
+	struct snd_pcm_hw_params hw = { .rmask = ~0U };
+	struct snd_pcm_status status = { 0 };
+	const char *step = "control";
+	char msg[160];
+	int ctl, pcm = -1, n = 0, err;
+
+	put("/dev/kmsg", "CPH2201 checking MT6359 capture path\n");
+	ctl = open("/dev/snd/controlC0", O_RDWR);
+	if (ctl < 0)
+		goto out;
+	for (unsigned int i = 0; i < ARRAY_SIZE(route); i++) {
+		struct snd_ctl_elem_info info = { .id.iface = SNDRV_CTL_ELEM_IFACE_MIXER };
+		struct snd_ctl_elem_value value = { 0 };
+
+		step = route[i].name;
+		snprintf((char *)info.id.name, sizeof(info.id.name), "%s", step);
+		if (ioctl(ctl, SNDRV_CTL_IOCTL_ELEM_INFO, &info))
+			goto out;
+		value.id = info.id;
+		if (ioctl(ctl, SNDRV_CTL_IOCTL_ELEM_READ, &value))
+			goto out;
+		saved[n] = value;
+		if (route[i].item && info.type == SNDRV_CTL_ELEM_TYPE_ENUMERATED) {
+			unsigned int item;
+
+			for (item = 0; item < info.value.enumerated.items; item++) {
+				info.value.enumerated.item = item;
+				if (ioctl(ctl, SNDRV_CTL_IOCTL_ELEM_INFO, &info))
+					goto out;
+				if (!strcmp(info.value.enumerated.name, route[i].item))
+					break;
+			}
+			if (item == info.value.enumerated.items) {
+				errno = EINVAL;
+				goto out;
+			}
+			value.value.enumerated.item[0] = item;
+		} else if (!route[i].item && info.type == SNDRV_CTL_ELEM_TYPE_BOOLEAN) {
+			value.value.integer.value[0] = 1;
+		} else {
+			errno = EINVAL;
+			goto out;
+		}
+		if (ioctl(ctl, SNDRV_CTL_IOCTL_ELEM_WRITE, &value) < 0)
+			goto out;
+		n++;
+	}
+	step = "open";
+	pcm = open("/dev/snd/pcmC0D1c", O_RDONLY | O_NONBLOCK);
+	if (pcm < 0)
+		goto out;
+	hw.masks[SNDRV_PCM_HW_PARAM_ACCESS].bits[0] = 1U << SNDRV_PCM_ACCESS_RW_INTERLEAVED;
+	hw.masks[SNDRV_PCM_HW_PARAM_FORMAT].bits[0] = 1U << SNDRV_PCM_FORMAT_S16_LE;
+	hw.masks[SNDRV_PCM_HW_PARAM_SUBFORMAT].bits[0] = 1U << SNDRV_PCM_SUBFORMAT_STD;
+	for (int i = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL;
+	     i <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; i++) {
+		struct snd_interval *v = &hw.intervals[i - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL];
+
+		v->max = ~0U;
+		if (i == SNDRV_PCM_HW_PARAM_CHANNELS)
+			v->min = v->max = 2;
+		if (i == SNDRV_PCM_HW_PARAM_RATE)
+			v->min = v->max = 48000;
+		if (i == SNDRV_PCM_HW_PARAM_PERIOD_SIZE)
+			v->min = v->max = 1024;
+		if (i == SNDRV_PCM_HW_PARAM_PERIODS)
+			v->min = v->max = 8;
+	}
+	step = "hw_params";
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_HW_PARAMS, &hw))
+		goto out;
+	step = "prepare";
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_PREPARE, 0))
+		goto out;
+	step = "start";
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_START, 0))
+		goto out;
+	msleep(60);
+	report_voltage("capture", "vaud18");
+	step = "status";
+	if (ioctl(pcm, SNDRV_PCM_IOCTL_STATUS, &status))
+		goto out;
+	snprintf(msg, sizeof(msg), "CPH2201 MT6359 capture state %d frames %lu\n",
+		 status.state, (unsigned long)status.hw_ptr);
+	put("/dev/kmsg", msg);
+	step = NULL;
+out:
+	err = errno;
+	if (pcm >= 0) {
+		ioctl(pcm, SNDRV_PCM_IOCTL_DROP, 0);
+		close(pcm);
+	}
+	while (n > 0)
+		if (ioctl(ctl, SNDRV_CTL_IOCTL_ELEM_WRITE, &saved[--n]) < 0)
+			put("/dev/kmsg", "CPH2201 capture route restore failed\n");
+	if (ctl >= 0)
+		close(ctl);
+	if (step) {
+		snprintf(msg, sizeof(msg), "CPH2201 MT6359 capture failed at %s errno %d\n",
+			 step, err);
+		put("/dev/kmsg", msg);
+	}
 }
 
 static void check_cpufreq(int cpu)
@@ -907,6 +1037,11 @@ int main(void)
 				report_video_clocks();
 				check_gpu();
 				report_rails();
+				if (TEST_AUDIO) {
+					check_capture();
+					msleep(100);
+					report_voltage("idle", "vaud18");
+				}
 				report_class("block", "device/model");
 				report_power();
 			}

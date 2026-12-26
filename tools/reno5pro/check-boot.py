@@ -6,7 +6,8 @@ from pathlib import Path
 import re
 
 
-def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False):
+def check_boot(log, require_input, require_s2idle=False, require_arch=False, require_kms=False,
+               require_audio=False):
     missing = []
 
     def check(label, passed):
@@ -174,6 +175,12 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check(f'{driver} binding', len(devices) == count)
     check('PCM registration', 'card0/id mt6885mt6359' in log and
           'playback 1' in log and 'capture 1' in log)
+    if require_audio or 'CPH2201 checking MT6359 capture path' in log:
+        frames = re.search(r'CPH2201 MT6359 capture state 3 frames (\d+)$', after, re.MULTILINE)
+        check('MT6359 capture DMA', frames and 0 < int(frames[1]) < 8192 and
+              'capture failed' not in after and 'capture route restore failed' not in after)
+        check('MT6359 capture power cycle', re.search(
+            r'CPH2201 capture vaud18 state enabled[\s\S]*?CPH2201 idle vaud18 state disabled', after))
     check('Samsung touch registration', 'name Samsung S6SY792' in log)
     check('RTC', found(r'rtc0/date 20\d\d-\d\d-\d\d'))
     check('battery telemetry', all(found(rf'bq28z610-0/{attr} -?\d+')
@@ -203,6 +210,8 @@ if __name__ == '__main__':
                         help='require Arch userspace and the timed USB storage gadget')
     parser.add_argument('--require-kms', action='store_true',
                         help='require active DSI scanout and normal brightness controls')
+    parser.add_argument('--require-audio', action='store_true',
+                        help='require capture DMA and VAUD18 power cycling')
     args = parser.parse_args()
     raise SystemExit(not check_boot(args.log.read_text(), args.require_input, args.require_s2idle,
-                                    args.require_arch, args.require_kms))
+                                    args.require_arch, args.require_kms, args.require_audio))
