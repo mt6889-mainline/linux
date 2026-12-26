@@ -8535,6 +8535,12 @@ static int mtk_dsi_bind(struct device *dev, struct device *master, void *data)
 	if (dsi->is_slave)
 		return 0;
 
+	if (!dsi->panel && !dsi->bridge)
+		mtk_dsi_resolve_panel(dsi);
+	if (of_property_present(master->of_node, "panel") &&
+	    (!dsi->ext || !dsi->ext->params || !dsi->lanes))
+		return dev_err_probe(dev, -EPROBE_DEFER, "waiting for panel parameters\n");
+
 	ret = mtk_ddp_comp_register(drm, &dsi->ddp_comp);
 	if (ret < 0) {
 		dev_err(dev, "Failed to register component %s: %d\n",
@@ -8562,7 +8568,6 @@ static int mtk_dsi_bind(struct device *dev, struct device *master, void *data)
 	return 0;
 
 err_unregister:
-	mipi_dsi_host_unregister(&dsi->host);
 	mtk_ddp_comp_unregister(drm, &dsi->ddp_comp);
 	return ret;
 }
@@ -8581,7 +8586,6 @@ static void mtk_dsi_unbind(struct device *dev, struct device *master,
 #endif
 
 	mtk_dsi_destroy_conn_enc(dsi);
-	mipi_dsi_host_unregister(&dsi->host);
 	mtk_ddp_comp_unregister(drm, &dsi->ddp_comp);
 }
 
@@ -8856,6 +8860,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 		endpoint = of_graph_get_next_endpoint(dev->of_node, NULL);
 		if (endpoint) {
 			remote_node = of_graph_get_remote_port_parent(endpoint);
+			of_node_put(endpoint);
 			if (!remote_node) {
 				dev_err(dev, "No panel connected\n");
 				ret = -ENODEV;
@@ -9013,6 +9018,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	return ret;
 
 error:
+	if (!IS_ERR_OR_NULL(dsi->panel))
+		drm_panel_put(dsi->panel);
 	mipi_dsi_host_unregister(&dsi->host);
 	return -EPROBE_DEFER;
 }
@@ -9023,6 +9030,9 @@ static void mtk_dsi_remove(struct platform_device *pdev)
 
 	mtk_output_dsi_disable(dsi, false);
 	component_del(&pdev->dev, &mtk_dsi_component_ops);
+	if (!dsi->is_slave && !IS_ERR_OR_NULL(dsi->panel))
+		drm_panel_put(dsi->panel);
+	mipi_dsi_host_unregister(&dsi->host);
 
 	mtk_ddp_comp_pm_disable(&dsi->ddp_comp);
 
