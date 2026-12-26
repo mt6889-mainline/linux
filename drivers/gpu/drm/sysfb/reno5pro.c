@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Refresh LK's dual-pipe, command-mode ANA6705 after console updates. */
+/* MT6885 dual-pipe DRM handoff for the OPPO CPH2201 Samsung ANA6705. */
 #include <linux/backlight.h>
+#include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/dma-mapping.h>
 #include <linux/io.h>
@@ -14,12 +15,31 @@
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/soc/mediatek/mtk-cmdq.h>
-#include <linux/vt_kern.h>
-#include <linux/workqueue.h>
 
 #include <video/mipi_display.h>
 
-#include "core/fb_internal.h"
+#include <drm/clients/drm_client_setup.h>
+#include <drm/drm_atomic.h>
+#include <drm/drm_atomic_state_helper.h>
+#include <drm/drm_connector.h>
+#include <drm/drm_damage_helper.h>
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_fbdev_shmem.h>
+#include <drm/drm_framebuffer.h>
+#include <drm/drm_gem_atomic_helper.h>
+#include <drm/drm_gem_framebuffer_helper.h>
+#include <drm/drm_gem_shmem_helper.h>
+#include <drm/drm_managed.h>
+#include <drm/drm_modeset_helper.h>
+#include <drm/drm_modeset_helper_vtables.h>
+#include <drm/drm_of.h>
+#include <drm/drm_print.h>
+#include <drm/drm_probe_helper.h>
+
+#include "drm_sysfb_helper.h"
+#include <drm/drm_atomic_helper.h>
+#include <drm/drm_fourcc.h>
 
 #define SPM_PWR_STATUS		0x16c
 #define SPM_PWR_STATUS_2ND	0x170
@@ -52,6 +72,11 @@
 #define DSI_WRITE_MEMORY_START	0x002c3909
 
 struct lk_display {
+	struct drm_sysfb_device sysfb;
+	struct drm_plane plane;
+	struct drm_crtc crtc;
+	struct drm_encoder encoder;
+	struct drm_connector connector;
 	struct device *dev;
 	struct mutex lock; /* DSI command queue shared with the backlight */
 	bool suspended;
@@ -61,8 +86,6 @@ struct lk_display {
 	void __iomem *right;
 	struct regmap *mmsys;
 	struct regmap *spm;
-	struct delayed_work refresh;
-	struct notifier_block vt;
 	struct cmdq_client gce;
 	struct cmdq_pkt pkt;
 	struct completion frame_done;
@@ -269,14 +292,13 @@ static int ana6705_backlight_init(struct lk_display *d)
 	return backlight_update_status(bl);
 }
 
-static void lk_refresh(struct work_struct *work)
+static void lk_refresh(struct lk_display *d)
 {
-	struct lk_display *d = container_of(to_delayed_work(work), struct lk_display, refresh);
 	void __iomem *dsi = d->dsi;
 	u32 status;
 	int ret;
 
-	guard(mutex)(&d->lock);
+	lockdep_assert_held(&d->lock);
 	if (d->stopped || d->suspended)
 		return;
 	if (!lk_ready(d)) {
@@ -307,37 +329,167 @@ static void lk_refresh(struct work_struct *work)
 	}
 }
 
-static int lk_vt_update(struct notifier_block *nb, unsigned long event, void *data)
+static void lk_plane_commit(struct drm_plane *plane, struct drm_atomic_commit *state,
+			    bool disable)
 {
-	struct lk_display *d = container_of(nb, struct lk_display, vt);
+	struct lk_display *d = container_of(plane, struct lk_display, plane);
+	int idx;
 
-	if (event == VT_UPDATE)
-		schedule_delayed_work(&d->refresh, msecs_to_jiffies(80));
-	return NOTIFY_OK;
+	if (!drm_dev_enter(plane->dev, &idx))
+		return;
+	mutex_lock(&d->lock);
+	if (disable && d->suspended)
+		goto out;
+	if (disable)
+		drm_sysfb_plane_helper_atomic_disable(plane, state);
+	else
+		drm_sysfb_plane_helper_atomic_update(plane, state);
+	/* Finish the command-mode transfer before retiring the commit. */
+	lk_refresh(d);
+out:
+	mutex_unlock(&d->lock);
+	drm_dev_exit(idx);
 }
+
+static void lk_plane_update(struct drm_plane *plane, struct drm_atomic_commit *state)
+{
+	lk_plane_commit(plane, state, false);
+}
+
+static void lk_plane_disable(struct drm_plane *plane, struct drm_atomic_commit *state)
+{
+	lk_plane_commit(plane, state, true);
+}
+
+static const struct drm_plane_helper_funcs lk_plane_helpers = {
+	.begin_fb_access = drm_sysfb_plane_helper_begin_fb_access,
+	.end_fb_access = drm_gem_end_shadow_fb_access,
+	.atomic_check = drm_sysfb_plane_helper_atomic_check,
+	.atomic_update = lk_plane_update,
+	.atomic_disable = lk_plane_disable,
+};
+
+static const struct drm_plane_funcs lk_primary_plane_funcs = {
+	DRM_SYSFB_PLANE_FUNCS,
+	.destroy = drm_plane_cleanup,
+};
+
+static const struct drm_crtc_helper_funcs lk_crtc_helper_funcs = {
+	DRM_SYSFB_CRTC_HELPER_FUNCS,
+};
+
+static const struct drm_crtc_funcs lk_crtc_funcs = {
+	DRM_SYSFB_CRTC_FUNCS,
+	.destroy = drm_crtc_cleanup,
+};
+
+static const struct drm_encoder_funcs lk_encoder_funcs = {
+	.destroy = drm_encoder_cleanup,
+};
+
+static const struct drm_connector_helper_funcs lk_connector_helper_funcs = {
+	DRM_SYSFB_CONNECTOR_HELPER_FUNCS,
+};
+
+static const struct drm_connector_funcs lk_connector_funcs = {
+	DRM_SYSFB_CONNECTOR_FUNCS,
+	.destroy = drm_connector_cleanup,
+};
+
+static const struct drm_mode_config_funcs lk_mode_config_funcs = {
+	DRM_SYSFB_MODE_CONFIG_FUNCS,
+};
+
+/* OPPO oplus20131_samsung_ana6705_1080p_dsi_cmd.c default mode. */
+static const struct drm_display_mode ana6705_mode = {
+	DRM_MODE("1080x2400", DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
+		 163530, 1080, 1120, 1130, 1150, 0, 2400, 2420, 2422, 2430, 0, 0),
+	.width_mm = 67,
+	.height_mm = 149,
+};
+
+static int lk_modeset_init(struct lk_display *d)
+{
+	static const u32 formats[] = { DRM_FORMAT_XRGB8888 };
+	static const u64 modifiers[] = { DRM_SYSFB_PLANE_FORMAT_MODIFIERS };
+	struct drm_device *drm = &d->sysfb.dev;
+	int ret;
+
+	d->sysfb.fb_mode = ana6705_mode;
+	/* LK blends the ARGB layer. Force opaque alpha on XRGB copies. */
+	d->sysfb.fb_format = drm_format_info(DRM_FORMAT_ARGB8888);
+	d->sysfb.fb_pitch = 4352;
+	ret = drmm_mode_config_init(drm);
+	if (ret)
+		return ret;
+	drm->mode_config.min_width = drm->mode_config.max_width = ana6705_mode.hdisplay;
+	drm->mode_config.min_height = drm->mode_config.max_height = ana6705_mode.vdisplay;
+	drm->mode_config.preferred_depth = 24;
+	drm->mode_config.funcs = &lk_mode_config_funcs;
+	ret = drm_universal_plane_init(drm, &d->plane, 0, &lk_primary_plane_funcs,
+				       formats, ARRAY_SIZE(formats), modifiers,
+				       DRM_PLANE_TYPE_PRIMARY, NULL);
+	if (ret)
+		return ret;
+	drm_plane_helper_add(&d->plane, &lk_plane_helpers);
+	drm_plane_enable_fb_damage_clips(&d->plane);
+	ret = drm_crtc_init_with_planes(drm, &d->crtc, &d->plane, NULL, &lk_crtc_funcs, NULL);
+	if (ret)
+		return ret;
+	drm_crtc_helper_add(&d->crtc, &lk_crtc_helper_funcs);
+	ret = drm_encoder_init(drm, &d->encoder, &lk_encoder_funcs, DRM_MODE_ENCODER_DSI, NULL);
+	if (ret)
+		return ret;
+	d->encoder.possible_crtcs = drm_crtc_mask(&d->crtc);
+	ret = drm_connector_init(drm, &d->connector, &lk_connector_funcs, DRM_MODE_CONNECTOR_DSI);
+	if (ret)
+		return ret;
+	drm_connector_helper_add(&d->connector, &lk_connector_helper_funcs);
+	ret = drm_connector_attach_encoder(&d->connector, &d->encoder);
+	if (ret)
+		return ret;
+	drm_mode_config_reset(drm);
+	return 0;
+}
+
+DEFINE_DRM_GEM_FOPS(lk_fops);
+
+static const struct drm_driver lk_drm_driver = {
+	DRM_GEM_SHMEM_DRIVER_OPS,
+	DRM_FBDEV_SHMEM_DRIVER_OPS,
+	.name = "mt6885-dsi",
+	.desc = "OPPO Reno5 Pro LK command-mode display",
+	.major = 1,
+	.driver_features = DRIVER_ATOMIC | DRIVER_GEM | DRIVER_MODESET,
+	.fops = &lk_fops,
+};
 
 static int lk_display_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
+	struct clk_bulk_data *clks;
 	struct lk_display *d;
-	struct fb_info *fb;
+	struct resource *res;
+	void __iomem *fb;
 	int ret;
 
 	if (!of_machine_is_compatible("oppo,cph2201"))
 		return -ENODEV;
-	fb = get_fb_info(0);
-	if (IS_ERR_OR_NULL(fb))
-		return -EPROBE_DEFER;
-	ret = fb->fix.smem_start == 0x784fc000 && fb->fix.line_length == 4352 &&
-	      fb->var.xres == 1080 && fb->var.yres == 2400;
-	put_fb_info(fb);
-	if (!ret)
-		return -ENODEV;
-	d = devm_kzalloc(dev, sizeof(*d), GFP_KERNEL);
-	if (!d)
-		return -ENOMEM;
+	d = devm_drm_dev_alloc(dev, &lk_drm_driver, struct lk_display, sysfb.dev);
+	if (IS_ERR(d))
+		return PTR_ERR(d);
 	d->dev = dev;
 	mutex_init(&d->lock);
+	ret = devm_clk_bulk_get_all_enabled(dev, &clks);
+	if (ret <= 0)
+		return dev_err_probe(dev, ret ?: -EINVAL, "missing display clocks\n");
+	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "scanout");
+	if (!res || res->start != 0x784fc000 || resource_size(res) < 4352 * 2400)
+		return -EINVAL;
+	fb = devm_ioremap_resource_wc(dev, res);
+	if (IS_ERR(fb))
+		return PTR_ERR(fb);
+	iosys_map_set_vaddr_iomem(&d->sysfb.fb_addr, fb);
 	d->dsi = devm_platform_ioremap_resource_byname(pdev, "dsi");
 	d->mutex = devm_platform_ioremap_resource_byname(pdev, "mutex");
 	d->left = devm_platform_ioremap_resource_byname(pdev, "left");
@@ -377,36 +529,42 @@ static int lk_display_probe(struct platform_device *pdev)
 		dev_warn(dev, "ANA6705 brightness setup failed (%d)\n", ret);
 	else
 		dev_info(dev, "ANA6705 brightness command complete\n");
-	INIT_DELAYED_WORK(&d->refresh, lk_refresh);
-	d->vt.notifier_call = lk_vt_update;
 	platform_set_drvdata(pdev, d);
-	ret = register_vt_notifier(&d->vt);
+	ret = lk_modeset_init(d);
 	if (ret)
 		return ret;
-	schedule_delayed_work(&d->refresh, msecs_to_jiffies(80));
+	ret = drm_dev_register(&d->sysfb.dev, 0);
+	if (ret)
+		return ret;
+	drm_client_setup(&d->sysfb.dev, d->sysfb.fb_format);
 	return 0;
 }
 
 static int lk_display_suspend(struct device *dev)
 {
 	struct lk_display *d = dev_get_drvdata(dev);
+	int ret;
 
-	disable_delayed_work_sync(&d->refresh);
-	guard(mutex)(&d->lock);
+	/* The command-mode panel retains the last frame in suspend. */
+	mutex_lock(&d->lock);
 	d->suspended = true;
-	return 0;
+	mutex_unlock(&d->lock);
+	ret = drm_mode_config_helper_suspend(&d->sysfb.dev);
+	if (ret) {
+		guard(mutex)(&d->lock);
+		d->suspended = false;
+	}
+	return ret;
 }
 
 static int lk_display_resume(struct device *dev)
 {
 	struct lk_display *d = dev_get_drvdata(dev);
 
-	/* The refresh worker rechecks the inherited power and overlay state. */
-	guard(mutex)(&d->lock);
+	mutex_lock(&d->lock);
 	d->suspended = false;
-	enable_delayed_work(&d->refresh);
-	schedule_delayed_work(&d->refresh, msecs_to_jiffies(80));
-	return 0;
+	mutex_unlock(&d->lock);
+	return drm_mode_config_helper_resume(&d->sysfb.dev);
 }
 
 static DEFINE_SIMPLE_DEV_PM_OPS(lk_display_pm, lk_display_suspend, lk_display_resume);
@@ -415,9 +573,10 @@ static void lk_display_shutdown(struct platform_device *pdev)
 {
 	struct lk_display *d = platform_get_drvdata(pdev);
 
-	unregister_vt_notifier(&d->vt);
-	cancel_delayed_work_sync(&d->refresh);
-	dev_info(d->dev, "%u console frames sent, %u GCE completions\n",
+	drm_dev_unplug(&d->sysfb.dev);
+	guard(mutex)(&d->lock);
+	d->stopped = true;
+	dev_info(d->dev, "%u DRM frames sent, %u GCE completions\n",
 		 d->frames, d->irq_frames);
 }
 
@@ -431,7 +590,7 @@ static struct platform_driver lk_display_driver = {
 	.shutdown = lk_display_shutdown,
 	.remove = lk_display_shutdown,
 	.driver = {
-		.name = "reno5pro-lk",
+		.name = "reno5pro-drm",
 		.of_match_table = lk_display_match,
 		.pm = pm_sleep_ptr(&lk_display_pm),
 	},

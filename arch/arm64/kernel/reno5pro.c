@@ -92,15 +92,10 @@ static int __init import_memory(const void *lk, int chosen)
 	}
 	if (i != -FDT_ERR_NOTFOUND || !count)
 		return -EINVAL;
-	if (have_fb) {
-		node = fdt_path_offset(board, "/chosen/framebuffer@784fc000");
+	if (have_fb && samsung_panel(lk, chosen)) {
+		node = fdt_path_offset(board, "/soc/display-refresh@1400e000");
 		if (fdt_setprop_string(board, node, "status", "okay"))
 			return -EINVAL;
-		if (samsung_panel(lk, chosen)) {
-			node = fdt_path_offset(board, "/soc/display-refresh@1400e000");
-			if (fdt_setprop_string(board, node, "status", "okay"))
-				return -EINVAL;
-		}
 	}
 	n = fdt_num_mem_rsv(lk);
 	if (n < 0)

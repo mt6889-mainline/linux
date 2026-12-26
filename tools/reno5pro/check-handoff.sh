@@ -62,17 +62,16 @@ int main(void) {
         const void *q=fdt_getprop(lk,fdt_path_offset(lk,i?"/chosen":"/memory"),name,&b);
         assert(p && q && a==b && !memcmp(p,q,a));
     }
-    int fb = fdt_path_offset(lk, "/chosen/framebuffer@784fc000");
     int dsi = fdt_path_offset(lk, "/soc/display-refresh@1400e000");
-    const char *status = fdt_getprop(lk, fb, "status", NULL);
+    const char *status = fdt_getprop(lk, dsi, "status", NULL);
     assert(status && !strcmp(status, "okay"));
-    status = fdt_getprop(lk, dsi, "status", NULL);
-    assert(status && !strcmp(status, "okay"));
+    assert(fdt_node_offset_by_compatible(lk, -1, "simple-framebuffer") < 0);
     int mutex = fdt_node_offset_by_compatible(orig, -1, "mediatek,mt6885-disp-mutex");
     int mlen, dlen;
     const void *mreg = fdt_getprop(orig, mutex, "reg", &mlen);
     const fdt32_t *dreg = fdt_getprop(lk, dsi, "reg", &dlen);
-    assert(mreg && dreg && mlen == 16 && dlen >= 32 && !memcmp(mreg, dreg + 4, 16));
+    assert(mreg && dreg && mlen == 16 && dlen == 80 && !memcmp(mreg, dreg + 4, 16));
+    assert(fdt32_to_cpu(dreg[17]) == 0x784fc000 && fdt32_to_cpu(dreg[19]) == 0x9f6000);
     int len;
     const unsigned char *fuses = fdt_getprop(orig, fdt_path_offset(orig, "/chosen"),
                                              "atag,devinfo", &len);
