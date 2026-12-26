@@ -4,11 +4,12 @@
  *
  * The original MT6885 VCU ABI is implemented by an ARM daemon. It has two
  * receiver threads, one for each codec direction, and a shared data area.
- * Only format discovery is supported here. No MMIO, physical addresses,
- * command queues or arbitrary DMA mappings are delegated to the daemon.
+ * No MMIO, physical addresses, command queues or arbitrary DMA mappings
+ * are delegated to the daemon.
  */
 #define pr_fmt(fmt) "mtk-vcu: " fmt
 
+#include <linux/completion.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
@@ -16,6 +17,7 @@
 #include <linux/mutex.h>
 #include <linux/pid.h>
 #include <linux/sched/signal.h>
+#include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/videodev2.h>
 #include <linux/vmalloc.h>
@@ -25,14 +27,27 @@
 
 #define VCU_INIT		0
 #define VCU_DEC_COMMON		1
+#define VCU_DEC_H264		2
 #define VCU_ENC_COMMON		14
+#define VCU_ENC_H264		15
 #define VCU_IPI_MAX		50
+#define VCU_DEC_OPEN		0xa000
+#define VCU_DEC_CLOSE		0xa003
 #define VCU_DEC_QUERY		0xa006
 #define VCU_DEC_QUERY_ACK	0xb006
+#define VCU_ENC_OPEN		0xc000
+#define VCU_ENC_CLOSE		0xc003
 #define VCU_ENC_QUERY		0xc004
 #define VCU_ENC_QUERY_ACK	0xd004
 #define VCU_DEC_GET_FORMATS	8
 #define VCU_ENC_GET_FORMATS	0
+
+#define VCU_ACK_OFFSET		0x1000
+#define VCU_TIMEOUT_MS		1500
+
+/* Size of the MT6885 vdec_vsi and venc_vsi in the shared data area. */
+#define VCU_DEC_VSI_SIZE	10424
+#define VCU_ENC_VSI_SIZE	1248
 
 struct vcu_init {
 	u32 running;
@@ -60,12 +75,51 @@ struct vcu_ack {
 	u32 padding;
 };
 
+struct vcu_open_msg {
+	u32 cmd;
+	u32 reserved;
+	u64 instance;
+};
+
+struct vcu_close_msg {
+	u32 cmd;
+	u32 address;
+};
+
+struct vcu_session_ack {
+	u32 cmd;
+	s32 status;
+	u64 instance;
+	u32 address;
+	u32 reserved;
+};
+
+static_assert(sizeof(struct vcu_open_msg) == 16);
+static_assert(sizeof(struct vcu_close_msg) == 8);
+static_assert(sizeof(struct vcu_session_ack) == 24);
 static_assert(sizeof(struct mtk_vcu_message) == 88);
 static_assert(sizeof(struct mtk_vcu_format) == 12);
 static_assert(sizeof(struct vcu_query) == 24);
 static_assert(sizeof(struct vcu_ack) == 40);
 
+struct mtk_vcu_ctx {
+	u64 instance;
+	u32 address;
+	bool encoder;
+};
+
+struct vcu_transaction {
+	struct mtk_vcu_message request;
+	struct completion done;
+	u32 expected;
+	int result;
+};
+
 struct vcu_channel {
+	struct mtk_vcu_ctx *ctx;
+	struct vcu_transaction *active;
+	u64 serial;
+	bool h264;
 	struct mtk_vcu_format formats[MTK_VCU_MAX_DEC_FORMATS];
 	unsigned int count;
 	bool pending;
@@ -80,12 +134,14 @@ struct vcu_session {
 	unsigned long size;
 	bool running;
 	bool stopped;
-	u32 generation;
+	u64 generation;
 	struct vcu_channel channels[2];
 };
 
 /* All descriptors and mappings of the daemon belong to one session. */
 static struct vcu_session vcu;
+/* Never reuse tokens across daemon exits. Protected by vcu_lock. */
+static u64 vcu_serial;
 static DEFINE_MUTEX(vcu_lock);
 static DECLARE_WAIT_QUEUE_HEAD(vcu_wait);
 
@@ -117,6 +173,140 @@ int mtk_vcu_get_formats(bool encoder, struct mtk_vcu_format *formats, unsigned i
 }
 EXPORT_SYMBOL_GPL(mtk_vcu_get_formats);
 
+static void vcu_finish(struct vcu_channel *chan, int result)
+{
+	struct vcu_transaction *txn = chan->active;
+
+	lockdep_assert_held(&vcu_lock);
+	chan->active = NULL;
+	WRITE_ONCE(chan->pending, false);
+	chan->dispatched = false;
+	txn->result = result;
+	complete(&txn->done);
+}
+
+static void vcu_disconnect(void)
+{
+	unsigned int i;
+
+	lockdep_assert_held(&vcu_lock);
+	for (i = 0; i < ARRAY_SIZE(vcu.channels); i++) {
+		struct vcu_channel *chan = &vcu.channels[i];
+
+		if (chan->active)
+			vcu_finish(chan, -ESHUTDOWN);
+		chan->ctx = NULL;
+		chan->count = 0;
+		chan->dispatched = false;
+		chan->h264 = false;
+		WRITE_ONCE(chan->pending, false);
+	}
+	vcu.running = false;
+	WRITE_ONCE(vcu.stopped, true);
+	wake_up_all(&vcu_wait);
+}
+
+static int vcu_call(struct mtk_vcu_ctx *ctx, u32 cmd, const void *data, size_t size)
+{
+	struct vcu_channel *chan = &vcu.channels[ctx->encoder];
+	struct vcu_transaction txn = {
+		.request.id = ctx->encoder ? VCU_ENC_H264 : VCU_DEC_H264,
+		.request.len = size,
+		.expected = cmd + VCU_ACK_OFFSET,
+	};
+
+	if (size > sizeof(txn.request.data))
+		return -EMSGSIZE;
+	memcpy(txn.request.data, data, size);
+	init_completion(&txn.done);
+	{
+		guard(mutex)(&vcu_lock);
+		if (chan->ctx != ctx)
+			return -ESHUTDOWN;
+		if (chan->active)
+			return -EBUSY;
+		chan->active = &txn;
+		chan->serial = ++vcu_serial;
+		WRITE_ONCE(chan->pending, true);
+		wake_up_all(&vcu_wait);
+	}
+
+	/* Detach the stack transaction before returning, even on timeout. */
+	wait_for_completion_timeout(&txn.done, msecs_to_jiffies(VCU_TIMEOUT_MS));
+	guard(mutex)(&vcu_lock);
+	if (chan->active == &txn)
+		vcu_finish(chan, -ETIMEDOUT);
+	return txn.result;
+}
+
+/**
+ * mtk_vcu_h264_open() - acquire a daemon AVC session
+ * @encoder: true for encoding, false for decoding
+ *
+ * Only one session per direction is supported. The caller must serialize
+ * operations on each session and release it with mtk_vcu_h264_close().
+ *
+ * Return: an opaque session handle or an error pointer.
+ */
+struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder)
+{
+	struct vcu_channel *chan = &vcu.channels[encoder];
+	struct mtk_vcu_ctx *ctx __free(kfree) = kzalloc_obj(*ctx);
+	struct vcu_open_msg msg = { .cmd = encoder ? VCU_ENC_OPEN : VCU_DEC_OPEN };
+	int ret;
+
+	if (!ctx)
+		return ERR_PTR(-ENOMEM);
+	{
+		guard(mutex)(&vcu_lock);
+		if (!vcu.running)
+			return ERR_PTR(-ENODEV);
+		if (!chan->count)
+			return ERR_PTR(-EAGAIN);
+		if (!chan->h264)
+			return ERR_PTR(-EOPNOTSUPP);
+		if (chan->ctx)
+			return ERR_PTR(-EBUSY);
+		ctx->encoder = encoder;
+		ctx->instance = ++vcu_serial;
+		msg.instance = ctx->instance;
+		chan->ctx = ctx;
+	}
+	ret = vcu_call(ctx, msg.cmd, &msg, sizeof(msg));
+	if (ret) {
+		guard(mutex)(&vcu_lock);
+		if (chan->ctx == ctx)
+			chan->ctx = NULL;
+		return ERR_PTR(ret);
+	}
+	return_ptr(ctx);
+}
+EXPORT_SYMBOL_GPL(mtk_vcu_h264_open);
+
+/**
+ * mtk_vcu_h264_close() - release an AVC session, including on daemon failure
+ * @ctx: session returned by mtk_vcu_h264_open()
+ *
+ * Return: 0 on success or a negative error code.
+ */
+int mtk_vcu_h264_close(struct mtk_vcu_ctx *ctx)
+{
+	struct vcu_channel *chan = &vcu.channels[ctx->encoder];
+	struct vcu_close_msg msg = {
+		.cmd = ctx->encoder ? VCU_ENC_CLOSE : VCU_DEC_CLOSE,
+		.address = ctx->address,
+	};
+	int ret;
+
+	ret = vcu_call(ctx, msg.cmd, &msg, sizeof(msg));
+	guard(mutex)(&vcu_lock);
+	if (chan->ctx == ctx)
+		chan->ctx = NULL;
+	kfree(ctx);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(mtk_vcu_h264_close);
+
 static int vcu_init_service(const struct mtk_vcu_message *msg)
 {
 	struct vcu_init init;
@@ -130,21 +320,40 @@ static int vcu_init_service(const struct mtk_vcu_message *msg)
 	guard(mutex)(&vcu_lock);
 	if (init.running && vcu.running)
 		return -EALREADY;
-	vcu.generation++;
-	memset(vcu.channels, 0, sizeof(vcu.channels));
-	vcu.running = init.running;
-	WRITE_ONCE(vcu.stopped, !init.running);
-	WRITE_ONCE(vcu.channels[0].pending, vcu.running);
-	WRITE_ONCE(vcu.channels[1].pending, vcu.running);
-	wake_up_all(&vcu_wait);
+	if (!init.running) {
+		vcu_disconnect();
+	} else {
+		vcu.generation = ++vcu_serial;
+		vcu.channels[0].serial = vcu.generation;
+		vcu.channels[1].serial = vcu.generation;
+		vcu.running = true;
+		WRITE_ONCE(vcu.stopped, false);
+		WRITE_ONCE(vcu.channels[0].pending, true);
+		WRITE_ONCE(vcu.channels[1].pending, true);
+		wake_up_all(&vcu_wait);
+	}
 	pr_info("daemon %s\n", vcu.running ? "online" : "offline");
 	return 0;
+}
+
+static void vcu_format_query(struct mtk_vcu_message *msg, bool encoder)
+{
+	struct vcu_query query = {
+		.cmd = encoder ? VCU_ENC_QUERY : VCU_DEC_QUERY,
+		.param = encoder ? VCU_ENC_GET_FORMATS : VCU_DEC_GET_FORMATS,
+		.instance = encoder ? VCU_ENC_COMMON : VCU_DEC_COMMON,
+		.token = vcu.generation,
+	};
+
+	msg->id = query.instance;
+	msg->len = sizeof(query);
+	memcpy(msg->data, &query, sizeof(query));
 }
 
 static int vcu_get_message(struct mtk_vcu_message __user *out)
 {
 	struct mtk_vcu_message msg = {};
-	struct vcu_query query;
+	u64 serial;
 	struct vcu_channel *chan;
 	bool encoder;
 	s32 id;
@@ -166,20 +375,18 @@ static int vcu_get_message(struct mtk_vcu_message __user *out)
 			return -ESHUTDOWN;
 		if (!chan->pending)
 			return -EAGAIN;
-		msg.id = encoder ? VCU_ENC_COMMON : VCU_DEC_COMMON;
-		msg.len = sizeof(query);
-		query.cmd = encoder ? VCU_ENC_QUERY : VCU_DEC_QUERY;
-		query.param = encoder ? VCU_ENC_GET_FORMATS : VCU_DEC_GET_FORMATS;
-		query.instance = msg.id;
-		query.token = vcu.generation;
-		memcpy(msg.data, &query, sizeof(query));
+		serial = chan->serial;
+		if (chan->active)
+			msg = chan->active->request;
+		else
+			vcu_format_query(&msg, encoder);
 		WRITE_ONCE(chan->pending, false);
 		chan->dispatched = true;
 	}
 
 	if (copy_to_user(out, &msg, sizeof(msg))) {
 		guard(mutex)(&vcu_lock);
-		if (query.token == vcu.generation && chan->dispatched) {
+		if (serial == chan->serial && chan->dispatched) {
 			chan->dispatched = false;
 			WRITE_ONCE(chan->pending, true);
 			wake_up_all(&vcu_wait);
@@ -187,6 +394,48 @@ static int vcu_get_message(struct mtk_vcu_message __user *out)
 		return -EFAULT;
 	}
 	return 0;
+}
+
+static bool vcu_valid_address(u32 address, size_t size)
+{
+	lockdep_assert_held(&vcu_lock);
+	return vcu.base && address >= vcu.base && size <= vcu.size &&
+	       address - vcu.base <= vcu.size - size;
+}
+
+static int vcu_session_ack(const struct mtk_vcu_message *msg)
+{
+	bool encoder = msg->id == VCU_ENC_H264;
+	struct vcu_channel *chan = &vcu.channels[encoder];
+	struct vcu_session_ack ack;
+	int ret = 0;
+
+	if (msg->len < offsetofend(struct vcu_session_ack, instance))
+		return -EINVAL;
+	memcpy(&ack, msg->data, sizeof(ack));
+	guard(mutex)(&vcu_lock);
+	if (!chan->active || !chan->dispatched || ack.instance != chan->ctx->instance)
+		return -ESTALE;
+	if (ack.cmd != chan->active->expected)
+		return -EPROTO;
+	if (ack.status) {
+		pr_warn_ratelimited("command %#x status %d\n", ack.cmd, ack.status);
+		vcu_finish(chan, -EIO);
+		return 0;
+	}
+	if (ack.cmd == VCU_ENC_OPEN + VCU_ACK_OFFSET ||
+	    ack.cmd == VCU_DEC_OPEN + VCU_ACK_OFFSET) {
+		size_t size = encoder ? VCU_ENC_VSI_SIZE : VCU_DEC_VSI_SIZE;
+
+		if (msg->len < offsetofend(struct vcu_session_ack, address))
+			ret = -EPROTO;
+		else if (!vcu_valid_address(ack.address, size))
+			ret = -ERANGE;
+		else
+			chan->ctx->address = ack.address;
+	}
+	vcu_finish(chan, ret);
+	return ret;
 }
 
 static int vcu_format_ack(const struct mtk_vcu_message *msg)
@@ -211,17 +460,15 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 		return -EPROTO;
 
 	guard(mutex)(&vcu_lock);
-	if (!vcu.running || !chan->dispatched || ack.token != vcu.generation)
+	if (chan->active || !chan->dispatched || ack.token != vcu.generation)
 		return -ESTALE;
 	if (ack.status)
 		return -EIO;
 
 	/* Only the relocated DMEM area can supply capability tables. */
-	if (!vcu.base || ack.address < vcu.base || bytes > vcu.size)
+	if (!vcu_valid_address(ack.address, bytes))
 		return -ERANGE;
 	offset = ack.address - vcu.base;
-	if (offset > vcu.size - bytes)
-		return -ERANGE;
 
 	/* Validate a private snapshot, never the writable shared mapping. */
 	memcpy(chan->formats, vcu.shmem + offset, bytes);
@@ -237,6 +484,7 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 	if (!i)
 		return -ENODATA;
 	chan->count = i;
+	chan->h264 = h264;
 	chan->dispatched = false;
 	pr_info("%s formats %u H264 %d\n", encoder ? "encoder" : "decoder", i, h264);
 	return 0;
@@ -258,7 +506,12 @@ static long vcu_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EFAULT;
 		if (msg.len > sizeof(msg.data))
 			return -EMSGSIZE;
-		ret = msg.id == VCU_INIT ? vcu_init_service(&msg) : vcu_format_ack(&msg);
+		if (msg.id == VCU_INIT)
+			ret = vcu_init_service(&msg);
+		else if (msg.id == VCU_DEC_H264 || msg.id == VCU_ENC_H264)
+			ret = vcu_session_ack(&msg);
+		else
+			ret = vcu_format_ack(&msg);
 		if (ret)
 			pr_warn_ratelimited("IPI %d length %u rejected: %d\n", msg.id, msg.len, ret);
 		return ret;
@@ -318,6 +571,7 @@ static int vcu_release(struct inode *inode, struct file *file)
 {
 	guard(mutex)(&vcu_lock);
 	if (!--vcu.opens) {
+		vcu_disconnect();
 		put_pid(vcu.owner);
 		vfree(vcu.shmem);
 		memset(&vcu, 0, sizeof(vcu));
