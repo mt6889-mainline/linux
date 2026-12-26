@@ -3,6 +3,7 @@
 """Build a CPH2201 boot v2 image, preserving the LK DT table and board metadata."""
 from pathlib import Path
 import gzip
+import os
 import hashlib
 import struct
 import sys
@@ -16,8 +17,9 @@ align = lambda n: (n + page - 1) // page * page
 start = page + align(ks) + align(rs)
 dtb = stock[start:start+ds]
 assert dtb == Path('AIK/AIK-Linux/split_img/boot.img-dtb').read_bytes()
-image = bytearray(Path('.work/kernel/arch/arm64/boot/Image').read_bytes())
-board = Path('.work/kernel/arch/arm64/kernel/reno5pro-board.dtb').read_bytes()
+build = Path(os.environ.get('RENO_BUILD', '.work/kernel')) / 'arch/arm64'
+image = bytearray((build / 'boot/Image').read_bytes())
+board = (build / 'kernel/reno5pro-board.dtb').read_bytes()
 assert image.count(board) == 1 and image[56:60] == b'ARMd'
 assert ka + struct.unpack_from('<Q',image,16)[0] < ra
 struct.pack_into('<Q', image, 8, ka - 0x40000000)

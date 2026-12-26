@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 set -euo pipefail
+if [[ ${1:-} == arch-v2-test ]]; then
+    export RENO_DISPLAY=v2
+else
+    export RENO_DISPLAY=lk
+fi
 source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 case "${1:-}" in
-    test|arch-test) seconds=45 ;;
+    test|arch-test|arch-v2-test) seconds=45 ;;
     shell|arch-shell) seconds=0 ;;
-    *) echo 'Specify test, shell, arch-test or arch-shell' >&2; exit 2 ;;
+    *) echo 'Specify test, shell, arch-test, arch-v2-test or arch-shell' >&2; exit 2 ;;
 esac
 kernel_make reno5pro_defconfig
-kernel_make Image headers mediatek/mt6885-oppo-reno5pro.dtb
+if [[ $RENO_DISPLAY == v2 ]]; then
+    kernel_make reno5pro-v2.config
+    for opt in DRM_MEDIATEK_V2 DRM_PANEL_OPPO_ANA6705 MTK_CMDQ_MBOX_EXT MTK_MML DRM_PANFROST; do
+        grep -qx "CONFIG_$opt=y" "$RENO_BUILD/.config"
+    done
+fi
+kernel_make Image headers "mediatek/$RENO_DTB.dtb"
 bash linux-7.4/tools/reno5pro/check-handoff.sh
 ramdisk="out/initramfs-$1.cpio.gz"
 bash linux-7.4/tools/reno5pro/ramdisk.sh "$seconds" "$ramdisk" "$1"

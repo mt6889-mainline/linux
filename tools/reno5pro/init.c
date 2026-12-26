@@ -771,7 +771,7 @@ int main(void)
 	arch_ok = arch && !status;
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
-	if (TIMEOUT)
+	if (TIMEOUT && !VENDOR_DISPLAY)
 		check_sleep();
 	ret = gadget(product, status ? "CPH2201 PID1" : "CPH2201 Bash uname dmesg OK");
 	chdir("/");

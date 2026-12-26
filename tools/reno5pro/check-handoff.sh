@@ -5,8 +5,8 @@ source "$(dirname "$0")/env.sh"
 cd "$ROOT"
 lib=linux-7.4/scripts/dtc/libfdt
 src=linux-7.4/arch/arm64/kernel/reno5pro.c
-build=.work/kernel
-cmp "$build/arch/arm64/boot/dts/mediatek/mt6885-oppo-reno5pro.dtb" \
+build=$RENO_BUILD
+cmp "$build/arch/arm64/boot/dts/mediatek/$RENO_DTB.dtb" \
     "$build/arch/arm64/kernel/reno5pro-board.dtb"
 {
 cat <<'C'
@@ -62,16 +62,47 @@ int main(void) {
         const void *q=fdt_getprop(lk,fdt_path_offset(lk,i?"/chosen":"/memory"),name,&b);
         assert(p && q && a==b && !memcmp(p,q,a));
     }
-    int dsi = fdt_path_offset(lk, "/soc/display-refresh@1400e000");
+    int v2 = fdt_path_offset(lk, "/display-subsystem") >= 0;
+    const char *path = v2 ? "/display-subsystem" : "/soc/display-refresh@1400e000";
+    int dsi = fdt_path_offset(lk, path);
     const char *status = fdt_getprop(lk, dsi, "status", NULL);
     assert(status && !strcmp(status, "okay"));
     assert(fdt_node_offset_by_compatible(lk, -1, "simple-framebuffer") < 0);
-    int mutex = fdt_node_offset_by_compatible(orig, -1, "mediatek,mt6885-disp-mutex");
-    int mlen, dlen;
-    const void *mreg = fdt_getprop(orig, mutex, "reg", &mlen);
-    const fdt32_t *dreg = fdt_getprop(lk, dsi, "reg", &dlen);
-    assert(mreg && dreg && mlen == 16 && dlen == 80 && !memcmp(mreg, dreg + 4, 16));
-    assert(fdt32_to_cpu(dreg[17]) == 0x784fc000 && fdt32_to_cpu(dreg[19]) == 0x9f6000);
+    if (v2) {
+        assert(fdt_path_offset(lk, "/soc/display-refresh@1400e000") < 0);
+        assert(fdt_node_offset_by_compatible(lk, -1, "oppo,cph2201-ana6705") >= 0);
+        int cnt = 0, comp;
+        fdt_for_each_subnode(comp, lk, dsi) {
+            int bytes;
+            const char *name = fdt_getprop(lk, comp, "compatible", NULL);
+            const void *reg = fdt_getprop(lk, comp, "reg", &bytes);
+            int source = -1;
+            assert(name && reg && bytes == 16);
+            while ((source = fdt_node_offset_by_compatible(orig, source, name)) >= 0) {
+                const void *raw = fdt_getprop(orig, source, "reg", &bytes);
+                if (!raw || bytes != 16 || memcmp(raw, reg, 16)) continue;
+                const void *irq = fdt_getprop(lk, comp, "interrupts", &bytes);
+                if (irq) {
+                    assert(bytes == 12);
+                    raw = fdt_getprop(orig, source, "interrupts", &bytes);
+                    assert(raw && bytes == 12 && !memcmp(raw, irq, 12));
+                }
+                break;
+            }
+            assert(source >= 0);
+            cnt++;
+        }
+        printf("Verified %d downstream display register ranges against LK.\n", cnt);
+        assert(cnt == 30);
+        assert(fdt_getprop(lk, fdt_path_offset(lk, "/chosen"), "atag,videolfb", NULL));
+    } else {
+        int mutex = fdt_node_offset_by_compatible(orig, -1, "mediatek,mt6885-disp-mutex");
+        int mlen, dlen;
+        const void *mreg = fdt_getprop(orig, mutex, "reg", &mlen);
+        const fdt32_t *dreg = fdt_getprop(lk, dsi, "reg", &dlen);
+        assert(mreg && dreg && mlen == 16 && dlen == 80 && !memcmp(mreg, dreg + 4, 16));
+        assert(fdt32_to_cpu(dreg[17]) == 0x784fc000 && fdt32_to_cpu(dreg[19]) == 0x9f6000);
+    }
     int len;
     const unsigned char *fuses = fdt_getprop(orig, fdt_path_offset(orig, "/chosen"),
                                              "atag,devinfo", &len);
@@ -91,7 +122,7 @@ int main(void) {
     reno5pro_fixup_fdt(lk);
     int tc = fdt_node_offset_by_compatible(lk, -1, "mediatek,mt6893-lvts-ap");
     assert(!strcmp(fdt_getprop(lk, tc, "status", NULL), "disabled"));
-    dsi = fdt_path_offset(lk, "/soc/display-refresh@1400e000");
+    dsi = fdt_path_offset(lk, path);
     status = fdt_getprop(lk, dsi, "status", NULL);
     assert(status && !strcmp(status, "disabled"));
     printf("Matched %d hardware reservations, memory and initrd bounds.\n",count);
