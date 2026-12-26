@@ -5,7 +5,10 @@
  * Copyright (c) 2021 MediaTek Inc.
  */
 #include <linux/clk-provider.h>
+#include <linux/mfd/syscon.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
 
 #include "clk-gate.h"
@@ -103,12 +106,42 @@ static const struct of_device_id mt6885_vcodec_ids[] = {
 };
 MODULE_DEVICE_TABLE(of, mt6885_vcodec_ids);
 
+/*
+ * The local handshake clocks must run until SPM has isolated the ports.
+ * Restore the MT6885 power gate defaults after the last clock user exits.
+ * The domain loses the gate state when the SRAM powers down.
+ */
+static int mt6885_vcodec_runtime_suspend(struct device *dev)
+{
+	const struct mtk_clk_desc *desc = device_get_match_data(dev);
+	struct regmap *map = device_node_to_regmap(dev->of_node);
+	int ret;
+
+	if (IS_ERR(map))
+		return PTR_ERR(map);
+	if (desc == &venc0_desc || desc == &venc1_desc)
+		return regmap_write(map, venc_cg.set_ofs, BIT(28) | BIT(4) | BIT(0));
+
+	ret = regmap_write(map, vdec_cg.set_ofs, BIT(0));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, lat_cg.set_ofs, BIT(0));
+	if (ret)
+		return ret;
+	return regmap_write(map, larb_cg.set_ofs, BIT(0));
+}
+
+static const struct dev_pm_ops mt6885_vcodec_pm = {
+	RUNTIME_PM_OPS(mt6885_vcodec_runtime_suspend, NULL, NULL)
+};
+
 static struct platform_driver mt6885_vcodec_driver = {
 	.probe = mtk_clk_simple_probe,
 	.remove = mtk_clk_simple_remove,
 	.driver = {
 		.name = "clk-mt6885-vcodec",
 		.of_match_table = mt6885_vcodec_ids,
+		.pm = pm_ptr(&mt6885_vcodec_pm),
 	},
 };
 module_platform_driver(mt6885_vcodec_driver);
