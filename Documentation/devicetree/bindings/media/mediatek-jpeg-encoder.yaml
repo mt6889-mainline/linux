@@ -16,6 +16,7 @@ properties:
   compatible:
     oneOf:
       - enum:
+          - mediatek,mt6885-jpgenc
           - mediatek,mt8189-jpgenc
       - items:
           - enum:
@@ -68,6 +69,19 @@ required:
   - iommus
 
 allOf:
+  - if:
+      properties:
+        compatible:
+          const: mediatek,mt6885-jpgenc
+    then:
+      properties:
+        iommus:
+          items:
+            - description: Luma DMA read
+            - description: Chroma DMA read
+            - description: Quantization table read
+            - description: Bitstream DMA write
+
   - if:
       properties:
         compatible:

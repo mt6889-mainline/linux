@@ -17,6 +17,7 @@ properties:
     oneOf:
       - enum:
           - mediatek,mt2701-jpgdec
+          - mediatek,mt6885-jpgdec
           - mediatek,mt8173-jpgdec
           - mediatek,mt8189-jpgdec
       - items:
@@ -39,6 +40,9 @@ properties:
     oneOf:
       - items:
           - const: jpgdec
+      - items:
+          - const: jpgdec
+          - const: jpgdec-c1
       - items:
           - const: jpgdec-smi
           - const: jpgdec
@@ -73,6 +77,31 @@ required:
   - iommus
 
 allOf:
+  - if:
+      properties:
+        compatible:
+          const: mediatek,mt6885-jpgdec
+    then:
+      properties:
+        clock-names:
+          items:
+            - const: jpgdec
+            - const: jpgdec-c1
+        iommus:
+          items:
+            - description: Core 0 output DMA write
+            - description: Core 0 bitstream DMA read
+            - description: Core 1 output DMA write
+            - description: Core 1 bitstream DMA read
+            - description: Core 1 Huffman offset access
+            - description: Core 0 Huffman offset access
+    else:
+      properties:
+        clock-names:
+          not:
+            contains:
+              const: jpgdec-c1
+
   - if:
       properties:
         compatible:
