@@ -18,6 +18,7 @@
 #define EVT_COMMAND_COMPLETE 0x0e
 #define READ_LOCAL_VERSION 0x1001
 #define READ_BD_ADDR 0x1009
+#define LE_READ_LOCAL_FEATURES 0x2003
 
 struct hci_dev_info {
 	uint16_t id;
@@ -103,6 +104,23 @@ static int check_controller(int fd, char *msg, size_t size)
 	return 0;
 }
 
+static int check_le_after_idle(int fd)
+{
+	static const char success[] = "CPH2201 Bluetooth LE features verified after 200 ms pause\n";
+	uint8_t features[8];
+	int ret;
+
+	/* Leave time for the 32 ms BTIF idle timer before the next command. */
+	msleep(200);
+	ret = read_local(fd, LE_READ_LOCAL_FEATURES, features, sizeof(features));
+	if (ret)
+		return ret;
+	if (!memcmp(features, (uint8_t[8]){ 0 }, sizeof(features)))
+		return -EOPNOTSUPP;
+	write(1, success, sizeof(success) - 1);
+	return 0;
+}
+
 int main(void)
 {
 	const char *stage = "socket";
@@ -125,6 +143,10 @@ int main(void)
 	}
 	stage = "controller check";
 	ret = check_controller(fd, msg, sizeof(msg));
+	if (!ret) {
+		stage = "LE features after idle";
+		ret = check_le_after_idle(fd);
+	}
 	if (ioctl(fd, HCIDEVDOWN, 0) < 0 && !ret) {
 		stage = "power down";
 		ret = -errno;
