@@ -709,6 +709,16 @@ static int scpsys_power_on(struct generic_pm_domain *genpd)
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
 
+	/* Take a clock reference without touching firmware-owned isolation. */
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_FIRMWARE_ON)) {
+		if (!scpsys_domain_is_on(pd))
+			return dev_err_probe(scpsys->dev, -ENODEV,
+					     "%s: firmware left domain off\n",
+					     pd->genpd.name);
+
+		return clk_bulk_prepare_enable(pd->num_clks, pd->clks);
+	}
+
 	ret = scpsys_regulator_enable(pd->supply);
 	if (ret)
 		return ret;
@@ -798,6 +808,11 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 {
 	struct scpsys *scpsys = pd->scpsys;
 	int ret;
+
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_FIRMWARE_ON)) {
+		clk_bulk_disable_unprepare(pd->num_clks, pd->clks);
+		return 0;
+	}
 
 	ret = scpsys_bus_protect_enable(pd, 0);
 	if (ret < 0)
@@ -1013,7 +1028,7 @@ generic_pm_domain *scpsys_add_one_domain(struct scpsys *scpsys, struct device_no
 		if (domain_is_on)
 			dev_warn(scpsys->dev,
 				 "%pOF: A default off power domain has been ON\n", node);
-	} else if (MTK_SCPD_CAPS(pd, MTK_SCPD_ALWAYS_ON)) {
+	} else if (MTK_SCPD_CAPS(pd, MTK_SCPD_ALWAYS_ON | MTK_SCPD_FIRMWARE_ON)) {
 		pd->genpd.flags |= GENPD_FLAG_ALWAYS_ON;
 	}
 
