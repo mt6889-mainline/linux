@@ -145,6 +145,33 @@ static int __init import_lvts(const void *lk, int chosen)
 	return 0;
 }
 
+/* Pass only the MT6885 VCORE bin and the rates trained by LK. */
+static int __init import_dram(const void *lk, int chosen)
+{
+	const u8 *fuses;
+	const fdt32_t *rates;
+	int src, dst, len;
+	u32 bin;
+
+	src = fdt_node_offset_by_compatible(lk, -1, "mediatek,mt6885-dramc");
+	dst = fdt_node_offset_by_compatible(board, -1, "mediatek,mt6885-dvfsrc");
+	if (src < 0 || dst < 0)
+		return 0;
+
+	fuses = fdt_getprop(lk, chosen, "atag,devinfo", &len);
+	if (!fuses || len < 136 * sizeof(u32) || get_unaligned_le32(fuses) < 135)
+		return 0;
+	bin = get_unaligned_le32(fuses + 135 * sizeof(u32)) & 7;
+
+	rates = fdt_getprop(lk, src, "freq_step", &len);
+	if (!rates || len != 7 * sizeof(*rates))
+		return 0;
+	if (set_size(dst, "mediatek,vcore-bin", bin) ||
+	    fdt_setprop(board, dst, "mediatek,dram-rates", rates, len))
+		return -EINVAL;
+	return 0;
+}
+
 void __init reno5pro_fixup_fdt(void *lk)
 {
 	int chosen, dest;
@@ -162,6 +189,7 @@ void __init reno5pro_fixup_fdt(void *lk)
 	    copy_prop(lk, fdt_path_offset(lk, "/memory"),
 		      fdt_path_offset(board, "/memory@40000000"), "reg") ||
 	    import_memory(lk, chosen) || import_lvts(lk, chosen) ||
+	    import_dram(lk, chosen) ||
 	    fdt_pack(board) ||
 	    fdt_totalsize(board) > fdt_totalsize(lk))
 		goto fail;
