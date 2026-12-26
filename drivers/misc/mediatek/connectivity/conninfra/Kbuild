@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# MT6885 powers CONN via the built-in platform SPM sequence. Its clock
+# buffer is hardware controlled. Use the stock user firmware build mode.
+ccflags-y += -DCONNINFRA_PLAT_ALPS=1 -DCONNINFRA_PLAT_BUILD_MODE=3
+ccflags-y += -DMTK_CONNINFRA_CLOCK_BUFFER_API_AVAILABLE=0
+ccflags-y += -DMTK_WCN_REMOVE_KERNEL_MODULE -DCONNINFRA_DBG_SUPPORT=0
+ccflags-y += -Wno-missing-prototypes -Wno-unused-function
+
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include
+ccflags-y += -I$(srctree)/drivers/misc/mediatek/include/mt-plat
+ccflags-y += -I$(srctree)/include/linux/soc/mediatek/
+ccflags-y += -I$(srctree)/drivers/gpu/drm/mediatek/mediatek_v2
+ccflags-y += -I$(src)/../compat/include
+ccflags-y += -I$(src)/../connadp/common
+ccflags-y += -I$(src)/../connadp/power_throttling
+ccflags-y += -I$(src)/include
+ccflags-y += -I$(src)/base/include
+ccflags-y += -I$(src)/core/include
+ccflags-y += -I$(src)/conf/include
+ccflags-y += -I$(src)/drv_init/include
+ccflags-y += -I$(src)/platform/include
+ccflags-y += -I$(src)/debug_utility
+ccflags-y += -I$(src)/debug_utility/include
+ccflags-y += -I$(src)/debug_utility/connsyslog
+ccflags-y += -I$(src)/debug_utility/coredump
+ccflags-y += -I$(src)/debug_utility/metlog
+ccflags-y += -I$(src)/platform/mt6885/include
+
+obj-y += conninfra.o
+conninfra-y += base/ring.o
+conninfra-y += base/osal.o
+conninfra-y += base/msg_thread.o
+conninfra-y += core/conninfra_core.o
+conninfra-y += src/conninfra_dev.o
+conninfra-y += src/conninfra.o
+conninfra-y += conf/conninfra_conf.o
+conninfra-y += platform/consys_hw.o
+conninfra-y += platform/consys_hw_plat_data.o
+conninfra-y += platform/clock_mng.o
+conninfra-y += platform/pmic_mng.o
+conninfra-y += platform/emi_mng.o
+conninfra-y += platform/consys_reg_mng.o
+conninfra-y += platform/coredump_mng.o
+conninfra-y += platform/mt6885/mt6885.o
+conninfra-y += platform/mt6885/mt6885_pmic.o
+conninfra-y += platform/mt6885/mt6885_emi.o
+conninfra-y += platform/mt6885/mt6885_consys_reg.o
+conninfra-y += platform/mt6885/mt6885_pos.o
+conninfra-y += platform/mt6885/mt6885_coredump.o
+conninfra-y += drv_init/bluetooth_drv_init.o
+conninfra-y += drv_init/conn_drv_init.o
+conninfra-y += drv_init/fm_drv_init.o
+conninfra-y += drv_init/gps_drv_init.o
+conninfra-y += drv_init/wlan_drv_init.o
+conninfra-y += debug_utility/connsyslog/ring_emi.o
+conninfra-y += debug_utility/connsyslog/connsyslog.o
+conninfra-y += debug_utility/connsyslog/fw_log_mcu.o
+conninfra-y += debug_utility/connsyslog/fw_log_wifi_mcu.o
+conninfra-y += debug_utility/connsyslog/fw_log_bt_mcu.o
+conninfra-y += debug_utility/coredump/connsys_coredump.o
+conninfra-y += debug_utility/coredump/conndump_netlink.o
+conninfra-y += debug_utility/metlog/metlog.o

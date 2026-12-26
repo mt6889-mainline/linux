@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+menuconfig MTK_COMBO
+	bool "MediaTek MT6885 integrated connectivity"
+	depends on ARM64 && ARCH_MEDIATEK && OF && PM && REGULATOR && NET
+	select FW_LOADER
+	help
+	  Support the shared MT6885 connectivity infrastructure and front end.
+	  The companion radios require platform firmware and board calibration.
+
+if MTK_COMBO
+
+config MTK_COMBO_CHIP_CONSYS_6885
+	def_bool y
+
+config MTK_CONNSYS_DEDICATED_LOG_PATH
+	def_bool y
+
+config MTK_COMBO_BT
+	bool "MT6885 Bluetooth HCI"
+	depends on MTK_BTIF=y && BT=y
+	help
+	  Support the integrated Bluetooth controller over the BTIF transport.
+
+endif
