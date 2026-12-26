@@ -27,6 +27,7 @@
 #include <media/mediatek/mtk-vcu.h>
 #include <uapi/linux/mtk-vcu.h>
 
+#include "mtk-vcu-dma.h"
 #include "mtk-vcu-test.h"
 
 #define VCU_INIT		0
@@ -518,6 +519,17 @@ static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	if (task_tgid(current) != vcu.owner)
 		return -EPERM;
 	switch (cmd) {
+	case MTK_VCU_MVA_ALLOC:
+	case MTK_VCU_MVA_FREE:
+	case MTK_VCU_CACHE_FLUSH_ALL:
+	case MTK_VCU_CACHE_FLUSH:
+	case MTK_VCU_CACHE_INVALIDATE:
+		if (!IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA))
+			return -ENOTTY;
+		ret = mtk_vcu_dma_ioctl(file, cmd, ptr);
+		if (ret)
+			pr_warn_ratelimited("buffer ioctl %#x failed: %d\n", cmd, ret);
+		return ret;
 	case MTK_VCU_GET_OBJECT:
 		return vcu_get_message(ptr);
 	case MTK_VCU_SET_OBJECT:
@@ -600,6 +612,9 @@ static int vcu_mmap(struct file *file, struct vm_area_struct *vma)
 		vma->vm_ops = &vcu_window_ops;
 		return 0;
 	}
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA) &&
+	    vma->vm_pgoff >= MTK_VCU_MVA_BASE >> PAGE_SHIFT)
+		return mtk_vcu_dma_mmap(file, vma);
 	if (len > MTK_VCU_SHMEM_SIZE ||
 	    (vma->vm_pgoff != MTK_VCU_SHMEM_ALLOC >> PAGE_SHIFT &&
 	     vma->vm_pgoff != MTK_VCU_SHMEM_COMMIT >> PAGE_SHIFT)) {
@@ -634,6 +649,8 @@ static int vcu_open(struct inode *inode, struct file *file)
 static int vcu_release(struct inode *inode, struct file *file)
 {
 	guard(mutex)(&vcu_lock);
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA))
+		mtk_vcu_dma_release(file);
 	if (!--vcu.opens) {
 		vcu_disconnect();
 		put_pid(vcu.owner);

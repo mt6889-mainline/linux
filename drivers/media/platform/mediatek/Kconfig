@@ -30,3 +30,12 @@ config VIDEO_MEDIATEK_VCU_TEST
 	  not submit frames or access the codec engines.
 
 	  If unsure, say N.
+
+config VIDEO_MEDIATEK_VCU_DMA
+	bool "MediaTek MT6885 codec work buffers"
+	depends on VIDEO_MEDIATEK_VCU=y && MTK_IOMMU=y && ARM64
+	help
+	  Provide the MT6885 codec service with kernel-managed work buffers
+	  in the shared VDEC/VENC IOMMU window. This requires a translated
+	  device in the second 4 GiB region. Physical mappings and raw
+	  command queues are not supported.
