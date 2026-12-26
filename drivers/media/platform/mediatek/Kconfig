@@ -40,3 +40,14 @@ config VIDEO_MEDIATEK_VCU_DMA
 	  in the shared VDEC/VENC IOMMU window. This requires a translated
 	  device in the second 4 GiB region. Physical mappings and raw
 	  command queues are not supported.
+
+config VIDEO_MEDIATEK_VCU_GCE
+	bool "Inspect MediaTek MT6885 codec command lists"
+	depends on VIDEO_MEDIATEK_VCU_DMA=y
+	help
+	  Provide the video daemon with private scratch pages and check its
+	  non-secure GCE command lists against the MT6885 video registers
+	  and events. Log a summary for bring-up. This does not execute
+	  commands or report hardware completions.
+
+	  If unsure, say N.
