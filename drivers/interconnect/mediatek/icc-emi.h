@@ -8,6 +8,9 @@
 #ifndef __DRIVERS_INTERCONNECT_MEDIATEK_ICC_EMI_H
 #define __DRIVERS_INTERCONNECT_MEDIATEK_ICC_EMI_H
 
+/* MT6885 aggregates average and peak requests into one software bucket. */
+#define MTK_EMI_EP_COMBINED 3
+
 /**
  * struct mtk_icc_node - Mediatek EMI Interconnect Node
  * @name:      The interconnect node name which is shown in debugfs

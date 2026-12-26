@@ -48,6 +48,10 @@ static int mtk_emi_icc_set(struct icc_node *src, struct icc_node *dst)
 	switch (node->ep) {
 	case 0:
 		break;
+	case MTK_EMI_EP_COMBINED:
+		/* Only SW_BW_0..4 contribute to the MT6885 DDR QoS sum. */
+		return mtk_dvfsrc_send_request(dev, MTK_DVFSRC_CMD_BW,
+					       max(node->sum_avg, node->max_peak));
 	case 1:
 		ret = mtk_dvfsrc_send_request(dev, MTK_DVFSRC_CMD_PEAK_BW, node->max_peak);
 		if (ret) {

@@ -19,7 +19,7 @@
 static struct mtk_icc_node ddr_emi = {
 	.name = "ddr_emi",
 	.id = MT6885_SLAVE_DDR_EMI,
-	.ep = 1,
+	.ep = MTK_EMI_EP_COMBINED,
 };
 
 MT6885_NODE(mcusys, MASTER_MCUSYS, SLAVE_DDR_EMI);
