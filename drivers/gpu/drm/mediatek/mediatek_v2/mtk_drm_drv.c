@@ -4635,7 +4635,7 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 		}
 	}
 
-	drm_info(drm, "binding components\n");
+	dev_info(drm->dev, "binding components\n");
 	ret = component_bind_all(drm->dev, drm);
 	if (ret)
 		goto err_config_cleanup;
@@ -4645,7 +4645,7 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 	 * and each statically assigned to a crtc:
 	 * OVL0 -> COLOR0 -> AAL -> OD -> RDMA0 -> UFOE -> DSI0 ...
 	 */
-	drm_info(drm, "creating primary CRTC\n");
+	dev_info(drm->dev, "creating primary CRTC\n");
 	ret = mtk_drm_crtc_create(drm, private->data->main_path_data);
 	if (ret < 0)
 		goto err_component_unbind;
@@ -4745,7 +4745,7 @@ static int mtk_drm_kms_init(struct drm_device *drm)
 		iounmap(dsc);
 		iounmap(dsi);
 	}
-	drm_info(drm, "initializing LK scanout\n");
+	dev_info(drm->dev, "initializing LK scanout\n");
 	mtk_drm_first_enable(drm);
 
 
@@ -5052,15 +5052,15 @@ static int mtk_drm_bind(struct device *dev)
 	if (ret < 0)
 		goto err_free;
 
-	drm_info(drm, "registering KMS\n");
+	dev_info(drm->dev, "registering KMS\n");
 	ret = drm_dev_register(drm, 0);
 	if (ret < 0)
 		goto err_deinit;
 
-	drm_info(drm, "starting DRM clients\n");
+	dev_info(drm->dev, "starting DRM clients\n");
 	drm_client_setup(drm, NULL);
 
-	drm_info(drm, "DRM clients ready\n");
+	dev_info(drm->dev, "DRM clients ready\n");
 	mtk_layering_rule_init(drm);
 #ifdef DRM_OVL_SELF_PATTERN
 	mtk_drm_disp_test_init(drm);
