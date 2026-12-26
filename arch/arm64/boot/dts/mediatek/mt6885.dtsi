@@ -241,7 +241,7 @@
 			reg = <0 0x10006000 0 0x1000>;
 
 			spm: power-controller {
-				compatible = "mediatek,mt6893-power-controller";
+				compatible = "mediatek,mt6885-power-controller";
 				#address-cells = <1>;
 				#size-cells = <0>;
 				#power-domain-cells = <1>;
@@ -287,6 +287,38 @@
 							#power-domain-cells = <0>;
 						};
 					};
+				};
+
+				power-domain@b {
+					reg = <MT6893_POWER_DOMAIN_VDEC0>;
+					clocks = <&topckgen CLK_TOP_VDEC_SEL>;
+					clock-names = "vdec";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				power-domain@c {
+					reg = <MT6893_POWER_DOMAIN_VDEC1>;
+					clocks = <&topckgen CLK_TOP_VDEC_SEL>;
+					clock-names = "vdec";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				power-domain@d {
+					reg = <MT6893_POWER_DOMAIN_VENC0>;
+					clocks = <&topckgen CLK_TOP_VENC_SEL>;
+					clock-names = "venc";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
+				};
+
+				power-domain@e {
+					reg = <MT6893_POWER_DOMAIN_VENC1>;
+					clocks = <&topckgen CLK_TOP_VENC_SEL>;
+					clock-names = "venc";
+					mediatek,infracfg = <&infracfg>;
+					#power-domain-cells = <0>;
 				};
 
 				power-domain@11 {
@@ -688,6 +720,34 @@
 			clocks = <&mmsys CLK_MM_SMI_INFRA>, <&mmsys CLK_MM_SMI_COMMON>,
 				 <&mmsys CLK_MM_SMI_GALS>, <&mmsys CLK_MM_SMI_IOMMU>;
 			clock-names = "apb", "smi", "gals0", "gals1";
+		};
+
+		vdec_soc_clk: clock-controller@1600f000 {
+			compatible = "mediatek,mt6885-vdecsys-soc";
+			reg = <0 0x1600f000 0 0x1000>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_VDEC0>;
+			#clock-cells = <1>;
+		};
+
+		vdec_clk: clock-controller@1602f000 {
+			compatible = "mediatek,mt6885-vdecsys";
+			reg = <0 0x1602f000 0 0x1000>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_VDEC1>;
+			#clock-cells = <1>;
+		};
+
+		venc_clk: clock-controller@17000000 {
+			compatible = "mediatek,mt6885-vencsys";
+			reg = <0 0x17000000 0 0x1000>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_VENC0>;
+			#clock-cells = <1>;
+		};
+
+		venc_c1_clk: clock-controller@17800000 {
+			compatible = "mediatek,mt6885-vencsys-c1";
+			reg = <0 0x17800000 0 0x1000>;
+			power-domains = <&spm MT6893_POWER_DOMAIN_VENC1>;
+			#clock-cells = <1>;
 		};
 	};
 
