@@ -9308,7 +9308,8 @@ wlanCfgParseAddEntry(IN struct ADAPTER *prAdapter,
 	if (u4Len >= WLAN_CFG_KEY_LEN_MAX)
 		u4Len = WLAN_CFG_KEY_LEN_MAX - 1;
 
-	kalStrnCpy(aucKey, pucKeyHead, u4Len);
+	/* The token length excludes the NUL in these zeroed buffers. */
+	memcpy(aucKey, pucKeyHead, u4Len);
 
 	if (pucValueTail) {
 		if (pucValueHead > pucValueTail)
@@ -9321,7 +9322,7 @@ wlanCfgParseAddEntry(IN struct ADAPTER *prAdapter,
 	if (u4Len >= WLAN_CFG_VALUE_LEN_MAX)
 		u4Len = WLAN_CFG_VALUE_LEN_MAX - 1;
 
-	kalStrnCpy(aucValue, pucValueHead, u4Len);
+	memcpy(aucValue, pucValueHead, u4Len);
 
 	return wlanCfgSet(prAdapter, aucKey, aucValue, WLAN_CFG_DEFAULT);
 }
