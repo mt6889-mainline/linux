@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* MT6885 MCU clock dividers. Keep PLL rates and rail voltages set by LK. */
+/* MT6885 MCU clock dividers. Keep the PLL rates set by LK. */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
@@ -38,20 +38,25 @@ static unsigned long mt6885_mcu_rate(struct clk_hw *hw, unsigned long parent)
 	return 0;
 }
 
-/* Change only the post-PLL dividers. LK owns the PLLs and rail settings. */
+/* Only the post-PLL dividers change. OPP consumers manage the supplies. */
 static int mt6885_cpu_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
 {
 	unsigned long parent = req->best_parent_rate;
-	unsigned long half = parent / 2;
+	unsigned long best = 0;
+	int div;
 
-	if (!parent || req->max_rate < half || req->min_rate > parent)
+	for (div = MCU_DIV_HALF; div >= MCU_DIV_ONE; div--) {
+		unsigned long rate = parent * (12 - div) / 4;
+
+		if (rate < req->min_rate || rate > req->max_rate)
+			continue;
+		best = rate;
+		if (best >= req->rate)
+			break;
+	}
+	if (!best)
 		return -EINVAL;
-	if (req->max_rate < parent && req->min_rate > half)
-		return -EINVAL;
-	if (req->max_rate < parent || (req->min_rate <= half && req->rate <= half))
-		req->rate = half;
-	else
-		req->rate = parent;
+	req->rate = best;
 	return 0;
 }
 
@@ -61,9 +66,12 @@ static int mt6885_cpu_set_rate(struct clk_hw *hw, unsigned long rate, unsigned l
 	u32 before[MCU_MAX_CORES], div;
 	int i;
 
-	if (rate != parent && rate != parent / 2)
+	for (div = MCU_DIV_ONE; div <= MCU_DIV_HALF; div++)
+		if (rate == parent * (12 - div) / 4)
+			break;
+	if (div > MCU_DIV_HALF)
 		return -EINVAL;
-	div = rate == parent ? MCU_DIV_ONE : MCU_DIV_HALF;
+
 	for (i = 0; i < clk->count; i++) {
 		before[i] = readl(clk->base + 4 * i);
 		if (FIELD_GET(MCU_SRC, before[i]) != MCU_SRC_PLL ||
