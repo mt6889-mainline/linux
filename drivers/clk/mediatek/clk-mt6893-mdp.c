@@ -8,6 +8,7 @@
 #include <linux/clk-provider.h>
 #include <linux/mfd/syscon.h>
 #include <linux/platform_device.h>
+#include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
 #include <linux/regmap.h>
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
@@ -99,20 +100,100 @@ static const struct mtk_clk_desc mdp_desc = {
 	.need_runtime_pm = true,
 };
 
-/* MT6885 SPM needs the SMI and GALS gates through bus isolation. */
+/* SMI0, SMI1, SMI2 and APMCU GALS are hardware-gated on MT6885. */
+#define MT6885_MDP_BUS_CLKS	(BIT(1) | BIT(4) | BIT(8) | BIT(12))
+
+struct mt6885_mdp {
+	struct notifier_block nb;
+	struct device *dev;
+	struct regmap *map;
+};
+
+static int mt6885_mdp_enable_bus(struct regmap *map)
+{
+	u32 val;
+	int ret;
+
+	ret = regmap_write(map, mdp1_cg_regs.clr_ofs, MT6885_MDP_BUS_CLKS);
+	if (ret)
+		return ret;
+
+	return regmap_read_poll_timeout(map, mdp1_cg_regs.sta_ofs, val,
+					!(val & MT6885_MDP_BUS_CLKS), 1, 1000);
+}
+
+/*
+ * A codec can wake the parent domain without resuming this clock provider.
+ * Restore the bus gates before genpd starts releasing codec isolation.
+ */
+static int mt6885_mdp_notify(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct mt6885_mdp *mdp = container_of(nb, struct mt6885_mdp, nb);
+	int ret;
+
+	if (event != GENPD_NOTIFY_ON)
+		return NOTIFY_DONE;
+
+	ret = mt6885_mdp_enable_bus(mdp->map);
+	if (ret)
+		dev_err_ratelimited(mdp->dev, "failed to restore MDP bus clocks: %d\n", ret);
+
+	return notifier_from_errno(ret);
+}
+
+/* Keep the bus alive through isolation even after the last clock user exits. */
 static int mt6885_mdp_runtime_suspend(struct device *dev)
 {
-	struct regmap *map = device_node_to_regmap(dev->of_node);
+	struct regmap *map;
 
+	if (!of_device_is_compatible(dev->of_node, "mediatek,mt6885-mdpsys"))
+		return 0;
+
+	map = device_node_to_regmap(dev->of_node);
 	if (IS_ERR(map))
 		return PTR_ERR(map);
 
-	return regmap_write(map, mdp1_cg_regs.clr_ofs, BIT(1) | BIT(4) | BIT(8) | BIT(12));
+	return mt6885_mdp_enable_bus(map);
 }
 
 static const struct dev_pm_ops mt6885_mdp_pm = {
 	RUNTIME_PM_OPS(mt6885_mdp_runtime_suspend, NULL, NULL)
 };
+
+static void mt6885_mdp_unregister(void *dev)
+{
+	dev_pm_genpd_remove_notifier(dev);
+}
+
+static int clk_mt6893_mdp_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct mt6885_mdp *mdp;
+	int ret;
+
+	if (!of_device_is_compatible(dev->of_node, "mediatek,mt6885-mdpsys"))
+		return mtk_clk_simple_probe(pdev);
+
+	mdp = devm_kzalloc(dev, sizeof(*mdp), GFP_KERNEL);
+	if (!mdp)
+		return -ENOMEM;
+
+	mdp->dev = dev;
+	mdp->map = device_node_to_regmap(dev->of_node);
+	if (IS_ERR(mdp->map))
+		return PTR_ERR(mdp->map);
+
+	mdp->nb.notifier_call = mt6885_mdp_notify;
+	ret = dev_pm_genpd_add_notifier(dev, &mdp->nb);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot watch MDP power transitions\n");
+
+	ret = devm_add_action_or_reset(dev, mt6885_mdp_unregister, dev);
+	if (ret)
+		return ret;
+
+	return mtk_clk_simple_probe(pdev);
+}
 
 static const struct of_device_id of_match_clk_mt6893_mdp[] = {
 	{ .compatible = "mediatek,mt6885-mdpsys", .data = &mdp_desc },
@@ -122,7 +203,7 @@ static const struct of_device_id of_match_clk_mt6893_mdp[] = {
 MODULE_DEVICE_TABLE(of, of_match_clk_mt6893_mdp);
 
 static struct platform_driver clk_mt6893_mdp_drv = {
-	.probe = mtk_clk_simple_probe,
+	.probe = clk_mt6893_mdp_probe,
 	.remove = mtk_clk_simple_remove,
 	.driver = {
 		.name = "clk-mt6893-mdp",
