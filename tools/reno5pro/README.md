@@ -15,7 +15,7 @@ shell, and power management and charging are incomplete.
 ```bash
 cd /mnt/kernelstuff/project-mainline
 T=linux-7.4/tools/reno5pro
-bash "$T/test.sh" test
+bash "$T/test.sh" arch-test
 ```
 
 The test checks the model, serial, backup, live boot hash, image digest,
@@ -53,7 +53,7 @@ adb shell su -c 'sha256sum /dev/block/by-name/boot'
 cat .work/device/original-boot.sha256
 ```
 
-For an untimed shell, use the same procedure with `bash "$T/test.sh" shell`.
+For an untimed shell, use `bash "$T/test.sh" arch-shell`.
 Confirm serial access with the timed image first. If USB setup fails, PID 1
 requests the bootloader even on the shell build. There is no ADB daemon,
 launcher, network stack configuration or mounted Android filesystem.
@@ -75,18 +75,32 @@ and differs from the phone's installed kernel.
 ```bash
 cd /mnt/kernelstuff/project-mainline
 T=linux-7.4/tools/reno5pro
-bash "$T/build.sh" test
-bash "$T/build.sh" shell
+TEST_S2IDLE=1 bash "$T/build.sh" arch-test
+bash "$T/build.sh" arch-shell
 ```
 
-The timed image first checks the RTC and runs the kernel device suspend
+The Arch images include a small Arch Linux ARM userspace with Bash,
+coreutils, dmesg and mtools. The build checks package hashes and signatures.
+Only a RAM filesystem is available. The USB disk labeled `RENO5PRO` holds
+64 MiB and contains `UNAME.TXT`. Timed builds export it read-only. In an
+untimed shell, eject it on the host before using `transfer list`,
+`transfer get NAME` or `transfer put PATH`. Run `transfer attach` to
+share the disk again. Copy files off before rebooting.
+
+The `arch-v2-test` target selects the downstream MediaTek DRM stack and
+uses a separate build directory. It is experimental and can panic before
+USB enumeration. It skips the sleep tests and arms a 75-second emergency
+restart in addition to the normal userspace timer. A hardware lockup can
+still require the buttons. Use `arch-test` for the verified console.
+
+The standard timed image first checks the RTC and runs the kernel device suspend
 self-test. To also enter suspend-to-idle before USB setup, build with
 `TEST_S2IDLE=1 bash "$T/build.sh" test`. This sets an RTC wake alarm for
 five seconds. The automatic return to fastboot requires a successful wake.
 The shell image skips both sleep tests.
 
 Each build replaces its corresponding image and checksum in `out/`.
-The first build copies Bash, uname and dmesg from the phone's Termux
+The alternative `test` and `shell` targets copy Bash, uname and dmesg from the phone's Termux
 installation, with its 64-bit Android linker and shared libraries. Later
 builds can use the cached files offline. A small static PID 1 mounts the
 virtual filesystems, checks `uname -a && dmesg >/dev/null` in Bash and
@@ -105,23 +119,19 @@ phone binaries and generated images private.
 The OPPO 4.19 tree and Chopin Linux 7.3.3 at `db705ec9e` were used as
 references. The CPH2201 handoff check matched all 30 fixed reservations,
 DRAM ranges and initrd bounds. Linux saw 12 GiB of RAM and brought all
-eight CPUs online. Boot 26 ran Bash, uname and dmesg successfully and
-returned to LK after sending 30 console frames. The original Android boot
+eight CPUs online. Boot 31 ran Arch Linux ARM Bash, uname and dmesg and
+returned to LK after 340 confirmed display transfers. The original Android boot
 partition was restored and verified against the saved SHA-256 digest.
 
 On the Samsung ANA6705, LK reports the start of the reserved framebuffer
 at `0x77110000` and leaves two 540-pixel overlays reading the third page
 at `0x784fc000` and `0x784fc870`. Each row occupies 4352 bytes. The screen
-holds its previous frame until a DSI memory write. The refresh driver
-checks the inherited display state and schedules a transfer after VT
-updates, using display mutex 0 at `0x14117000`. It leaves LK's panel,
-clock rates and compression settings in place. Simplefb holds the clocks
-for both pipes, including MDP AAL4 and AAL5. The refresh driver holds the
-panel supply, pauses updates during suspend and checks the inherited
-state on resume. The display GCE observes DSI0 frame completion, with a
-polling fallback. See [the display port notes](display-port.md) for the
-DRM handoff plan. Arbitrary mmap updates, modesetting and panel power
-cycling remain unsupported.
+holds its previous frame until a DSI memory write. The default atomic DRM
+driver uses display mutex 0 at `0x14117000` to send console damage. It
+preserves LK clock rates and compression, holds the panel supply and
+checks the scanout after suspend. The display GCE observes DSI0 frame
+completion. This path has one fixed mode. See [the display port notes](display-port.md)
+for the separate v2 pipeline and refresh switching work.
 
 The fourth boot visibly replaced the OPPO splash. Framebuffer readback
 matched eight 80 by 80 Tux logos and showed text beneath them. The check
@@ -131,17 +141,17 @@ of `drivers/video/logo/logo_linux_clut224.ppm` is `0x642ef53e`. The font is
 Terminus 16 by 32. The VT displays kernel messages and the initramfs check
 result. Bash input is on USB serial.
 
-## Boot 26 hardware checks
+## Boot 31 hardware checks
 
 The timed image with the optional sleep test had SHA-256
-`8bdc3b0a79066fb90eb2dbc9fe1bcc48f7e539bc88e5bdb7eb4c6903feb38a6e`.
+`2a527ca72e6da68d2ea0ef0b554a0dc4c885eda69893c04801840722030b50cc`.
 The untimed shell image was verified offline. USB ACM enumerated on the
 Arch host. Interactive USB input remains unverified.
 
-* The RTC woke the system from suspend-to-idle after 4712 ms on IRQ 236.
+* The RTC woke the system from suspend-to-idle after 4459 ms on IRQ 236.
   Both the device sleep test and actual suspend completed before USB
-  gadget setup. The display reported 30 GCE completions for 30 console
-  frames. Touch and both volume keys produced events on boot 20.
+  gadget setup. The display reported 340 GCE completions for 340 console
+  frames. Touch and both volume keys produced events on boot 28.
 * All eight CPUs entered PSCI power-down. CPUFreq changed the little
   cluster between 895499 and 1790999 kHz and the big cluster between
   364999 and 729999 kHz, then restored schedutil. Both policies use
