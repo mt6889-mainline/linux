@@ -21,6 +21,29 @@
 	mediatek,larb-id = <1>;
 };
 
+&larb4 {
+	status = "okay";
+};
+
+&larb5 {
+	status = "okay";
+};
+
+&larb7 {
+	status = "okay";
+};
+
+&larb8 {
+	status = "okay";
+};
+
+&mdp_smi_common {
+	/* The MT6893 SMI register table uses entry 7 for the MDP common. */
+	mediatek,common-id = <7>;
+	smi-common;
+	status = "okay";
+};
+
 &smi_common {
 	smi-common;
 };
