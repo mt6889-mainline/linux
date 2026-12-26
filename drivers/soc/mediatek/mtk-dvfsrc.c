@@ -16,6 +16,8 @@
 #include <linux/soc/mediatek/dvfsrc.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 
+#include "mtk-dvfsrc.h"
+
 /* DVFSRC_BASIC_CONTROL */
 #define DVFSRC_V2_ENABLE		BIT(0)
 #define DVFSRC_V2_OUTPUT_ENABLE		BIT(8)
@@ -62,13 +64,6 @@
 #define MTK_SIP_DVFSRC_INIT		0x0
 #define MTK_SIP_DVFSRC_START		0x1
 
-enum mtk_dvfsrc_bw_type {
-	DVFSRC_BW_AVG,
-	DVFSRC_BW_PEAK,
-	DVFSRC_BW_HRT,
-	DVFSRC_BW_MAX,
-};
-
 struct dvfsrc_opp {
 	u32 vcore_opp;
 	u32 dram_opp;
@@ -78,19 +73,6 @@ struct dvfsrc_opp {
 struct dvfsrc_opp_desc {
 	const struct dvfsrc_opp *opps;
 	u32 num_opp;
-};
-
-struct dvfsrc_soc_data;
-struct mtk_dvfsrc {
-	struct device *dev;
-	struct clk *clk;
-	struct platform_device *icc;
-	struct platform_device *regulator;
-	const struct dvfsrc_soc_data *dvd;
-	const struct dvfsrc_opp_desc *curr_opps;
-	void __iomem *regs;
-	int dram_type;
-	u32 boot_bw[DVFSRC_BW_MAX];
 };
 
 struct dvfsrc_soc_data {
@@ -714,6 +696,15 @@ static int mtk_dvfsrc_probe(struct platform_device *pdev)
 			 dvfsrc->boot_bw[DVFSRC_BW_AVG], dvfsrc->boot_bw[DVFSRC_BW_PEAK],
 			 dvfsrc->boot_bw[DVFSRC_BW_HRT]);
 		platform_set_drvdata(pdev, dvfsrc);
+		if (IS_ENABLED(CONFIG_MTK_DVFSRC_MT6885) &&
+		    of_device_is_compatible(pdev->dev.of_node, "mediatek,mt6885-dvfsrc") &&
+		    of_property_present(pdev->dev.of_node, "mediatek,dram-rates")) {
+			ret = mt6885_dvfsrc_start(pdev);
+			if (ret == -EPROBE_DEFER)
+				return ret;
+			if (ret)
+				dev_warn(&pdev->dev, "DRAM scaling unavailable: %d\n", ret);
+		}
 		return devm_of_platform_populate(&pdev->dev);
 	}
 

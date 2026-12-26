@@ -37,6 +37,17 @@ config MTK_DVFSRC
 	  software, and performing bandwidth scaling to provide the
 	  best achievable performance-per-watt.
 
+config MTK_DVFSRC_MT6885
+	bool "MediaTek MT6885 DRAM frequency scaling"
+	depends on MTK_DVFSRC=y && PM_DEVFREQ && REGULATOR && ARM64
+	select DEVFREQ_GOV_PERFORMANCE
+	select MFD_SYSCON
+	help
+	  Enable the MT6885 LPDDR4X memory controller through the legacy
+	  SPM firmware service. This requires the DRAM training rates and
+	  voltage bin from the boot loader. The hardware arbitrates memory
+	  bandwidth requests above the floor set by devfreq.
+
 config MTK_INFRACFG
 	bool "MediaTek INFRACFG Support"
 	select REGMAP
