@@ -197,6 +197,10 @@ void mtk_jpeg_set_enc_params(struct mtk_jpeg_ctx *ctx,  void __iomem *base)
 		value |= JPEG_ENC_CTRL_RESTART_EN_BIT;
 	else
 		value &= ~JPEG_ENC_CTRL_RESTART_EN_BIT;
+	if (ctx->jpeg->variant->rdma_padding) {
+		value |= JPEG_ENC_CTRL_RDMA_PADDING | JPEG_ENC_CTRL_RDMA_PAD_RIGHT;
+		value &= ~JPEG_ENC_CTRL_RDMA_PADDING_ZERO;
+	}
 	writel(value, base + JPEG_ENC_CTRL);
 
 	writel(ctx->restart_interval, base + JPEG_ENC_RST_MCU_NUM);

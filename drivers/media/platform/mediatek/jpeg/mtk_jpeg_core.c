@@ -7,6 +7,7 @@
  */
 
 #include <linux/clk.h>
+#include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
@@ -1305,6 +1306,18 @@ static int mtk_jpeg_probe(struct platform_device *pdev)
 	jpeg->dev = &pdev->dev;
 	jpeg->variant = of_device_get_match_data(jpeg->dev);
 
+	/* The MT6885 LARB7 masters use translated addresses in bank zero. */
+	if (jpeg->variant->requires_32bit_iova) {
+		if (!device_iommu_mapped(jpeg->dev))
+			return dev_err_probe(jpeg->dev, -ENODEV,
+					     "missing JPEG IOMMU mapping\n");
+
+		ret = dma_set_mask_and_coherent(jpeg->dev, DMA_BIT_MASK(32));
+		if (ret)
+			return dev_err_probe(jpeg->dev, ret,
+					     "cannot set 32-bit DMA mask\n");
+	}
+
 	platform_set_drvdata(pdev, jpeg);
 
 	ret = devm_of_platform_populate(&pdev->dev);
@@ -1879,6 +1892,45 @@ static struct clk_bulk_data mtk_jpeg_dec_clocks[] = {
 	{ .id = "jpgdec" },
 };
 
+/* Both decoder gates in VENC0 must run while either core is active. */
+static struct clk_bulk_data mt6885_jpeg_dec_clocks[] = {
+	{ .id = "jpgdec" },
+	{ .id = "jpgdec-c1" },
+};
+
+static const struct mtk_jpeg_variant mt6885_jpegdec_drvdata = {
+	.clks = mt6885_jpeg_dec_clocks,
+	.num_clks = ARRAY_SIZE(mt6885_jpeg_dec_clocks),
+	.formats = mtk_jpeg_dec_formats,
+	.num_formats = MTK_JPEG_DEC_NUM_FORMATS,
+	.qops = &mtk_jpeg_dec_qops,
+	.irq_handler = mtk_jpeg_dec_irq,
+	.hw_reset = mtk_jpeg_dec_reset,
+	.m2m_ops = &mtk_jpeg_dec_m2m_ops,
+	.dev_name = "mtk-jpeg-dec",
+	.ioctl_ops = &mtk_jpeg_dec_ioctl_ops,
+	.out_q_default_fourcc = V4L2_PIX_FMT_JPEG,
+	.cap_q_default_fourcc = V4L2_PIX_FMT_YUV420M,
+	.requires_32bit_iova = true,
+};
+
+static const struct mtk_jpeg_variant mt6885_jpegenc_drvdata = {
+	.clks = mtk_jpeg_clocks,
+	.num_clks = ARRAY_SIZE(mtk_jpeg_clocks),
+	.formats = mtk_jpeg_enc_formats,
+	.num_formats = MTK_JPEG_ENC_NUM_FORMATS,
+	.qops = &mtk_jpeg_enc_qops,
+	.irq_handler = mtk_jpeg_enc_irq,
+	.hw_reset = mtk_jpeg_enc_reset,
+	.m2m_ops = &mtk_jpeg_enc_m2m_ops,
+	.dev_name = "mtk-jpeg-enc",
+	.ioctl_ops = &mtk_jpeg_enc_ioctl_ops,
+	.out_q_default_fourcc = V4L2_PIX_FMT_YUYV,
+	.cap_q_default_fourcc = V4L2_PIX_FMT_JPEG,
+	.requires_32bit_iova = true,
+	.rdma_padding = true,
+};
+
 static const struct mtk_jpeg_variant mt8173_jpeg_drvdata = {
 	.clks = mt8173_jpeg_dec_clocks,
 	.num_clks = ARRAY_SIZE(mt8173_jpeg_dec_clocks),
@@ -1969,6 +2021,14 @@ static const struct mtk_jpeg_variant mtk8195_jpegdec_drvdata = {
 };
 
 static const struct of_device_id mtk_jpeg_match[] = {
+	{
+		.compatible = "mediatek,mt6885-jpgdec",
+		.data = &mt6885_jpegdec_drvdata,
+	},
+	{
+		.compatible = "mediatek,mt6885-jpgenc",
+		.data = &mt6885_jpegenc_drvdata,
+	},
 	{
 		.compatible = "mediatek,mt8173-jpgdec",
 		.data = &mt8173_jpeg_drvdata,
