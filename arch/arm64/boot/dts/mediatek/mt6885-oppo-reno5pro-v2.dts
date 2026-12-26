@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OPPO project 20255 command-mode display. LK supplies the active panel. */
+#include "mt6885-oppo-reno5pro.dts"
+
+&{/soc} {
+	/delete-node/ display-refresh@1400e000;
+};
+
+&gce_d {
+	#mbox-cells = <3>;
+	#gce-event-cells = <1>;
+	#gce-subsys-cells = <2>;
+	default_tokens = /bits/ 16 <700 701 702 703 704 710 711>;
+};
+
+&larb0 {
+	mediatek,larb-id = <0>;
+};
+
+&larb1 {
+	mediatek,larb-id = <1>;
+};
+
+&smi_common {
+	smi-common;
+};
+
+&pio {
+	dsi_te: dsi-te-pins {
+		pins {
+			pinmux = <(MTK_PIN_NO(41) | 1)>;
+		};
+	};
+};
+
+/ {
+	aliases {
+		pwm0 = &v2_pwm0;
+		ovl0 = &v2_ovl0;
+		ovl3 = &v2_ovl3;
+		rdma0 = &v2_rdma0;
+		wdma0 = &v2_wdma0;
+		color0 = &v2_color0;
+		ccorr0 = &v2_ccorr0;
+		aal0 = &v2_aal0;
+		gamma0 = &v2_gamma0;
+		dither0 = &v2_dither0;
+		rsz0 = &v2_rsz0;
+		postmask0 = &v2_postmask0;
+		dsi0 = &v2_dsi0;
+		maal0 = &v2_maal0;
+		ovl1 = &v2_ovl1;
+		ovl4 = &v2_ovl4;
+		rdma1 = &v2_rdma1;
+		wdma1 = &v2_wdma1;
+		color1 = &v2_color1;
+		ccorr1 = &v2_ccorr1;
+		aal1 = &v2_aal1;
+		gamma1 = &v2_gamma1;
+		dither1 = &v2_dither1;
+		rsz1 = &v2_rsz1;
+		postmask1 = &v2_postmask1;
+		maal1 = &v2_maal1;
+		mutex0 = &v2_mutex0;
+		dsc0 = &v2_dsc0;
+	};
+
+	/* Leave all display clients disabled until LK's panel tag matches. */
+	display-subsystem {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		status = "disabled";
+
+		mipi_tx0: phy@11e50000 {
+			compatible = "mediatek,mt6885-mipi-tx";
+			reg = <0 0x11e50000 0 0x1000>;
+			clocks = <&clk26m>;
+			#clock-cells = <0>;
+			#phy-cells = <0>;
+			clock-output-names = "mipi_tx0_pll";
+		};
+
+		v2_pwm0: disp-pwm@1100e000 {
+			compatible = "mediatek,mt6885-disp-pwm";
+			reg = <0 0x1100e000 0 0x1000>;
+			interrupts = <GIC_SPI 151 IRQ_TYPE_LEVEL_LOW>;
+			clocks = <&infracfg CLK_INFRA_AO_DISP_PWM>;
+		};
+
+		v2_ovl0: disp-ovl@14000000 {
+			compatible = "mediatek,mt6885-disp-ovl";
+			reg = <0 0x14000000 0 0x1000>;
+			interrupts = <GIC_SPI 253 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_OVL0>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_ovl3: disp-ovl@14001000 {
+			compatible = "mediatek,mt6885-disp-ovl";
+			reg = <0 0x14001000 0 0x1000>;
+			interrupts = <GIC_SPI 254 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_OVL0_2L>;
+			mediatek,larb = <&larb1>;
+			mediatek,smi-id = <1>;
+		};
+
+		v2_rdma0: disp-rdma@14003000 {
+			compatible = "mediatek,mt6885-disp-rdma";
+			reg = <0 0x14003000 0 0x1000>;
+			interrupts = <GIC_SPI 255 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_RDMA0>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_wdma0: disp-wdma@14006000 {
+			compatible = "mediatek,mt6885-disp-wdma";
+			reg = <0 0x14006000 0 0x1000>;
+			interrupts = <GIC_SPI 256 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_WDMA0>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_color0: disp-color@14007000 {
+			compatible = "mediatek,mt6885-disp-color";
+			reg = <0 0x14007000 0 0x1000>;
+			interrupts = <GIC_SPI 257 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_COLOR0>;
+		};
+
+		v2_ccorr0: disp-ccorr@14008000 {
+			compatible = "mediatek,mt6885-disp-ccorr";
+			reg = <0 0x14008000 0 0x1000>;
+			interrupts = <GIC_SPI 258 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_CCORR0>;
+		};
+
+		v2_aal0: disp-aal@14009000 {
+			compatible = "mediatek,mt6885-disp-aal";
+			reg = <0 0x14009000 0 0x1000>;
+			interrupts = <GIC_SPI 259 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_AAL0>;
+			aal_dre3 = <&v2_maal0>;
+		};
+
+		v2_gamma0: disp-gamma@1400a000 {
+			compatible = "mediatek,mt6885-disp-gamma";
+			reg = <0 0x1400a000 0 0x1000>;
+			interrupts = <GIC_SPI 260 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_GAMMA0>;
+		};
+
+		v2_dither0: disp-dither@1400b000 {
+			compatible = "mediatek,mt6885-disp-dither";
+			reg = <0 0x1400b000 0 0x1000>;
+			interrupts = <GIC_SPI 261 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_DITHER0>;
+		};
+
+		v2_rsz0: disp-rsz@1400c000 {
+			compatible = "mediatek,mt6885-disp-rsz";
+			reg = <0 0x1400c000 0 0x1000>;
+			interrupts = <GIC_SPI 263 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_RSZ0>;
+		};
+
+		v2_postmask0: disp-postmask@1400d000 {
+			compatible = "mediatek,mt6885-disp-postmask";
+			reg = <0 0x1400d000 0 0x1000>;
+			interrupts = <GIC_SPI 277 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_POSTMASK0>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_dsi0: dsi@1400e000 {
+			compatible = "mediatek,mt6885-dsi";
+			reg = <0 0x1400e000 0 0x1000>;
+			interrupts = <GIC_SPI 262 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DSI0_MM_CLK>,
+				 <&mmsys CLK_MM_DSI0_INTF_CLK>, <&mipi_tx0>;
+			clock-names = "engine", "digital", "hs";
+			phys = <&mipi_tx0>;
+			phy-names = "dphy";
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port {
+				dsi_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+
+			panel@0 {
+				compatible = "oppo,cph2201-ana6705";
+				reg = <0>;
+				ldo3-supply = <&vmc>;
+				reset-gpios = <&pio 42 GPIO_ACTIVE_HIGH>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&dsi_out>;
+					};
+				};
+			};
+		};
+
+		v2_maal0: dmdp-aal@14010000 {
+			compatible = "mediatek,mt6885-dmdp-aal";
+			reg = <0 0x14010000 0 0x1000>;
+			interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_MDP_AAL4>;
+			clock-names = "DRE3_AAL0";
+		};
+
+		v2_ovl1: disp-ovl@14100000 {
+			compatible = "mediatek,mt6885-disp-ovl";
+			reg = <0 0x14100000 0 0x1000>;
+			interrupts = <GIC_SPI 264 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_OVL1>;
+			mediatek,larb = <&larb1>;
+			mediatek,smi-id = <1>;
+		};
+
+		v2_ovl4: disp-ovl@14101000 {
+			compatible = "mediatek,mt6885-disp-ovl";
+			reg = <0 0x14101000 0 0x1000>;
+			interrupts = <GIC_SPI 265 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_OVL1_2L>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_rdma1: disp-rdma@14103000 {
+			compatible = "mediatek,mt6885-disp-rdma";
+			reg = <0 0x14103000 0 0x1000>;
+			interrupts = <GIC_SPI 266 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_RDMA1>;
+			mediatek,larb = <&larb1>;
+			mediatek,smi-id = <1>;
+		};
+
+		v2_wdma1: disp-wdma@14106000 {
+			compatible = "mediatek,mt6885-disp-wdma";
+			reg = <0 0x14106000 0 0x1000>;
+			interrupts = <GIC_SPI 267 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_WDMA1>;
+			mediatek,larb = <&larb0>;
+			mediatek,smi-id = <0>;
+		};
+
+		v2_color1: disp-color@14107000 {
+			compatible = "mediatek,mt6885-disp-color";
+			reg = <0 0x14107000 0 0x1000>;
+			interrupts = <GIC_SPI 268 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_COLOR1>;
+		};
+
+		v2_ccorr1: disp-ccorr@14108000 {
+			compatible = "mediatek,mt6885-disp-ccorr";
+			reg = <0 0x14108000 0 0x1000>;
+			interrupts = <GIC_SPI 269 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_CCORR1>;
+		};
+
+		v2_aal1: disp-aal@14109000 {
+			compatible = "mediatek,mt6885-disp-aal";
+			reg = <0 0x14109000 0 0x1000>;
+			interrupts = <GIC_SPI 270 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_AAL1>;
+			aal_dre3 = <&v2_maal1>;
+		};
+
+		v2_gamma1: disp-gamma@1410a000 {
+			compatible = "mediatek,mt6885-disp-gamma";
+			reg = <0 0x1410a000 0 0x1000>;
+			interrupts = <GIC_SPI 271 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_GAMMA1>;
+		};
+
+		v2_dither1: disp-dither@1410b000 {
+			compatible = "mediatek,mt6885-disp-dither";
+			reg = <0 0x1410b000 0 0x1000>;
+			interrupts = <GIC_SPI 272 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_DITHER1>;
+		};
+
+		v2_rsz1: disp-rsz@1410c000 {
+			compatible = "mediatek,mt6885-disp-rsz";
+			reg = <0 0x1410c000 0 0x1000>;
+			interrupts = <GIC_SPI 274 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_RSZ1>;
+		};
+
+		v2_postmask1: disp-postmask@1410d000 {
+			compatible = "mediatek,mt6885-disp-postmask";
+			reg = <0 0x1410d000 0 0x1000>;
+			interrupts = <GIC_SPI 278 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_POSTMASK1>;
+			mediatek,larb = <&larb1>;
+			mediatek,smi-id = <1>;
+		};
+
+		v2_maal1: dmdp-aal@14110000 {
+			compatible = "mediatek,mt6885-dmdp-aal";
+			reg = <0 0x14110000 0 0x1000>;
+			interrupts = <GIC_SPI 285 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_MDP_AAL5>;
+			clock-names = "DRE3_AAL1";
+		};
+
+		v2_mutex0: disp-mutex@14117000 {
+			compatible = "mediatek,mt6885-disp-mutex";
+			reg = <0 0x14117000 0 0x1000>;
+			interrupts = <GIC_SPI 251 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_MUTEX>;
+		};
+
+		v2_dsc0: disp-dsc@14124000 {
+			compatible = "mediatek,mt6885-disp-dsc";
+			reg = <0 0x14124000 0 0x1000>;
+			interrupts = <GIC_SPI 281 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_DISP_DSC_WRAP>;
+		};
+
+		display@14116000 {
+			compatible = "mediatek,mt6885-mmsys";
+			reg = <0 0x14116000 0 0x1000>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&dsi_te>;
+			dispsys_num = <1>;
+			mediatek,larb = <&larb1>, <&larb0>;
+			clocks = <&mmsys CLK_MM_CK_26_MHZ>, <&mmsys CLK_MM_DISP_MUTEX>,
+				 <&mmsys CLK_MM_SMI_INFRA>, <&mmsys CLK_MM_SMI_COMMON>,
+				 <&mmsys CLK_MM_SMI_GALS>, <&mmsys CLK_MM_SMI_IOMMU>,
+				 <&mmsys CLK_MM_CK_32_KHZ>;
+			clock-num = <7>;
+			mediatek,mailbox-gce = <&gce_d>;
+			mboxes = <&gce_d 0 0 4>, <&gce_d 1 0 4>, <&gce_d 2 0 4>,
+				 <&gce_d 3 0xffffffff 2>, <&gce_d 5 0xffffffff 2>,
+				 <&gce_d 4 0 4>, <&gce_d 6 0 4>;
+			gce-client-names = "CLIENT_CFG0", "CLIENT_CFG1", "CLIENT_CFG2",
+					   "CLIENT_TRIG_LOOP0", "CLIENT_TRIG_LOOP1",
+					   "CLIENT_SUB_CFG0", "CLIENT_DSI_CFG0";
+			gce-subsys = <&gce_d 0x14000000 1>, <&gce_d 0x14010000 2>,
+				     <&gce_d 0x14020000 3>;
+			gce-event-names = "disp_mutex0_eof",
+					  "disp_mutex1_eof",
+					  "disp_token_stream_dirty0",
+					  "disp_wait_dsi0_te",
+					  "disp_token_stream_eof0",
+					  "disp_dsi0_eof",
+					  "disp_token_esd_eof0",
+					  "disp_rdma0_eof0",
+					  "disp_wdma0_eof0",
+					  "disp_token_stream_block0",
+					  "disp_token_cabc_eof0",
+					  "disp_wdma0_eof2",
+					  "disp_wait_dp_intf0_te",
+					  "disp_dp_intf0_eof",
+					  "disp_mutex2_eof",
+					  "disp_wdma1_eof2",
+					  "disp_dsi0_sof0";
+			gce-events = <&gce_d 128>,
+				     <&gce_d 58>,
+				     <&gce_d 640>,
+				     <&gce_d 147>,
+				     <&gce_d 641>,
+				     <&gce_d 57>,
+				     <&gce_d 642>,
+				     <&gce_d 68>,
+				     <&gce_d 60>,
+				     <&gce_d 643>,
+				     <&gce_d 644>,
+				     <&gce_d 60>,
+				     <&gce_d 31>,
+				     <&gce_d 58>,
+				     <&gce_d 58>,
+				     <&gce_d 59>,
+				     <&gce_d 9>;
+			/* Keep LK physical addressing until a domain owns both pipes. */
+			helper-name = "MTK_DRM_OPT_STAGE", "MTK_DRM_OPT_USE_CMDQ",
+				      "MTK_DRM_OPT_PRIM_DUAL_PIPE", "MTK_DRM_OPT_DYN_MIPI_CHANGE";
+			helper-value = <0 1 1 1>;
+		};
+	};
+};
