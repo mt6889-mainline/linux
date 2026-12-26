@@ -721,7 +721,7 @@ static void mtk_aal_init(struct mtk_ddp_comp *comp,
 	}
 
 	/* get lcd-backlight mode from dts */
-	if (atomic_read(&g_led_mode) == MT65XX_LED_MODE_NONE)
+	if (disp_aal_is_support() && atomic_read(&g_led_mode) == MT65XX_LED_MODE_NONE)
 		disp_aal_get_cust_led();
 
 	if (comp->mtk_crtc->is_dual_pipe) {
