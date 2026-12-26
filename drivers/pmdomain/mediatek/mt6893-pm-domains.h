@@ -582,4 +582,82 @@ static const struct scpsys_soc_data mt6893_scpsys_data = {
 	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6893),
 };
 
+/* MT6885 uses the same SPM indices but routes the video ports differently. */
+static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
+	[MT6893_POWER_DOMAIN_MFG0] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG0],
+	[MT6893_POWER_DOMAIN_MFG1] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG1],
+	[MT6893_POWER_DOMAIN_MFG2] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG2],
+	[MT6893_POWER_DOMAIN_MFG3] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG3],
+	[MT6893_POWER_DOMAIN_MFG4] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG4],
+	[MT6893_POWER_DOMAIN_MFG5] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG5],
+	[MT6893_POWER_DOMAIN_MFG6] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG6],
+	[MT6893_POWER_DOMAIN_VDEC0] = {
+		.name = "vdec0",
+		.sta_mask = BIT(15),
+		.ctl_offs = 0x33c,
+		.pwr_sta_offs = 0x16c,
+		.pwr_sta2nd_offs = 0x170,
+		.sram_pdn_bits = BIT(8),
+		.sram_pdn_ack_bits = BIT(12),
+		.bp_cfg = {
+			BUS_PROT_WR(INFRA, BIT(24),
+				    MT8192_TOP_AXI_PROT_EN_MM_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_STA1),
+			BUS_PROT_WR(INFRA, BIT(25),
+				    MT8192_TOP_AXI_PROT_EN_MM_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_STA1),
+		},
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
+	},
+	[MT6893_POWER_DOMAIN_VDEC1] = {
+		.name = "vdec1",
+		.sta_mask = BIT(16),
+		.ctl_offs = 0x340,
+		.pwr_sta_offs = 0x16c,
+		.pwr_sta2nd_offs = 0x170,
+		.sram_pdn_bits = BIT(8),
+		.sram_pdn_ack_bits = BIT(12),
+		.bp_cfg = {
+			BUS_PROT_WR(INFRA, BIT(6),
+				    MT8192_TOP_AXI_PROT_EN_MM_2_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_2_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_2_STA1),
+			BUS_PROT_WR(INFRA, BIT(7),
+				    MT8192_TOP_AXI_PROT_EN_MM_2_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_2_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_2_STA1),
+		},
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
+	},
+	[MT6893_POWER_DOMAIN_VENC0] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_VENC0],
+	[MT6893_POWER_DOMAIN_VENC1] = {
+		.name = "venc1",
+		.sta_mask = BIT(18),
+		.ctl_offs = 0x348,
+		.pwr_sta_offs = 0x16c,
+		.pwr_sta2nd_offs = 0x170,
+		.sram_pdn_bits = BIT(8),
+		.sram_pdn_ack_bits = BIT(12),
+		.bp_cfg = {
+			BUS_PROT_WR(INFRA, BIT(28) | BIT(30),
+				    MT8192_TOP_AXI_PROT_EN_MM_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_STA1),
+			BUS_PROT_WR(INFRA, BIT(29) | BIT(31),
+				    MT8192_TOP_AXI_PROT_EN_MM_SET,
+				    MT8192_TOP_AXI_PROT_EN_MM_CLR,
+				    MT8192_TOP_AXI_PROT_EN_MM_STA1),
+		},
+		.caps = MTK_SCPD_KEEP_DEFAULT_OFF,
+	},
+	[MT6893_POWER_DOMAIN_AUDIO] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_AUDIO],
+};
+
+static const struct scpsys_soc_data mt6885_scpsys_data = {
+	.domains_data = scpsys_domain_data_mt6885,
+	.num_domains = ARRAY_SIZE(scpsys_domain_data_mt6885),
+};
+
 #endif /* __PMDOMAIN_MEDIATEK_MT6893_PM_DOMAINS_H */
