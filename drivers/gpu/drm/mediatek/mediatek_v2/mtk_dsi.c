@@ -3534,14 +3534,17 @@ static int mtk_dsi_create_conn_enc(struct drm_device *drm, struct mtk_dsi *dsi)
 	else
 		dsi->encoder.possible_crtcs = BIT(1);
 
-	/* If there's a bridge, attach to it and let it create the connector */
-	ret = mtk_drm_attach_bridge(dsi->bridge, &dsi->encoder);
-	if (ret) {
-		/* Otherwise create our own connector and attach to a panel */
+	/*
+	 * drm_panel_add() also registers a bridge for the panel's node.
+	 * A native DSI panel needs our embedded connector for mode discovery
+	 * and the panel extension callbacks. Do not attach its bridge too.
+	 */
+	if (dsi->panel || !dsi->bridge)
 		ret = mtk_dsi_create_connector(drm, dsi);
-		if (ret)
-			goto err_encoder_cleanup;
-	}
+	else
+		ret = mtk_drm_attach_bridge(dsi->bridge, &dsi->encoder);
+	if (ret)
+		goto err_encoder_cleanup;
 
 	/* record if there exist any encoder's panel require vio18 power domain */
 	if (drm && drm->dev_private) {
@@ -7684,8 +7687,8 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		mode = (struct drm_display_mode **)params;
 		panel_ext = mtk_dsi_get_panel_ext(comp);
 
-		*mode = list_first_entry(&dsi->conn.modes,
-				struct drm_display_mode, head);
+		*mode = dsi->conn.dev ? list_first_entry_or_null(&dsi->conn.modes,
+				struct drm_display_mode, head) : NULL;
 		break;
 
 	case DSI_GET_MODE_BY_MAX_VREFRESH:
@@ -7714,6 +7717,8 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 		struct drm_connector *conn = &dsi->conn;
 		int max_width, max_height;
 
+		if (!conn->dev)
+			return -ENODEV;
 		mutex_lock(&conn->dev->mode_config.mutex);
 		max_width = conn->dev->mode_config.max_width;
 		max_height = conn->dev->mode_config.max_height;
@@ -8869,6 +8874,8 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 
 			dsi->bridge = of_drm_find_bridge(remote_node);
 			dsi->panel = of_drm_find_panel(remote_node);
+			if (IS_ERR(dsi->panel))
+				dsi->panel = NULL;
 			of_node_put(remote_node);
 			if (IS_ERR_OR_NULL(dsi->bridge) && IS_ERR_OR_NULL(dsi->panel)) {
 				/*
