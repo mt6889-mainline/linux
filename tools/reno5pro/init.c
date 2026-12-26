@@ -801,21 +801,41 @@ static void report_power(void)
 	report_class("power_supply", "charge_term_current");
 }
 
-static void report_video_clocks(void)
+static void report_video_clocks(bool cycle)
 {
 	static const unsigned int base[] = { 0x1600f000, 0x1602f000, 0x17000000, 0x17800000 };
 	char path[128], state[32], line[96];
 
 	put("/dev/kmsg", "CPH2201 checking video clocks\n");
-	for (int i = 0; i < 4; i++) {
+	if (cycle)
+		put("/dev/kmsg", "CPH2201 cycling video clocks\n");
+	for (unsigned int i = 0; i < ARRAY_SIZE(base); i++) {
 		snprintf(path, sizeof(path),
-			 "/sys/bus/platform/drivers/clk-mt6885-vcodec/%x.clock-controller/power/runtime_status",
+			 "/sys/bus/platform/drivers/clk-mt6885-vcodec/%x.clock-controller/power",
 			 base[i]);
-		if (read_value(path, state, sizeof(state)))
+		if (chdir(path))
+			continue;
+		if (cycle && !read_value("control", state, sizeof(state)) &&
+		    !strcmp(state, "auto")) {
+			int failed;
+
+			failed = put("control", "on") ||
+				 read_value("runtime_status", state, sizeof(state)) ||
+				 strcmp(state, "active");
+			if (put("control", "auto") || failed) {
+				put("/dev/kmsg", "CPH2201 video clock cycle failed\n");
+				continue;
+			}
+			snprintf(line, sizeof(line), "CPH2201 video clock %x resumed\n", base[i]);
+			put("/dev/kmsg", line);
+			msleep(50);
+		}
+		if (read_value("runtime_status", state, sizeof(state)))
 			continue;
 		snprintf(line, sizeof(line), "CPH2201 video clock %x %s\n", base[i], state);
 		put("/dev/kmsg", line);
 	}
+	chdir("/");
 }
 
 static void report_hardware(void)
@@ -845,7 +865,7 @@ static void report_hardware(void)
 	report_class("leds", "max_brightness");
 	report_class("leds", "brightness");
 	report_driver("clk-mt6885-mfg");
-	report_video_clocks();
+	report_video_clocks(false);
 	report_driver("panfrost");
 	check_gpu();
 	report_driver("spmi-mtk");
@@ -1034,7 +1054,7 @@ int main(void)
 				if (VENDOR_DISPLAY && !TEST_S2IDLE)
 					report_class("backlight", "actual_brightness");
 				check_kms();
-				report_video_clocks();
+				report_video_clocks(true);
 				check_gpu();
 				report_rails();
 				if (TEST_AUDIO) {

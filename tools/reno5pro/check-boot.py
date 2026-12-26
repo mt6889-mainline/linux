@@ -120,6 +120,14 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
         check('clock and power cleanup without stalls', len(times) == 3 and
               0 <= float(times[-1]) - float(times[0]) < 1 and
               not found(r'(?:bus protection|SRAM power down|power off) failed:'))
+    if 'CPH2201 cycling video clocks' in after:
+        check('codec clock resume and return to idle', 'video clock cycle failed' not in after and
+              all(re.search(rf'video clock {base} resumed[\s\S]*?video clock {base} suspended', after)
+                  for base in ('1600f000', '1602f000', '17000000', '17800000')))
+        if v2:
+            check('v2 display initialization', not found(
+                r'read ccorr_\w+ failed|get pure_clr error|get pwm cust info fail|'
+                r'debugfs_create_file cmdq-log-feature failed|no session for CRTC0'))
     for phase, part in [('initial', before), ('post-cleanup', after)]:
         if 'CPH2201 checking video clocks' in log:
             check(f'{phase} codec clock controllers idle', all(
