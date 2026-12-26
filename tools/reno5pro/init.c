@@ -638,6 +638,10 @@ static void check_sleep(void)
 		return;
 	}
 	put("/dev/kmsg", "CPH2201 RTC alarm interrupt received\n");
+	if (VENDOR_DISPLAY && !TEST_S2IDLE) {
+		put("/dev/kmsg", "CPH2201 continuous display test\n");
+		return;
+	}
 	/* Exercise driver callbacks without actually entering sleep. */
 	if (put("/sys/power/pm_test", "devices"))
 		return;
@@ -671,7 +675,9 @@ static void report_hardware(void)
 {
 	report_driver(VENDOR_DISPLAY ? "mtk_cmdq_mbox" : "mtk_cmdq");
 	report_class("backlight", "brightness");
-	if (TIMEOUT) {
+	if (TIMEOUT && VENDOR_DISPLAY && !TEST_S2IDLE) {
+		report_class("backlight", "actual_brightness");
+	} else if (TIMEOUT) {
 		const char *path = "/sys/class/backlight/ana6705/brightness";
 		int ret = put(path, "400");
 
@@ -852,9 +858,9 @@ int main(void)
 	arch_ok = arch && !status;
 	if (!status)
 		put("/dev/tty1", "\033[1;32mBash, uname and dmesg passed.\033[0m\n");
-	if (TIMEOUT && (!VENDOR_DISPLAY || TEST_S2IDLE)) {
+	if (TIMEOUT) {
 		check_sleep();
-		if (VENDOR_DISPLAY) {
+		if (VENDOR_DISPLAY && TEST_S2IDLE) {
 			put("/dev/tty1", "Arch Linux ARM | Display wake test complete\n");
 			check_kms();
 		}
@@ -877,6 +883,8 @@ int main(void)
 				check_haptics();
 			if (TIMEOUT && i == 310) {
 				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
+				if (VENDOR_DISPLAY && !TEST_S2IDLE)
+					report_class("backlight", "actual_brightness");
 				check_kms();
 				check_gpu();
 				report_rails();

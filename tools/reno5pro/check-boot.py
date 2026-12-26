@@ -31,6 +31,7 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
             found(rf'CPH2201 white:flash-{channel}/{attr} {value}$')
             for channel in (1, 2) for attr, value in [('max_brightness', 2), ('brightness', 0)]))
     v2 = 'mediatek-drm-v2 14116000.display: DRM clients ready' in log
+    continuous = v2 and 'CPH2201 continuous display test' in log
     kms = v2 or require_kms or 'Initialized mt6885-dsi' in log
     if v2:
         frame = 'mtk-dsi 1400e000.dsi: first DSI frame done interrupt'
@@ -40,12 +41,16 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
               'fb0: mediatekdrmfb frame buffer device' in log and cadence in phases[0])
         check('DSI frame on each enable', all(frame in phase for phase in phases) and
               not found(r'vblank wait timed out|buffer underrun|cmdq timeout'))
-        check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
-              and 'backlight request failed' not in log)
         check('no long TE gap', 'panel TE gap' not in log)
-        if 'ana6705/actual_brightness' in log:
-            check('panel brightness readback', re.findall(
-                r'ana6705/actual_brightness (\d+)', phases[-1]) == ['400', '640'])
+        levels = re.findall(r'ana6705/actual_brightness (\d+)', phases[-1])
+        if continuous:
+            check('continuous display without blanking tests', len(phases) == 1 and
+                  'ANA6705 brightness 400' not in log and levels == ['640', '640'])
+        else:
+            check('v2 backlight submission', 'ANA6705 brightness 400 and 640 submitted' in phases[-1]
+                  and 'backlight request failed' not in log)
+            if levels or require_s2idle:
+                check('panel brightness readback', levels == ['400', '640'])
         if require_s2idle or len(phases) > 1:
             check('v2 refresh after resume', len(phases) >= 2 and
                   cadence in phases[-1].partition('PM: suspend exit')[2])
@@ -88,8 +93,11 @@ def check_boot(log, require_input, require_s2idle=False, require_arch=False, req
           'PM: genpd: Disabling unused power domains' in log)
     check('RTC alarm', 'CPH2201 RTC alarm interrupt received' in log)
     sleep = log.split('CPH2201 device suspend test returned')
-    check('device suspend and resume', len(sleep) == 2 and
-          'PM: suspend exit' in sleep[0] and not found(r'PM: .*failed|CPH2201 .*suspend test failed'))
+    if continuous and not require_s2idle:
+        print('SKIP  device suspend and resume (continuous display test)')
+    else:
+        check('device suspend and resume', len(sleep) == 2 and
+              'PM: suspend exit' in sleep[0] and not found(r'PM: .*failed|CPH2201 .*suspend test failed'))
     if require_s2idle or 'CPH2201 s2idle' in log:
         wake = re.search(r'PM: suspend entry \(s2idle\)[\s\S]*?PM: suspend exit[\s\S]*?'
                          r'CPH2201 s2idle RTC wake after (\d+) ms IRQ ([1-9]\d*)$',
