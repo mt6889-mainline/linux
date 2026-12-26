@@ -325,7 +325,8 @@
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c9_pins>;
 	clock-frequency = <400000>;
-	status = "okay";
+	/* The AP channel still times out when reading the actuator ID. */
+	status = "disabled";
 
 	haptics@5a {
 		compatible = "oppo,cph2201-aw8697";

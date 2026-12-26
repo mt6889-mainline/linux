@@ -879,7 +879,7 @@ int main(void)
 				check_input();
 			if (i == 30)
 				report_hardware();
-			if (TIMEOUT && i == 100)
+			if (TIMEOUT && i == 100 && !access("/lib/firmware/aw8697_haptic_235.bin", R_OK))
 				check_haptics();
 			if (TIMEOUT && i == 310) {
 				put("/dev/kmsg", "CPH2201 checking post-cleanup devices\n");
