@@ -3,6 +3,7 @@
 #include <linux/completion.h>
 #include <linux/crc32.h>
 #include <linux/delay.h>
+#include <linux/firmware.h>
 #include <linux/iio/iio.h>
 #include <linux/io.h>
 #include <linux/mod_devicetable.h>
@@ -29,6 +30,9 @@
 #define CHRE_CRC	4
 #define CHRE_CMD_LEN	20
 #define CHRE_RATE_HZ	(20 * 1024)
+#define CHRE_CFG_DATA	3
+#define CHRE_CFG_SIZE	48
+#define CALIBRATION_FILE "mediatek/cph2201-nanohub-cal.bin"
 
 #define HUB_GET_DATA	2
 #define HUB_SET_CONFIG	4
@@ -179,23 +183,25 @@ static int mt6885_chre_check(struct mt6885_hub *hub, bool first)
 	return pkt[CHRE_HEADER] ? 0 : -EREMOTEIO;
 }
 
-static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
+static int mt6885_config(struct mt6885_hub *hub, u8 type, u8 action, u32 rate, const u8 *cfg)
 {
-	u8 packet[CHRE_HEADER + CHRE_CMD_LEN + CHRE_CRC] = { CHRE_SYNC };
+	u8 packet[CHRE_HEADER + CHRE_CMD_LEN + CHRE_CFG_SIZE + CHRE_CRC] = { CHRE_SYNC };
+	u32 size = CHRE_CMD_LEN + (cfg ? CHRE_CFG_SIZE : 0);
 	u8 *cmd = packet + CHRE_HEADER;
 	__le32 token;
 	int ret, ack, attempt;
 
 	put_unaligned_le32(++hub->seq, packet + 1);
 	put_unaligned_le32(CHRE_WRITE, packet + 5);
-	packet[9] = CHRE_CMD_LEN;
+	packet[9] = size;
 	put_unaligned_le32(CHRE_CONFIG, cmd);
 	/* Eight-byte latency stays zero to get unbatched samples. */
-	put_unaligned_le32(CHRE_RATE_HZ, cmd + 12);
+	put_unaligned_le32(rate, cmd + 12);
 	cmd[16] = type;
-	cmd[17] = enable;
-	put_unaligned_le32(mt6885_chre_crc(packet, sizeof(packet) - CHRE_CRC),
-			   cmd + CHRE_CMD_LEN);
+	cmd[17] = action;
+	if (cfg)
+		memcpy(cmd + CHRE_CMD_LEN, cfg, CHRE_CFG_SIZE);
+	put_unaligned_le32(mt6885_chre_crc(packet, CHRE_HEADER + size), cmd + size);
 
 	/*
 	 * CPH2201 completes a write directly. Other CHRE revisions first
@@ -204,7 +210,8 @@ static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
 	for (attempt = 0; attempt < 3; attempt++) {
 		if (attempt)
 			msleep(100);
-		ret = mt6885_request(hub, IPI_CHRE, packet, sizeof(packet), IPI_CHRE);
+		ret = mt6885_request(hub, IPI_CHRE, packet, CHRE_HEADER + size + CHRE_CRC,
+				     IPI_CHRE);
 		if (ret)
 			return ret;
 		ret = mt6885_chre_check(hub, true);
@@ -224,6 +231,56 @@ static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
 			return ack ?: ret;
 	}
 	return -EAGAIN;
+}
+
+static int mt6885_sensor_power(struct mt6885_hub *hub, u8 type, bool enable)
+{
+	return mt6885_config(hub, type, enable, CHRE_RATE_HZ, NULL);
+}
+
+/*
+ * A per-device extract of the v2 oplus_custom Sensor block. Offsets within
+ * that block are 40, 80 and 120 bytes. Preserve the original LE encoding.
+ */
+struct mt6885_calibration {
+	__le32 als_gain;
+	__le32 accel[3];
+	__le32 gyro[3];
+};
+
+static void mt6885_apply_calibration(struct mt6885_hub *hub)
+{
+	const struct mt6885_calibration *cal;
+	const struct firmware *fw;
+	u8 cfg[CHRE_CFG_SIZE] = {};
+	int ret;
+
+	ret = request_firmware_direct(&fw, CALIBRATION_FILE, hub->dev);
+	if (ret)
+		return;
+	if (fw->size != sizeof(*cal)) {
+		dev_warn(hub->dev, "incorrect sensor calibration length %zu\n", fw->size);
+		goto out;
+	}
+	cal = (const struct mt6885_calibration *)fw->data;
+	/* Inertial words 0..2 are dynamic biases, 3..5 are factory offsets. */
+	memcpy(cfg + 12, cal->accel, sizeof(cal->accel));
+	ret = mt6885_config(hub, TYPE_ACCEL, CHRE_CFG_DATA, 0, cfg);
+	if (ret)
+		goto out;
+	memcpy(cfg + 12, cal->gyro, sizeof(cal->gyro));
+	ret = mt6885_config(hub, TYPE_GYRO, CHRE_CFG_DATA, 0, cfg);
+	if (ret)
+		goto out;
+	memset(cfg, 0, sizeof(cfg));
+	memcpy(cfg, &cal->als_gain, sizeof(cal->als_gain));
+	ret = mt6885_config(hub, TYPE_LIGHT, CHRE_CFG_DATA, 0, cfg);
+	if (!ret)
+		dev_info(hub->dev, "factory calibration sent for acceleration, gyro and light\n");
+out:
+	if (ret)
+		dev_warn(hub->dev, "factory calibration failed (%d)\n", ret);
+	release_firmware(fw);
 }
 
 static bool mt6885_decode(struct mt6885_sample *sample, const u8 *event)
@@ -435,6 +492,7 @@ static int mt6885_nanohub_probe(struct platform_device *pdev)
 		dev_info(dev, "sensor %u %s\n", type, hub->names[type]);
 	}
 
+	mt6885_apply_calibration(hub);
 	indio_dev->name = "mt6885-nanohub";
 	indio_dev->info = &mt6885_info;
 	indio_dev->modes = INDIO_DIRECT_MODE;
