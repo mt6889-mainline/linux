@@ -6592,33 +6592,23 @@ void txPwrCtrlGlobalVariableToList(struct ADAPTER *prAdapter)
 			  "config list, after loadding global variables");
 }
 
-void txPwrCtrlCfgFileToList(struct ADAPTER *prAdapter);
-
-void txPwrCtrlCfgFileToList(struct ADAPTER *prAdapter)
+static void txPwrCtrlCfgFileToList(struct ADAPTER *prAdapter)
 {
-	uint8_t *pucConfigBuf;
-	uint32_t u4ConfigReadLen = 0;
+	struct device *dev = prAdapter->prGlueInfo->prDev;
+	const struct firmware *fw;
+	u8 *buf;
 
-	pucConfigBuf = (uint8_t *)kalMemAlloc(WLAN_CFG_FILE_BUF_SIZE,
-					      VIR_MEM_TYPE);
-	kalMemZero(pucConfigBuf, WLAN_CFG_FILE_BUF_SIZE);
-	if (pucConfigBuf) {
-		if (kalRequestFirmware("txpowerctrl.cfg", pucConfigBuf,
-		    WLAN_CFG_FILE_BUF_SIZE, &u4ConfigReadLen,
-		    prAdapter->prGlueInfo->prDev) == 0) {
-			/* ToDo:: Nothing */
-		}
+	if (request_firmware(&fw, "txpowerctrl.cfg", dev))
+		return;
 
-		if (pucConfigBuf[0] != '\0' && u4ConfigReadLen > 0
-			&& u4ConfigReadLen < WLAN_CFG_FILE_BUF_SIZE) {
-			pucConfigBuf[u4ConfigReadLen] = 0;
-			txPwrCtrlFileBufToList(prAdapter, pucConfigBuf);
-		} else
-			DBGLOG(RLM, INFO,
-			       "no txpowerctrl.cfg or file is empty\n");
+	/* The parser splits the board's variable-size table in place. */
+	buf = kmemdup_nul(fw->data, fw->size, GFP_KERNEL);
+	release_firmware(fw);
+	if (!buf)
+		return;
 
-		kalMemFree(pucConfigBuf, VIR_MEM_TYPE, WLAN_CFG_FILE_BUF_SIZE);
-	}
+	txPwrCtrlFileBufToList(prAdapter, buf);
+	kfree(buf);
 }
 
 void txPwrCtrlLoadConfig(struct ADAPTER *prAdapter)
