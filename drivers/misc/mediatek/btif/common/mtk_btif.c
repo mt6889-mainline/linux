@@ -1331,12 +1331,13 @@ int _btif_init(struct _mtk_btif_ *p_btif)
 {
 	int i_ret = 0;
 
+	lockdep_assert_held(&p_btif->state_mtx);
+
 	i_ret = _btif_controller_setup(p_btif);
 	if (i_ret) {
 		BTIF_ERR_FUNC("_btif_controller_init failed, i_ret(%d)\n",
 			      i_ret);
 		_btif_dpidle_notify_ctrl(p_btif, BTIF_DPIDLE_ENABLE);
-		BTIF_STATE_RELEASE(p_btif);
 		return i_ret;
 	}
 
@@ -1346,18 +1347,16 @@ int _btif_init(struct _mtk_btif_ *p_btif)
 			      i_ret);
 		_btif_controller_free(p_btif);
 		_btif_dpidle_notify_ctrl(p_btif, BTIF_DPIDLE_ENABLE);
-		BTIF_STATE_RELEASE(p_btif);
 		return i_ret;
 	}
 
 	i_ret = _btif_controller_rx_setup(p_btif);
 	if (i_ret) {
-		BTIF_ERR_FUNC("_btif_controller_tx_setup failed, i_ret(%d)\n",
+		BTIF_ERR_FUNC("_btif_controller_rx_setup failed, i_ret(%d)\n",
 			      i_ret);
 		_btif_controller_tx_free(p_btif);
 		_btif_controller_free(p_btif);
 		_btif_dpidle_notify_ctrl(p_btif, BTIF_DPIDLE_ENABLE);
-		BTIF_STATE_RELEASE(p_btif);
 		return i_ret;
 	}
 	return i_ret;
@@ -1398,12 +1397,13 @@ int btif_close(struct _mtk_btif_ *p_btif)
 {
 	int i_ret = 0;
 
-	if (!(p_btif->enable))
+	/* The HCI owner frees its receive state as soon as close returns. */
+	mutex_lock(&p_btif->state_mtx);
+	if (!p_btif->enable) {
+		mutex_unlock(&p_btif->state_mtx);
 		return E_BTIF_NOT_OPEN;
+	}
 
-/*hold state mechine lock*/
-	if (_btif_state_hold(p_btif))
-		return E_BTIF_INTR;
 /*always set state back to B_S_ON before do close operation*/
 	_btif_exit_dpidle(p_btif);
 /*set BTIF's state to disable state*/
@@ -1413,9 +1413,19 @@ int btif_close(struct _mtk_btif_ *p_btif)
 	_btif_controller_tx_free(p_btif);
 	_btif_controller_rx_free(p_btif);
 
-/*reset BTIF's rx_cb function*/
+	/* IRQs are quiescent, but the last receive callback may still run. */
+	if (p_btif->btm_type == BTIF_THREAD_CTX)
+		mutex_lock(&p_btif->rx_thread_mtx);
+	else if (p_btif->btm_type == BTIF_WQ_CTX)
+		cancel_work_sync(&p_btif->rx_work);
+	else if (p_btif->btm_type == BTIF_TASKLET_CTX)
+		tasklet_kill(&p_btif->rx_tasklet);
 	p_btif->rx_cb = NULL;
 	p_btif->rx_notify = NULL;
+	p_btif->btif_buf.rd_idx = p_btif->btif_buf.wr_idx;
+	if (p_btif->btm_type == BTIF_THREAD_CTX)
+		mutex_unlock(&p_btif->rx_thread_mtx);
+
 	p_btif->lpbk_flag = false;
 
 /*set state mechine to B_S_OFF*/
@@ -1633,12 +1643,16 @@ int _btif_dpidle_notify_ctrl(struct _mtk_btif_ *p_btif,
 
 int btif_rx_cb_reg(struct _mtk_btif_ *p_btif, MTK_WCN_BTIF_RX_CB rx_cb)
 {
+	if (p_btif->btm_type == BTIF_THREAD_CTX)
+		mutex_lock(&p_btif->rx_thread_mtx);
 	if (p_btif->rx_cb) {
 		BTIF_WARN_FUNC
 		    ("rx cb already exist, rewrite from (0x%p) to (0x%p)\n",
 		     p_btif->rx_cb, rx_cb);
 	}
 	p_btif->rx_cb = rx_cb;
+	if (p_btif->btm_type == BTIF_THREAD_CTX)
+		mutex_unlock(&p_btif->rx_thread_mtx);
 
 	return 0;
 }

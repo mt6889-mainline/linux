@@ -170,7 +170,7 @@ EXPORT_SYMBOL(mtk_wcn_btif_open);
  *****************************************************************************/
 int mtk_wcn_btif_close(unsigned long u_id)
 {
-	int i_ret = -1;
+	int i_ret = E_BTIF_INVAL_PARAM;
 	struct _mtk_btif_ *p_btif = NULL;
 	struct list_head *pos = NULL;
 	struct list_head *p_user_list = NULL;
@@ -181,10 +181,7 @@ int mtk_wcn_btif_close(unsigned long u_id)
 	if (p_btif == NULL)
 		return E_BTIF_INVAL_PARAM;
 
-	if (mutex_lock_killable(&(p_btif->ops_mtx))) {
-		BTIF_ERR_FUNC("mutex_lock_killable return failed\n");
-		return E_BTIF_INTR;
-	}
+	mutex_lock(&p_btif->ops_mtx);
 	p_user_list = &(p_btif->user_list);
 	list_for_each(pos, p_user_list) {
 		struct _mtk_btif_user_ *p_user =
@@ -204,7 +201,7 @@ int mtk_wcn_btif_close(unsigned long u_id)
 	}
 	BTIF_MUTEX_UNLOCK(&(p_btif->ops_mtx));
 	BTIF_DBG_FUNC("--");
-	return 0;
+	return i_ret;
 }
 EXPORT_SYMBOL(mtk_wcn_btif_close);
 
