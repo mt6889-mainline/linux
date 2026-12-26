@@ -301,6 +301,10 @@ int mtk_drm_gem_dumb_create(struct drm_file *file_priv, struct drm_device *dev,
 	if (IS_ERR(mtk_gem))
 		return PTR_ERR(mtk_gem);
 
+	/* Clear only the new allocation before fbdev can present it. */
+	memset(mtk_gem->kvaddr, 0, mtk_gem->size);
+	mtk_gem->is_dumb = 1;
+
 	/*
 	 * allocate a id of idr table where the obj is registered
 	 * and handle has the id what user can see.
@@ -311,8 +315,6 @@ int mtk_drm_gem_dumb_create(struct drm_file *file_priv, struct drm_device *dev,
 
 	/* drop reference from allocate - handle holds it now. */
 	drm_gem_object_put(&mtk_gem->base);
-
-	mtk_gem->is_dumb = 1;
 
 	return 0;
 
