@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* MT6885 MCU clock dividers. Keep the PLL rates set by LK. */
+/* MT6885 CPU and CCI clock muxes. */
 #include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
 
 #define MCU_SRC		GENMASK(10, 9)
+#define MCU_SRC_CLKSQ	0
 #define MCU_SRC_PLL	1
 #define MCU_DIV		GENMASK(21, 17)
 #define MCU_DIV_ONE	8
-#define MCU_DIV_HALF	10
-#define MCU_MAX_CORES	4
+#define MCU_BL_CORES	4
+#define MCU_CLK26M	6
 
 struct mt6885_mcu_clk {
 	struct clk_hw hw;
@@ -21,88 +23,127 @@ struct mt6885_mcu_clk {
 	unsigned int count;
 };
 
-static unsigned long mt6885_mcu_rate(struct clk_hw *hw, unsigned long parent)
+struct mt6885_bl_plls {
+	struct clk_hw hw;
+	struct clk_bulk_data *plls;
+	void __iomem *base;
+};
+
+/* Each A77 has its own PLL, but all four CPUs share one voltage policy. */
+static unsigned long mt6885_bl_rate(struct clk_hw *hw, unsigned long parent)
 {
-	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
-	u32 val = readl(clk->base);
-	u32 div = FIELD_GET(MCU_DIV, val);
-
-	if (FIELD_GET(MCU_SRC, val) != MCU_SRC_PLL)
-		return 0;
-	if (div >= 8 && div <= 11)
-		return parent * (12 - div) / 4;
-	if (div >= 16 && div <= 20)
-		return parent * (21 - div) / 5;
-	if (div >= 24 && div <= 29)
-		return parent * (30 - div) / 6;
-	return 0;
-}
-
-/* Only the post-PLL dividers change. OPP consumers manage the supplies. */
-static int mt6885_cpu_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
-{
-	unsigned long parent = req->best_parent_rate;
-	unsigned long best = 0;
-	int div;
-
-	for (div = MCU_DIV_HALF; div >= MCU_DIV_ONE; div--) {
-		unsigned long rate = parent * (12 - div) / 4;
-
-		if (rate < req->min_rate || rate > req->max_rate)
-			continue;
-		best = rate;
-		if (best >= req->rate)
-			break;
-	}
-	if (!best)
-		return -EINVAL;
-	req->rate = best;
-	return 0;
-}
-
-static int mt6885_cpu_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent)
-{
-	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
-	u32 before[MCU_MAX_CORES], div;
+	struct mt6885_bl_plls *bl = container_of(hw, struct mt6885_bl_plls, hw);
+	unsigned long rate = clk_get_rate(bl->plls[0].clk);
 	int i;
 
-	for (div = MCU_DIV_ONE; div <= MCU_DIV_HALF; div++)
-		if (rate == parent * (12 - div) / 4)
-			break;
-	if (div > MCU_DIV_HALF)
+	for (i = 1; i < MCU_BL_CORES; i++)
+		if (clk_get_rate(bl->plls[i].clk) != rate)
+			return 0;
+
+	return rate;
+}
+
+static int mt6885_bl_determine_rate(struct clk_hw *hw, struct clk_rate_request *req)
+{
+	struct mt6885_bl_plls *bl = container_of(hw, struct mt6885_bl_plls, hw);
+	long rate = clk_round_rate(bl->plls[0].clk, req->rate);
+
+	if (rate < 0)
+		return rate;
+	if (!rate || rate < req->min_rate || rate > req->max_rate)
 		return -EINVAL;
 
-	for (i = 0; i < clk->count; i++) {
-		before[i] = readl(clk->base + 4 * i);
-		if (FIELD_GET(MCU_SRC, before[i]) != MCU_SRC_PLL ||
-		    FIELD_GET(MCU_DIV, before[i]) != FIELD_GET(MCU_DIV, before[0]))
+	req->rate = rate;
+	return 0;
+}
+
+static int mt6885_bl_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long parent)
+{
+	struct mt6885_bl_plls *bl = container_of(hw, struct mt6885_bl_plls, hw);
+	unsigned long old_rate;
+	int i, ret;
+
+	/* Never touch a live PLL, even if another driver requests a rate. */
+	for (i = 0; i < MCU_BL_CORES; i++)
+		if (FIELD_GET(MCU_SRC, readl(bl->base + 4 * i)) != MCU_SRC_CLKSQ)
 			return -EBUSY;
-	}
 
-	/* The four big cores have individual dividers but share a policy. */
-	for (i = 0; i < clk->count; i++) {
-		void __iomem *reg = clk->base + 4 * i;
+	old_rate = mt6885_bl_rate(hw, parent);
+	if (!old_rate)
+		return -EIO;
 
-		writel((before[i] & ~MCU_DIV) | FIELD_PREP(MCU_DIV, div), reg);
-		if (FIELD_GET(MCU_DIV, readl(reg)) != div)
+	/* Use the individual providers for PCW, post-divider and lock delay. */
+	for (i = 0; i < MCU_BL_CORES; i++) {
+		struct clk *pll = bl->plls[i].clk;
+
+		ret = clk_set_rate(pll, rate);
+		if (ret || clk_get_rate(pll) != rate)
 			goto rollback;
 	}
 	return 0;
 
 rollback:
 	for (; i >= 0; i--)
+		clk_set_rate(bl->plls[i].clk, old_rate);
+	return ret ?: -EIO;
+}
+
+static const struct clk_ops mt6885_bl_ops = {
+	.recalc_rate = mt6885_bl_rate,
+	.determine_rate = mt6885_bl_determine_rate,
+	.set_rate = mt6885_bl_set_rate,
+};
+
+static u8 mt6885_mcu_get_parent(struct clk_hw *hw)
+{
+	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
+
+	return FIELD_GET(MCU_SRC, readl(clk->base));
+}
+
+static int mt6885_mcu_set_parent(struct clk_hw *hw, u8 index)
+{
+	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
+	struct clk_hw *parent;
+	u32 before[MCU_BL_CORES];
+	int i;
+
+	if (index != MCU_SRC_CLKSQ && index != MCU_SRC_PLL)
+		return -EINVAL;
+	parent = clk_hw_get_parent_by_index(hw, index);
+	if (!parent || !clk_hw_get_rate(parent))
+		return -EIO;
+
+	for (i = 0; i < clk->count; i++) {
+		before[i] = readl(clk->base + 4 * i);
+		if (FIELD_GET(MCU_DIV, before[i]) != MCU_DIV_ONE ||
+		    FIELD_GET(MCU_SRC, before[i]) != FIELD_GET(MCU_SRC, before[0]))
+			return -EBUSY;
+	}
+
+	for (i = 0; i < clk->count; i++) {
+		void __iomem *reg = clk->base + 4 * i;
+
+		writel((before[i] & ~MCU_SRC) | FIELD_PREP(MCU_SRC, index), reg);
+		if (FIELD_GET(MCU_SRC, readl(reg)) != index)
+			goto rollback;
+	}
+	/* Flush all four writes before CPUFreq can reprogram the PLLs. */
+	udelay(1);
+	return 0;
+
+rollback:
+	for (; i >= 0; i--)
 		writel(before[i], clk->base + 4 * i);
+	readl(clk->base);
+	udelay(1);
 	return -EIO;
 }
 
-static const struct clk_ops mt6885_cpu_ops = {
-	.recalc_rate = mt6885_mcu_rate,
-	.determine_rate = mt6885_cpu_determine_rate,
-	.set_rate = mt6885_cpu_set_rate,
-};
-
 static const struct clk_ops mt6885_mcu_ops = {
-	.recalc_rate = mt6885_mcu_rate,
+	.get_parent = mt6885_mcu_get_parent,
+	.set_parent = mt6885_mcu_set_parent,
+	.determine_rate = clk_hw_determine_rate_no_reparent,
 };
 
 static int mt6885_mcu_probe(struct platform_device *pdev)
@@ -114,12 +155,20 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 		u8 count;
 	} desc[] = {
 		[CLK_MCU_ARMPLL_LL_SEL] = { "mcu_ll", 0x2a0, 0, 1 },
-		[CLK_MCU_ARMPLL_BL_SEL] = { "mcu_bl", 0x2a4, 1, 4 },
+		[CLK_MCU_ARMPLL_BL_SEL] = { "mcu_bl", 0x2a4, 1, MCU_BL_CORES },
 		[CLK_MCU_ARMPLL_BUS_SEL] = { "mcu_cci", 0x2e0, 5, 1 },
+	};
+	const struct clk_parent_data ref = { .index = MCU_CLK26M };
+	const struct clk_init_data bl_init = {
+		.name = "armpll_bl_gang",
+		.ops = &mt6885_bl_ops,
+		.parent_data = &ref,
+		.num_parents = 1,
 	};
 	struct device *dev = &pdev->dev;
 	struct clk_hw_onecell_data *data;
 	struct clk_bulk_data *inputs;
+	struct mt6885_bl_plls *bl;
 	void __iomem *base;
 	int i, j, ret;
 
@@ -129,46 +178,54 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 	ret = devm_clk_bulk_get_all(dev, &inputs);
 	if (ret < 0)
 		return ret;
-	if (ret != 6)
+	if (ret != MCU_CLK26M + 1 || clk_get_rate(inputs[MCU_CLK26M].clk) != 26000000)
 		return -EINVAL;
-	data = devm_kzalloc(dev, struct_size(data, hws, ARRAY_SIZE(desc)), GFP_KERNEL);
+
+	data = devm_kzalloc(dev, struct_size(data, hws, CLK_MCU_NR_CLK), GFP_KERNEL);
 	if (!data)
 		return -ENOMEM;
-	data->num = ARRAY_SIZE(desc);
+	data->num = CLK_MCU_NR_CLK;
+
+	bl = devm_kzalloc_obj(dev, *bl);
+	if (!bl)
+		return -ENOMEM;
+	bl->plls = &inputs[desc[CLK_MCU_ARMPLL_BL_SEL].first];
+	bl->base = base + desc[CLK_MCU_ARMPLL_BL_SEL].offset;
+	bl->hw.init = &bl_init;
+	ret = devm_clk_hw_register(dev, &bl->hw);
+	if (ret)
+		return ret;
+	data->hws[CLK_MCU_ARMPLL_BL_GANG] = &bl->hw;
 
 	for (i = 0; i < ARRAY_SIZE(desc); i++) {
-		struct clk_parent_data parent = { .index = desc[i].first };
+		struct clk_parent_data parents[] = { ref, { .index = desc[i].first } };
 		struct clk_init_data init = {
 			.name = desc[i].name,
 			.ops = &mt6885_mcu_ops,
-			.parent_data = &parent,
-			.num_parents = 1,
-			.flags = CLK_GET_RATE_NOCACHE,
+			.parent_data = parents,
+			.num_parents = ARRAY_SIZE(parents),
+			.flags = CLK_SET_RATE_NO_REPARENT | CLK_IS_CRITICAL,
 		};
 		struct mt6885_mcu_clk *clk;
 		unsigned long rate;
 
-		clk = devm_kzalloc(dev, sizeof(*clk), GFP_KERNEL);
+		if (i == CLK_MCU_ARMPLL_BL_SEL)
+			parents[MCU_SRC_PLL].hw = &bl->hw;
+		clk = devm_kzalloc_obj(dev, *clk);
 		if (!clk)
 			return -ENOMEM;
 		clk->base = base + desc[i].offset;
 		clk->count = desc[i].count;
-		/* Never run faster than a divided clock inherited from LK. */
-		if (i != CLK_MCU_ARMPLL_BUS_SEL &&
-		    FIELD_GET(MCU_DIV, readl(clk->base)) == MCU_DIV_ONE)
-			init.ops = &mt6885_cpu_ops;
 		clk->hw.init = &init;
 		rate = clk_get_rate(inputs[desc[i].first].clk);
 		for (j = 0; j < clk->count; j++) {
 			u32 val = readl(clk->base + j * 4);
 			unsigned long input = clk_get_rate(inputs[desc[i].first + j].clk);
 
-			dev_info(dev, "%s[%d] parent %lu Hz mux %lu divider %lu\n",
-				 desc[i].name, j, input, FIELD_GET(MCU_SRC, val),
-				 FIELD_GET(MCU_DIV, val));
 			if (!rate || input != rate || FIELD_GET(MCU_SRC, val) != MCU_SRC_PLL ||
-			    FIELD_GET(MCU_DIV, val) != FIELD_GET(MCU_DIV, readl(clk->base)))
-				return -EINVAL;
+			    FIELD_GET(MCU_DIV, val) != MCU_DIV_ONE)
+				return dev_err_probe(dev, -EINVAL, "unexpected %s[%d] handoff\n",
+						     desc[i].name, j);
 		}
 		ret = devm_clk_hw_register(dev, &clk->hw);
 		if (ret)
@@ -194,5 +251,5 @@ static struct platform_driver mt6885_mcu_driver = {
 };
 module_platform_driver(mt6885_mcu_driver);
 
-MODULE_DESCRIPTION("MediaTek MT6885 MCU clock dividers");
+MODULE_DESCRIPTION("MediaTek MT6885 CPU and CCI clock controller");
 MODULE_LICENSE("GPL");
