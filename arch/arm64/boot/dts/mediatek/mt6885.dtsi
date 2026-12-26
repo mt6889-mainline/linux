@@ -725,6 +725,18 @@
 			mediatek,smi = <&smi_common>;
 		};
 
+		/* Leave the display larbs in the physical mode supplied by LK. */
+		iommu_mm: iommu@1411a000 {
+			compatible = "mediatek,mt6885-iommu-mm";
+			reg = <0 0x1411a000 0 0x1000>;
+			interrupts = <GIC_SPI 300 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mmsys CLK_MM_SMI_IOMMU>;
+			clock-names = "bclk";
+			mediatek,larbs = <&larb5>, <&larb7>;
+			#iommu-cells = <1>;
+			status = "disabled";
+		};
+
 		smi_common: smi-common@1411f000 {
 			compatible = "mediatek,mt6893-smi-common";
 			reg = <0 0x1411f000 0 0x1000>;
@@ -831,6 +843,18 @@
 				 <&mdpsys CLK_MDP_APMCU_GALS>, <&mdpsys CLK_MDP_SMI2>;
 			clock-names = "apb", "smi", "gals0", "gals1";
 			power-domains = <&spm MT6893_POWER_DOMAIN_MDP>;
+			status = "disabled";
+		};
+
+		iommu_mdp: iommu@1f027000 {
+			compatible = "mediatek,mt6885-iommu-mdp";
+			reg = <0 0x1f027000 0 0x1000>;
+			interrupts = <GIC_SPI 498 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&mdpsys CLK_MDP_SMI2>;
+			clock-names = "bclk";
+			power-domains = <&spm MT6893_POWER_DOMAIN_MDP>;
+			mediatek,larbs = <&larb4>, <&larb8>;
+			#iommu-cells = <1>;
 			status = "disabled";
 		};
 	};
