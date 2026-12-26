@@ -205,6 +205,20 @@
 			#io-channel-cells = <1>;
 		};
 
+		/* Keep charging under the current MP2650 policy. */
+		charger {
+			compatible = "mediatek,mt6360-chg";
+			status = "disabled";
+		};
+
+		/* Peripheral mode until the board has a VBUS role switch. */
+		tcpc {
+			compatible = "mediatek,mt6360-tcpc";
+			interrupts-extended = <&pio 25 IRQ_TYPE_LEVEL_LOW>;
+			interrupt-names = "PD_IRQB";
+			status = "disabled";
+		};
+
 		led-controller {
 			compatible = "mediatek,mt6360-led";
 			#address-cells = <1>;
@@ -450,6 +464,17 @@
 &pmic {
 	interrupts-extended = <&pio 222 IRQ_TYPE_LEVEL_HIGH>;
 	#address-cells = <0>;
+
+	/* OPPO's detection settings require the analog headset path. */
+	accdet {
+		compatible = "mediatek,mt6359-accdet";
+		mediatek,mic-vol = <8>;
+		mediatek,plugout-debounce = <1>;
+		mediatek,mic-mode = <2>;
+		mediatek,pwm-deb-setting = <0x500 0x500 1 0x1f0 0x800 0x800 0x20
+					    0x44 4 1 5 3 3 5 0xe>;
+		status = "disabled";
+	};
 
 	keys {
 		compatible = "mediatek,mt6359-keys";
