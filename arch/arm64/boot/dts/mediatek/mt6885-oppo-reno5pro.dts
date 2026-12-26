@@ -19,31 +19,122 @@
 		i2c9 = &i2c9;
 	};
 
-	/*
-	 * VPROC2 also feeds the 800 MHz CCI. Keep its floor above the
-	 * 817 MHz sign-off voltage and within 250 mV of the SRAM rail.
-	 */
+	/* MT6885T sign-off voltages before per-die EEM adjustments. */
 	little_opps: opp-table-little {
 		compatible = "operating-points-v2";
 		opp-shared;
 
-		opp-895499573 {
-			opp-hz = /bits/ 64 <895499573>;
-			opp-microvolt = <800000>;
-			clock-latency-ns = <100000>;
+		opp-500000000 {
+			opp-hz = /bits/ 64 <500000000>;
+			opp-microvolt = <650000>;
+			required-opps = <&cci_520>;
+			clock-latency-ns = <500000>;
 			opp-suspend;
 		};
 
-		opp-1343249359 {
-			opp-hz = /bits/ 64 <1343249359>;
-			opp-microvolt = <812500>;
-			clock-latency-ns = <100000>;
+		opp-650000000 {
+			opp-hz = /bits/ 64 <650000000>;
+			opp-microvolt = <650000>;
+			required-opps = <&cci_520>;
+			clock-latency-ns = <500000>;
 		};
 
-		opp-1790999146 {
-			opp-hz = /bits/ 64 <1790999146>;
+		opp-703000000 {
+			opp-hz = /bits/ 64 <703000000>;
+			opp-microvolt = <662500>;
+			required-opps = <&cci_520>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-756000000 {
+			opp-hz = /bits/ 64 <756000000>;
+			opp-microvolt = <675000>;
+			required-opps = <&cci_583>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-862000000 {
+			opp-hz = /bits/ 64 <862000000>;
+			opp-microvolt = <693750>;
+			required-opps = <&cci_668>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-968000000 {
+			opp-hz = /bits/ 64 <968000000>;
+			opp-microvolt = <718750>;
+			required-opps = <&cci_711>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1048000000 {
+			opp-hz = /bits/ 64 <1048000000>;
+			opp-microvolt = <750000>;
+			required-opps = <&cci_881>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1181000000 {
+			opp-hz = /bits/ 64 <1181000000>;
+			opp-microvolt = <768750>;
+			required-opps = <&cci_945>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1287000000 {
+			opp-hz = /bits/ 64 <1287000000>;
+			opp-microvolt = <787500>;
+			required-opps = <&cci_945>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1393000000 {
+			opp-hz = /bits/ 64 <1393000000>;
+			opp-microvolt = <812500>;
+			required-opps = <&cci_1115>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1500000000 {
+			opp-hz = /bits/ 64 <1500000000>;
+			opp-microvolt = <837500>;
+			required-opps = <&cci_1195>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1625000000 {
+			opp-hz = /bits/ 64 <1625000000>;
+			opp-microvolt = <881250>;
+			required-opps = <&cci_1256>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1708000000 {
+			opp-hz = /bits/ 64 <1708000000>;
+			opp-microvolt = <906250>;
+			required-opps = <&cci_1313>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1791000000 {
+			opp-hz = /bits/ 64 <1791000000>;
 			opp-microvolt = <931250>;
-			clock-latency-ns = <100000>;
+			required-opps = <&cci_1370>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1895000000 {
+			opp-hz = /bits/ 64 <1895000000>;
+			opp-microvolt = <968750>;
+			required-opps = <&cci_1469>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2000000000 {
+			opp-hz = /bits/ 64 <2000000000>;
+			opp-microvolt = <1000000>;
+			required-opps = <&cci_1540>;
+			clock-latency-ns = <500000>;
 		};
 	};
 
@@ -51,20 +142,201 @@
 		compatible = "operating-points-v2";
 		opp-shared;
 
-		opp-364999954 {
-			opp-hz = /bits/ 64 <364999954>;
-			clock-latency-ns = <100000>;
+		opp-730000000 {
+			opp-hz = /bits/ 64 <730000000>;
+			opp-microvolt = <650000>;
+			required-opps = <&cci_520>;
+			clock-latency-ns = <500000>;
 			opp-suspend;
 		};
 
-		opp-547499931 {
-			opp-hz = /bits/ 64 <547499931>;
-			clock-latency-ns = <100000>;
+		opp-825000000 {
+			opp-hz = /bits/ 64 <825000000>;
+			opp-microvolt = <668750>;
+			required-opps = <&cci_583>;
+			clock-latency-ns = <500000>;
 		};
 
-		opp-729999909 {
-			opp-hz = /bits/ 64 <729999909>;
-			clock-latency-ns = <100000>;
+		opp-921000000 {
+			opp-hz = /bits/ 64 <921000000>;
+			opp-microvolt = <687500>;
+			required-opps = <&cci_583>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1048000000 {
+			opp-hz = /bits/ 64 <1048000000>;
+			opp-microvolt = <706250>;
+			required-opps = <&cci_711>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1176000000 {
+			opp-hz = /bits/ 64 <1176000000>;
+			opp-microvolt = <731250>;
+			required-opps = <&cci_817>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1271000000 {
+			opp-hz = /bits/ 64 <1271000000>;
+			opp-microvolt = <750000>;
+			required-opps = <&cci_881>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1367000000 {
+			opp-hz = /bits/ 64 <1367000000>;
+			opp-microvolt = <768750>;
+			required-opps = <&cci_945>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1526000000 {
+			opp-hz = /bits/ 64 <1526000000>;
+			opp-microvolt = <793750>;
+			required-opps = <&cci_1030>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1622000000 {
+			opp-hz = /bits/ 64 <1622000000>;
+			opp-microvolt = <812500>;
+			required-opps = <&cci_1115>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1750000000 {
+			opp-hz = /bits/ 64 <1750000000>;
+			opp-microvolt = <837500>;
+			required-opps = <&cci_1195>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-1927000000 {
+			opp-hz = /bits/ 64 <1927000000>;
+			opp-microvolt = <868750>;
+			required-opps = <&cci_1256>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2068000000 {
+			opp-hz = /bits/ 64 <2068000000>;
+			opp-microvolt = <900000>;
+			required-opps = <&cci_1313>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2245000000 {
+			opp-hz = /bits/ 64 <2245000000>;
+			opp-microvolt = <931250>;
+			required-opps = <&cci_1370>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2387000000 {
+			opp-hz = /bits/ 64 <2387000000>;
+			opp-microvolt = <956250>;
+			required-opps = <&cci_1426>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2529000000 {
+			opp-hz = /bits/ 64 <2529000000>;
+			opp-microvolt = <987500>;
+			required-opps = <&cci_1469>;
+			clock-latency-ns = <500000>;
+		};
+
+		opp-2600000000 {
+			opp-hz = /bits/ 64 <2600000000>;
+			opp-microvolt = <1000000>;
+			required-opps = <&cci_1540>;
+			clock-latency-ns = <500000>;
+		};
+	};
+
+	cci_opps: opp-table-cci {
+		compatible = "operating-points-v2";
+
+		cci_520: opp-520000000 {
+			opp-hz = /bits/ 64 <520000000>;
+			opp-microvolt = <650000>;
+		};
+
+		cci_583: opp-583000000 {
+			opp-hz = /bits/ 64 <583000000>;
+			opp-microvolt = <668750>;
+		};
+
+		cci_668: opp-668000000 {
+			opp-hz = /bits/ 64 <668000000>;
+			opp-microvolt = <693750>;
+		};
+
+		cci_711: opp-711000000 {
+			opp-hz = /bits/ 64 <711000000>;
+			opp-microvolt = <700000>;
+		};
+
+		cci_817: opp-817000000 {
+			opp-hz = /bits/ 64 <817000000>;
+			opp-microvolt = <731250>;
+		};
+
+		cci_881: opp-881000000 {
+			opp-hz = /bits/ 64 <881000000>;
+			opp-microvolt = <750000>;
+		};
+
+		cci_945: opp-945000000 {
+			opp-hz = /bits/ 64 <945000000>;
+			opp-microvolt = <768750>;
+		};
+
+		cci_1030: opp-1030000000 {
+			opp-hz = /bits/ 64 <1030000000>;
+			opp-microvolt = <793750>;
+		};
+
+		cci_1115: opp-1115000000 {
+			opp-hz = /bits/ 64 <1115000000>;
+			opp-microvolt = <812500>;
+		};
+
+		cci_1195: opp-1195000000 {
+			opp-hz = /bits/ 64 <1195000000>;
+			opp-microvolt = <837500>;
+		};
+
+		cci_1256: opp-1256000000 {
+			opp-hz = /bits/ 64 <1256000000>;
+			opp-microvolt = <868750>;
+		};
+
+		cci_1313: opp-1313000000 {
+			opp-hz = /bits/ 64 <1313000000>;
+			opp-microvolt = <893750>;
+		};
+
+		cci_1370: opp-1370000000 {
+			opp-hz = /bits/ 64 <1370000000>;
+			opp-microvolt = <918750>;
+		};
+
+		cci_1426: opp-1426000000 {
+			opp-hz = /bits/ 64 <1426000000>;
+			opp-microvolt = <943750>;
+		};
+
+		cci_1469: opp-1469000000 {
+			opp-hz = /bits/ 64 <1469000000>;
+			opp-microvolt = <968750>;
+		};
+
+		cci_1540: opp-1540000000 {
+			opp-hz = /bits/ 64 <1540000000>;
+			opp-microvolt = <1000000>;
 		};
 	};
 
@@ -154,39 +426,59 @@
 	};
 };
 
+/* The CCI shares both rails with the Cortex-A55 cluster. */
+&cci {
+	operating-points-v2 = <&cci_opps>;
+	proc-supply = <&mt6315_6_vbuck3>;
+	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
+	status = "okay";
+};
+
 &cpu0 {
-	cpu-supply = <&mt6315_6_vbuck3>;
+	proc-supply = <&mt6315_6_vbuck3>;
+	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu1 {
-	cpu-supply = <&mt6315_6_vbuck3>;
+	proc-supply = <&mt6315_6_vbuck3>;
+	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu2 {
-	cpu-supply = <&mt6315_6_vbuck3>;
+	proc-supply = <&mt6315_6_vbuck3>;
+	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu3 {
-	cpu-supply = <&mt6315_6_vbuck3>;
+	proc-supply = <&mt6315_6_vbuck3>;
+	sram-supply = <&mt6359_vsram_proc2_ldo_reg>;
 	operating-points-v2 = <&little_opps>;
 };
 
 &cpu4 {
+	proc-supply = <&mt6315_6_vbuck1>;
+	sram-supply = <&mt6359_vsram_proc1_ldo_reg>;
 	operating-points-v2 = <&big_opps>;
 };
 
 &cpu5 {
+	proc-supply = <&mt6315_6_vbuck1>;
+	sram-supply = <&mt6359_vsram_proc1_ldo_reg>;
 	operating-points-v2 = <&big_opps>;
 };
 
 &cpu6 {
+	proc-supply = <&mt6315_6_vbuck1>;
+	sram-supply = <&mt6359_vsram_proc1_ldo_reg>;
 	operating-points-v2 = <&big_opps>;
 };
 
 &cpu7 {
+	proc-supply = <&mt6315_6_vbuck1>;
+	sram-supply = <&mt6359_vsram_proc1_ldo_reg>;
 	operating-points-v2 = <&big_opps>;
 };
 
@@ -354,10 +646,16 @@
 	mediatek,mic-type-2 = <3>;
 };
 
-/* Keep 100 mV of SRAM headroom at the highest little CPU OPP. */
+&mt6359_vsram_proc1_ldo_reg {
+	regulator-min-microvolt = <850000>;
+	regulator-max-microvolt = <1118750>;
+	regulator-settling-time-us = <50>;
+};
+
 &mt6359_vsram_proc2_ldo_reg {
-	regulator-min-microvolt = <1031250>;
-	regulator-max-microvolt = <1031250>;
+	regulator-min-microvolt = <850000>;
+	regulator-max-microvolt = <1118750>;
+	regulator-settling-time-us = <50>;
 };
 
 /* Bring up GPU SRAM before the core rail, reverse on power-down. */
@@ -573,6 +871,7 @@
 		regulators {
 			mt6315_6_vbuck1: vbuck1 {
 				regulator-name = "6_vbuck1";
+				regulator-settling-time-us = <50>;
 				regulator-min-microvolt = <300000>;
 				regulator-max-microvolt = <1193750>;
 				regulator-enable-ramp-delay = <256>;
