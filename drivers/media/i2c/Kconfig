@@ -479,6 +479,12 @@ config VIDEO_OV02E10
 	  To compile this driver as a module, choose M here: the
 	  module will be called ov02e10.
 
+config VIDEO_OV02B10
+	tristate "OmniVision OV02B10 sensor support"
+	select V4L2_CCI_I2C
+	help
+	  Enable the V4L2 subdevice driver for the OmniVision OV02B10.
+
 config VIDEO_OV02C10
 	tristate "OmniVision OV02C10 sensor support"
 	select V4L2_CCI_I2C
