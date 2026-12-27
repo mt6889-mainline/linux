@@ -430,6 +430,14 @@ config REGULATOR_FAN53555
 	  input voltage supply of 2.5V to 5.5V. The output voltage is
 	  programmed through an I2C interface.
 
+config REGULATOR_FAN53870
+	tristate "ON Semiconductor FAN53870 camera LDOs"
+	depends on I2C && OF
+	select REGMAP_I2C
+	help
+	  This driver supports the seven I2C-programmable LDOs of the ON
+	  Semiconductor FAN53870 camera power management IC.
+
 config REGULATOR_FAN53880
 	tristate "Fairchild FAN53880 Regulator"
 	depends on I2C && OF
