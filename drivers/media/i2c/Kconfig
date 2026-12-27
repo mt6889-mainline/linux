@@ -968,6 +968,14 @@ config VIDEO_AD5820
 	  This is a driver for the AD5820 camera lens voice coil.
 	  It is used for example in Nokia N900 (RX-51).
 
+config VIDEO_LC898229
+	tristate "ON Semiconductor LC898229 lens actuator"
+	depends on PM && NVMEM
+	select REGMAP_I2C
+	help
+	  Enable the LC898229 closed-loop VCM with per-module focus limits.
+	  The module will be called lc898229.
+
 config VIDEO_AK7375
 	tristate "AK7375 lens voice coil support"
 	help
