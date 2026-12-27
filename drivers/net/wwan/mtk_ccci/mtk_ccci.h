@@ -383,6 +383,7 @@ struct mtk_ccci {
 	struct device *dev;
 	void __iomem *ap_ccif_base;
 	void __iomem *md_ccif_base;
+	bool mt6885;
 	struct regmap *topckgen;
 	struct regmap *infracfg_ao;
 	struct regmap *spm;

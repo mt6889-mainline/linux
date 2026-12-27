@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * MediaTek MT6877 (MD6297) integrated cellular modem CCCI core driver
+ * MediaTek MD6297 integrated cellular modem CCCI core driver
  */
 
 #include <linux/arm-smccc.h>
@@ -192,7 +192,8 @@ static int find_lk_tag(struct mtk_ccci *md, const char *name,
 			break;
 
 		if (!strncmp(tag->tag_name, name, CCCI_TAG_NAME_LEN_V2)) {
-			if (tag->data_offset + tag->data_size > md->tag_size)
+			if (tag->data_offset > md->tag_size ||
+			    tag->data_size > md->tag_size - tag->data_offset)
 				return -EOVERFLOW;
 			copy_len = min_t(size_t, max_len, tag->data_size);
 			memcpy(out_buf, base + tag->data_offset, copy_len);
@@ -253,6 +254,26 @@ struct ccci_smem_region *mtk_ccci_get_smem(struct mtk_ccci *md,
 	return NULL;
 }
 
+/* The MT6885 LK handoff supplies no-map windows independently of the tags. */
+static int check_window(struct mtk_ccci *md, int index, phys_addr_t base, u32 size)
+{
+	struct device_node *np;
+	struct reserved_mem *rmem;
+
+	if (!md->mt6885)
+		return 0;
+
+	np = of_parse_phandle(md->dev->of_node, "memory-region", index);
+	if (!np)
+		return -EINVAL;
+	rmem = of_reserved_mem_lookup(np);
+	of_node_put(np);
+	if (!rmem || !size || base != rmem->base || size > rmem->size)
+		return dev_err_probe(md->dev, -EINVAL, "invalid SMEM bank %d (%pa + %#x)\n",
+				     index, &base, size);
+	return 0;
+}
+
 static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 {
 	struct ccci_tag_md_info md_inf[4];
@@ -267,19 +288,30 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 	dump_lk_tags(md);
 
 	/* 1. Bank0 (MD ROM + RAM) */
-	memset(md_inf, 0, sizeof(md_inf));
-	ret = find_lk_tag(md, "md_inf", md_inf, sizeof(md_inf));
-	if (ret >= (int)sizeof(struct ccci_tag_md_info)) {
-		int cnt = ret / sizeof(struct ccci_tag_md_info);
+	if (md->mt6885) {
+		u32 count;
 
-		for (i = 0; i < cnt; i++) {
-			if (md_inf[i].md_id == 0) {
-				md->bank0_ap_phy = md_inf[i].base_addr;
-				md->bank0_size = md_inf[i].size;
-				break;
-			}
-		}
+		ret = find_lk_tag(md, "hdr_count", &count, sizeof(count));
+		if (ret != sizeof(count) || !count || count > ARRAY_SIZE(md_inf))
+			return dev_err_probe(md->dev, -EINVAL, "invalid LK header count\n");
+		ret = find_lk_tag(md, "hdr_tbl_inf", md_inf, count * sizeof(*md_inf));
+		if (ret != count * sizeof(*md_inf))
+			return dev_err_probe(md->dev, -EINVAL, "short LK image table\n");
+	} else {
+		ret = find_lk_tag(md, "md_inf", md_inf, sizeof(md_inf));
 	}
+	for (i = 0; i < ret / (int)sizeof(*md_inf); i++) {
+		if (md_inf[i].md_id != 0)
+			continue;
+		if (md_inf[i].err_no)
+			return dev_err_probe(md->dev, -EIO, "LK failed to load MD1 (%d)\n",
+					     (s8)md_inf[i].err_no);
+		md->bank0_ap_phy = md_inf[i].base_addr;
+		md->bank0_size = md_inf[i].size;
+		break;
+	}
+	if (md->mt6885 && (!md->bank0_ap_phy || !md->bank0_size))
+		return dev_err_probe(md->dev, -EINVAL, "invalid LK modem image tag\n");
 	if (!md->bank0_ap_phy) {
 		md->bank0_ap_phy = 0xe0000000;
 		md->bank0_size = 0x20000000;
@@ -293,8 +325,12 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 		return -EINVAL;
 	}
 
-	md->nc_ap_phy = sl.base_addr + sl.ap_md1_smem_offset;
-	md->nc_size = sl.ap_md1_smem_size + sl.md1_md3_smem_size;
+	if (check_add_overflow(sl.base_addr, sl.ap_md1_smem_offset, &md->nc_ap_phy) ||
+	    check_add_overflow(sl.ap_md1_smem_size, sl.md1_md3_smem_size, &md->nc_size))
+		return -EOVERFLOW;
+	ret = check_window(md, 1, md->nc_ap_phy, md->nc_size);
+	if (ret)
+		return ret;
 	md->nc_md_phy = 0x40000000 +
 			(u32)(md->nc_ap_phy - round_down(md->nc_ap_phy, 0x02000000ULL));
 
@@ -302,17 +338,19 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 	if (!md->nc_ap_vir)
 		return -ENOMEM;
 
-	if (find_lk_tag(md, "nc_smem_info_ext_num", &nc_ext_num, sizeof(nc_ext_num)) ==
-	    sizeof(nc_ext_num) && nc_ext_num > 0 && nc_ext_num <= 32) {
+	ret = find_lk_tag(md, "nc_smem_info_ext_num", &nc_ext_num, sizeof(nc_ext_num));
+	if (ret == sizeof(nc_ext_num) && nc_ext_num && nc_ext_num <= 32) {
+		size_t bytes = nc_ext_num * sizeof(*nc_nodes);
+
 		nc_nodes = kcalloc(nc_ext_num, sizeof(*nc_nodes), GFP_KERNEL);
-		if (nc_nodes &&
-		    find_lk_tag(md, "nc_smem_info_ext", nc_nodes,
-				nc_ext_num * sizeof(*nc_nodes)) !=
-		    (int)(nc_ext_num * sizeof(*nc_nodes))) {
+		if (!nc_nodes)
+			return -ENOMEM;
+		if (find_lk_tag(md, "nc_smem_info_ext", nc_nodes, bytes) != bytes) {
 			kfree(nc_nodes);
-			nc_nodes = NULL;
-			nc_ext_num = 0;
+			return -EINVAL;
 		}
+	} else if (md->mt6885 || nc_ext_num) {
+		return dev_err_probe(md->dev, -EINVAL, "invalid LK noncacheable layout\n");
 	}
 
 	md->num_nc_regions = ARRAY_SIZE(md6297_nc_template);
@@ -336,6 +374,10 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 			r->offset = md->nc_regions[i - 1].offset +
 				    md->nc_regions[i - 1].size;
 
+		if (r->offset > md->nc_size || r->size > md->nc_size - r->offset) {
+			kfree(nc_nodes);
+			return dev_err_probe(md->dev, -EINVAL, "invalid NC region %u\n", r->id);
+		}
 		r->ap_phy = md->nc_ap_phy + r->offset;
 		r->ap_vir = (u8 *)md->nc_ap_vir + r->offset;
 		r->md_phy = md->nc_md_phy + r->offset;
@@ -350,6 +392,10 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 
 	memset(&csmem_info, 0, sizeof(csmem_info));
 	ret = find_lk_tag(md, "md1_bank4_cache_info", &csmem_info, sizeof(csmem_info));
+	if (md->mt6885 && (ret != sizeof(csmem_info) || !csmem_info.item_cnt ||
+			   csmem_info.item_cnt > 32 || check_window(md, 2, csmem_info.buffer_addr,
+								csmem_info.buffer_size)))
+		return dev_err_probe(md->dev, -EINVAL, "invalid LK cacheable layout\n");
 	if (ret == sizeof(csmem_info) && csmem_info.buffer_addr && csmem_info.buffer_size) {
 		md->c_ap_phy = csmem_info.buffer_addr;
 		md->c_size = csmem_info.buffer_size;
@@ -363,12 +409,13 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 		if (csmem_info.item_cnt > 0 && csmem_info.item_cnt <= 32) {
 			csmem_items = kcalloc(csmem_info.item_cnt, sizeof(*csmem_items),
 					      GFP_KERNEL);
-			if (csmem_items &&
-			    find_lk_tag(md, "md1_bank4_cache_layout", csmem_items,
+			if (!csmem_items)
+				return -ENOMEM;
+			if (find_lk_tag(md, "md1_bank4_cache_layout", csmem_items,
 					csmem_info.item_cnt * sizeof(*csmem_items)) !=
 			    (int)(csmem_info.item_cnt * sizeof(*csmem_items))) {
 				kfree(csmem_items);
-				csmem_items = NULL;
+				return -EINVAL;
 			}
 		}
 
@@ -418,6 +465,11 @@ static int mtk_ccci_parse_smem(struct mtk_ccci *md)
 				break;
 			}
 
+			if (r->offset > md->c_size || r->size > md->c_size - r->offset) {
+				kfree(csmem_items);
+				return dev_err_probe(md->dev, -EINVAL, "invalid cache region %u\n",
+						     r->id);
+			}
 			r->ap_phy = md->c_ap_phy + r->offset;
 			r->ap_vir = (u8 *)md->c_ap_vir + r->offset;
 			r->md_phy = md->c_md_phy + r->offset;
@@ -1017,14 +1069,14 @@ void mtk_ccci_handle_hs1(struct mtk_ccci *md, const struct ccci_header *hdr,
 
 static void handle_control_msg(struct mtk_ccci *md, const struct ccci_header *hdr)
 {
-	dev_info(md->dev, "CTRL RX: data[0]=0x%08x data[1]=0x%08x resv=0x%08x\n",
+	dev_dbg(md->dev, "CTRL RX: data[0]=0x%08x data[1]=0x%08x resv=0x%08x\n",
 		 hdr->data[0], hdr->data[1], hdr->reserved);
 
 	switch (hdr->data[1]) {
 	case MD_INIT_START_BOOT:
 		if (hdr->reserved != MD_INIT_CHK_ID) {
 			md->state = MD_STATE_READY;
-			dev_info(md->dev, "MD1 HANDSHAKE COMPLETE -> READY!\n");
+			dev_info(md->dev, "MD1 handshake complete, modem ready\n");
 			smc_boot_status(md, "READY");
 			complete(&md->hs2_done);
 		}
@@ -1051,7 +1103,7 @@ static void handle_system_msg(struct mtk_ccci *md, const struct ccci_header *hdr
 		.reserved = 0,
 	};
 
-	dev_info(md->dev, "SYS RX: msg=0x%08x resv=0x%08x\n",
+	dev_dbg(md->dev, "SYS RX: msg=0x%08x resv=0x%08x\n",
 		 hdr->data[1], hdr->reserved);
 
 	switch (hdr->data[1]) {
@@ -1152,20 +1204,30 @@ static void mtk_ccci_power_off_md(struct mtk_ccci *md)
 		pm_runtime_put_sync(md->dev);
 		md->md_powered = false;
 	}
+	if (md->mt6885)
+		regmap_clear_bits(md->infracfg_ao, 0xf0c, GENMASK(7, 0));
 	smc_flight_mode(md, true);
-	regmap_update_bits(md->topckgen, 0x0, BIT(8) | BIT(9), BIT(8) | BIT(9));
+	if (!md->mt6885)
+		regmap_set_bits(md->topckgen, 0, GENMASK(9, 8));
 }
 
 static int mtk_ccci_power_on_md(struct mtk_ccci *md)
 {
 	int ret;
 
-	/* topckgen CLK_MODE: clear MD1 clock gate bits 8 and 9 */
-	regmap_update_bits(md->topckgen, 0x0, BIT(8) | BIT(9), 0);
+	/* MT6885 routes MD_SRCCLKENA through INFRACFG_AO. */
+	if (md->mt6885)
+		ret = regmap_update_bits(md->infracfg_ao, 0xf0c, GENMASK(7, 0), 0x21);
+	else
+		ret = regmap_clear_bits(md->topckgen, 0, GENMASK(9, 8));
+	if (ret)
+		return ret;
 
-	/* SPM srclken_o1 enable for MT6877 (bit 15 at +0x8) */
-	regmap_write(md->spm, 0x0, 0x0B160001);
-	regmap_update_bits(md->spm, 0x8, BIT(15), BIT(15));
+	ret = regmap_write(md->spm, 0, 0x0b160001);
+	if (!ret)
+		ret = regmap_set_bits(md->spm, 8, md->mt6885 ? BIT(21) : BIT(15));
+	if (ret)
+		return ret;
 
 	smc_flight_mode(md, false);
 
@@ -1386,6 +1448,7 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	md->dev = dev;
+	md->mt6885 = of_device_is_compatible(dev->of_node, "mediatek,mt6885-ccci");
 	md->first_boot = true;
 	md->state = MD_STATE_GATED;
 	mutex_init(&md->state_lock);
@@ -1403,9 +1466,11 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	if (IS_ERR(md->md_ccif_base))
 		return PTR_ERR(md->md_ccif_base);
 
-	md->topckgen = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,topckgen");
-	if (IS_ERR(md->topckgen))
-		return dev_err_probe(dev, PTR_ERR(md->topckgen), "missing topckgen\n");
+	if (!md->mt6885) {
+		md->topckgen = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,topckgen");
+		if (IS_ERR(md->topckgen))
+			return dev_err_probe(dev, PTR_ERR(md->topckgen), "missing topckgen\n");
+	}
 
 	md->infracfg_ao = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,infracfg");
 	if (IS_ERR(md->infracfg_ao))
@@ -1469,9 +1534,11 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
-	queue_work(md->wq, &md->start_work);
+	/* On MT6885 userspace starts MD1 after preparing the filesystem proxy. */
+	if (!md->mt6885)
+		queue_work(md->wq, &md->start_work);
 
-	dev_info(dev, "MT6877 CCCI modem driver probed\n");
+	dev_info(dev, "MD6297 CCCI modem driver probed\n");
 	return 0;
 
 err_char:
@@ -1500,8 +1567,10 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 	 * platform_probe()'s dev_pm_domain_attach() can power on the MD1
 	 * genpd if the module is reloaded without a reboot.
 	 */
-	regmap_update_bits(md->topckgen, 0x0, BIT(8) | BIT(9), 0);
-	smc_flight_mode(md, false);
+	if (!md->mt6885) {
+		regmap_clear_bits(md->topckgen, 0, GENMASK(9, 8));
+		smc_flight_mode(md, false);
+	}
 	mutex_unlock(&md->state_lock);
 
 	pm_runtime_disable(&pdev->dev);
@@ -1515,6 +1584,7 @@ static void mtk_ccci_remove(struct platform_device *pdev)
 
 static const struct of_device_id mtk_ccci_of_match[] = {
 	{ .compatible = "mediatek,mt6877-ccci" },
+	{ .compatible = "mediatek,mt6885-ccci" },
 	{ /* sentinel */ }
 };
 MODULE_DEVICE_TABLE(of, mtk_ccci_of_match);
@@ -1530,5 +1600,5 @@ static struct platform_driver mtk_ccci_driver = {
 };
 module_platform_driver(mtk_ccci_driver);
 
-MODULE_DESCRIPTION("MediaTek MT6877 integrated modem CCCI driver");
+MODULE_DESCRIPTION("MediaTek MD6297 integrated modem CCCI driver");
 MODULE_LICENSE("GPL");
