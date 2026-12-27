@@ -3,7 +3,10 @@
 
 #include <linux/acpi.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/regulator/consumer.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
 #include <linux/unaligned.h>
@@ -113,6 +116,9 @@ struct imx319_hwcfg {
 
 struct imx319 {
 	struct device *dev;
+	struct clk *xclk;
+	struct gpio_desc *reset;
+	struct regulator_bulk_data supplies[3];
 
 	struct v4l2_subdev sd;
 	struct media_pad pad;
@@ -1663,6 +1669,115 @@ static const s64 link_freq_menu_items[] = {
 	IMX319_LINK_FREQ_DEFAULT,
 };
 
+/* OPPO MT6885 module, four lanes at 1500 Mbps with a 24 MHz input. */
+static const s64 imx319_24mhz_freqs[] = { 750000000 };
+
+static const struct imx319_reg imx319_24mhz_init[] = {
+	{ 0x0136, 0x18 }, { 0x0137, 0x00 }, { 0x3c7e, 0x01 }, { 0x3c7f, 0x07 },
+	{ 0x4d39, 0x0b }, { 0x4d41, 0x33 }, { 0x4d43, 0x0c }, { 0x4d49, 0x89 },
+	{ 0x4e05, 0x0b }, { 0x4e0d, 0x33 }, { 0x4e0f, 0x0c }, { 0x4e15, 0x89 },
+	{ 0x4e49, 0x2a }, { 0x4e51, 0x33 }, { 0x4e53, 0x0c }, { 0x4e59, 0x89 },
+	{ 0x5601, 0x4f }, { 0x560b, 0x45 }, { 0x562f, 0x0a }, { 0x5643, 0x0a },
+	{ 0x5645, 0x0c }, { 0x56ef, 0x51 }, { 0x586f, 0x33 }, { 0x5873, 0x89 },
+	{ 0x5905, 0x33 }, { 0x5907, 0x89 }, { 0x590d, 0x33 }, { 0x590f, 0x89 },
+	{ 0x5915, 0x33 }, { 0x5917, 0x89 }, { 0x5969, 0x1c }, { 0x596b, 0x72 },
+	{ 0x5971, 0x33 }, { 0x5973, 0x89 }, { 0x5975, 0x33 }, { 0x5977, 0x89 },
+	{ 0x5979, 0x1c }, { 0x597b, 0x72 }, { 0x5985, 0x33 }, { 0x5987, 0x89 },
+	{ 0x5999, 0x1c }, { 0x599b, 0x72 }, { 0x59a5, 0x33 }, { 0x59a7, 0x89 },
+	{ 0x7485, 0x08 }, { 0x7487, 0x0c }, { 0x7489, 0xc7 }, { 0x748b, 0x8b },
+	{ 0x9004, 0x09 }, { 0x9200, 0x6a }, { 0x9201, 0x22 }, { 0x9202, 0x6a },
+	{ 0x9203, 0x23 }, { 0x9204, 0x5f }, { 0x9205, 0x23 }, { 0x9206, 0x5f },
+	{ 0x9207, 0x24 }, { 0x9208, 0x5f }, { 0x9209, 0x26 }, { 0x920a, 0x5f },
+	{ 0x920b, 0x27 }, { 0x920c, 0x5f }, { 0x920d, 0x29 }, { 0x920e, 0x5f },
+	{ 0x920f, 0x2a }, { 0x9210, 0x5f }, { 0x9211, 0x2c }, { 0xbc22, 0x1a },
+	{ 0xf01f, 0x04 }, { 0xf021, 0x03 }, { 0xf023, 0x02 }, { 0xf03d, 0x05 },
+	{ 0xf03f, 0x03 }, { 0xf041, 0x02 }, { 0xf0af, 0x04 }, { 0xf0b1, 0x03 },
+	{ 0xf0b3, 0x02 }, { 0xf0cd, 0x05 }, { 0xf0cf, 0x03 }, { 0xf0d1, 0x02 },
+	{ 0xf13f, 0x04 }, { 0xf141, 0x03 }, { 0xf143, 0x02 }, { 0xf15d, 0x05 },
+	{ 0xf15f, 0x03 }, { 0xf161, 0x02 }, { 0xf1cf, 0x04 }, { 0xf1d1, 0x03 },
+	{ 0xf1d3, 0x02 }, { 0xf1ed, 0x05 }, { 0xf1ef, 0x03 }, { 0xf1f1, 0x02 },
+	{ 0xf287, 0x04 }, { 0xf289, 0x03 }, { 0xf28b, 0x02 }, { 0xf2a5, 0x05 },
+	{ 0xf2a7, 0x03 }, { 0xf2a9, 0x02 }, { 0xf2b7, 0x04 }, { 0xf2b9, 0x03 },
+	{ 0xf2bb, 0x02 }, { 0xf2d5, 0x05 }, { 0xf2d7, 0x03 }, { 0xf2d9, 0x02 },
+	{ 0x7980, 0x00 }, { 0x7981, 0x00 }, { 0x8c1f, 0x00 }, { 0x8c27, 0x00 },
+	{ 0x9963, 0x64 }, { 0x9964, 0x50 }, { 0xb6d9, 0x00 }, { 0xf000, 0x3f },
+	{ 0xf001, 0x3f }, { 0xf002, 0x3f }, { 0xf015, 0x3f }, { 0xf016, 0x3f },
+	{ 0xf017, 0x3f }, { 0xf08b, 0xd0 }, { 0xf08d, 0xd0 }, { 0xf08f, 0xd0 },
+	{ 0xf090, 0x2f }, { 0xf091, 0x2f }, { 0xf092, 0x2f }, { 0xf120, 0x3f },
+	{ 0xf121, 0x3f }, { 0xf122, 0x3f }, { 0xf135, 0x3f }, { 0xf136, 0x3f },
+	{ 0xf137, 0x3f }, { 0xf1ab, 0xd0 }, { 0xf1ad, 0xd0 }, { 0xf1af, 0xd0 },
+	{ 0xf250, 0x3f }, { 0xf251, 0x3f }, { 0xf252, 0x3f },
+};
+
+static const struct imx319_reg imx319_24mhz_capture[] = {
+	{ 0x0112, 0x0a }, { 0x0113, 0x0a }, { 0x0114, 0x03 }, { 0x0342, 0x0f },
+	{ 0x0343, 0x80 }, { 0x0340, 0x10 }, { 0x0341, 0x68 }, { 0x0344, 0x00 },
+	{ 0x0345, 0x00 }, { 0x0346, 0x00 }, { 0x0347, 0x08 }, { 0x0348, 0x0c },
+	{ 0x0349, 0xcf }, { 0x034a, 0x09 }, { 0x034b, 0x97 }, { 0x0220, 0x00 },
+	{ 0x0221, 0x11 }, { 0x0381, 0x01 }, { 0x0383, 0x01 }, { 0x0385, 0x01 },
+	{ 0x0387, 0x01 }, { 0x0900, 0x00 }, { 0x0901, 0x11 }, { 0x0902, 0x0a },
+	{ 0x3140, 0x02 }, { 0x3141, 0x00 }, { 0x3f0d, 0x0a }, { 0x3f14, 0x01 },
+	{ 0x3f3c, 0x01 }, { 0x3f4d, 0x01 }, { 0x3f4c, 0x01 }, { 0x4254, 0x7f },
+	{ 0x0401, 0x00 }, { 0x0404, 0x00 }, { 0x0405, 0x10 }, { 0x0408, 0x00 },
+	{ 0x0409, 0x08 }, { 0x040a, 0x00 }, { 0x040b, 0x00 }, { 0x040c, 0x0c },
+	{ 0x040d, 0xc0 }, { 0x040e, 0x09 }, { 0x040f, 0x90 }, { 0x034c, 0x0c },
+	{ 0x034d, 0xc0 }, { 0x034e, 0x09 }, { 0x034f, 0x90 }, { 0x3261, 0x00 },
+	{ 0x3264, 0x00 }, { 0x3265, 0x10 }, { 0x0301, 0x06 }, { 0x0303, 0x02 },
+	{ 0x0305, 0x04 }, { 0x0306, 0x00 }, { 0x0307, 0xfa }, { 0x0309, 0x0a },
+	{ 0x030b, 0x01 }, { 0x030d, 0x02 }, { 0x030e, 0x00 }, { 0x030f, 0xfa },
+	{ 0x0310, 0x00 }, { 0x0820, 0x17 }, { 0x0821, 0x70 }, { 0x0822, 0x00 },
+	{ 0x0823, 0x00 }, { 0x3e20, 0x01 }, { 0x3e37, 0x01 }, { 0x3e3b, 0x01 },
+	{ 0x38a3, 0x01 }, { 0x38a8, 0x00 }, { 0x38a9, 0x00 }, { 0x38aa, 0x00 },
+	{ 0x38ab, 0x00 }, { 0x3234, 0x00 }, { 0x3fc1, 0x00 }, { 0x3235, 0x00 },
+	{ 0x3802, 0x00 }, { 0x3143, 0x04 }, { 0x360a, 0x00 }, { 0x0b00, 0x00 },
+	{ 0x0106, 0x00 }, { 0x0b05, 0x01 }, { 0x0b06, 0x01 }, { 0x3230, 0x00 },
+	{ 0x3602, 0x01 }, { 0x3607, 0x01 }, { 0x3c00, 0x00 }, { 0x3c01, 0x48 },
+	{ 0x3c02, 0xc8 }, { 0x3c03, 0xaa }, { 0x3c04, 0x91 }, { 0x3c05, 0x54 },
+	{ 0x3c06, 0x26 }, { 0x3c07, 0x20 }, { 0x3c08, 0x51 }, { 0x3d80, 0x00 },
+	{ 0x3f50, 0x00 }, { 0x3f56, 0x00 }, { 0x3f57, 0x30 }, { 0x3f78, 0x01 },
+	{ 0x3f79, 0x18 }, { 0x3f7c, 0x00 }, { 0x3f7d, 0x00 }, { 0x3fba, 0x00 },
+	{ 0x3fbb, 0x00 }, { 0xa081, 0x00 }, { 0xe014, 0x00 }, { 0x0202, 0x10 },
+	{ 0x0203, 0x56 }, { 0x0224, 0x01 }, { 0x0225, 0xf4 }, { 0x0204, 0x00 },
+	{ 0x0205, 0x00 }, { 0x0216, 0x00 }, { 0x0217, 0x00 }, { 0x020e, 0x01 },
+	{ 0x020f, 0x00 }, { 0x0210, 0x01 }, { 0x0211, 0x00 }, { 0x0212, 0x01 },
+	{ 0x0213, 0x00 }, { 0x0214, 0x01 }, { 0x0215, 0x00 }, { 0x0218, 0x01 },
+	{ 0x0219, 0x00 }, { 0x3614, 0x00 }, { 0x3616, 0x0d }, { 0x3617, 0x56 },
+	{ 0xb612, 0x20 }, { 0xb613, 0x20 }, { 0xb614, 0x20 }, { 0xb615, 0x20 },
+	{ 0xb616, 0x0a }, { 0xb617, 0x0a }, { 0xb618, 0x20 }, { 0xb619, 0x20 },
+	{ 0xb61a, 0x20 }, { 0xb61b, 0x20 }, { 0xb61c, 0x0a }, { 0xb61d, 0x0a },
+	{ 0xb666, 0x30 }, { 0xb667, 0x30 }, { 0xb668, 0x30 }, { 0xb669, 0x30 },
+	{ 0xb66a, 0x14 }, { 0xb66b, 0x14 }, { 0xb66c, 0x20 }, { 0xb66d, 0x20 },
+	{ 0xb66e, 0x20 }, { 0xb66f, 0x20 }, { 0xb670, 0x10 }, { 0xb671, 0x10 },
+	{ 0x3237, 0x00 }, { 0x3900, 0x00 }, { 0x3901, 0x00 }, { 0x3902, 0x00 },
+	{ 0x3904, 0x00 }, { 0x3905, 0x00 }, { 0x3906, 0x00 }, { 0x3907, 0x00 },
+	{ 0x3908, 0x00 }, { 0x3909, 0x00 }, { 0x3912, 0x00 }, { 0x3930, 0x00 },
+	{ 0x3931, 0x00 }, { 0x3933, 0x00 }, { 0x3934, 0x00 }, { 0x3935, 0x00 },
+	{ 0x3936, 0x00 }, { 0x3937, 0x00 }, { 0x30ac, 0x00 },
+};
+
+static const struct imx319_reg_list imx319_24mhz_global = {
+	.num_of_regs = ARRAY_SIZE(imx319_24mhz_init),
+	.regs = imx319_24mhz_init,
+};
+
+static const struct imx319_mode imx319_24mhz_mode = {
+	.width = 3264,
+	.height = 2448,
+	.fll_def = 4200,
+	.fll_min = 4200,
+	.llp = 3968,
+	.reg_list = {
+		.num_of_regs = ARRAY_SIZE(imx319_24mhz_capture),
+		.regs = imx319_24mhz_capture,
+	},
+};
+
+/* The 24 MHz mode has separate VT and CSI-2 clocks. */
+static s64 imx319_pixel_rate(struct imx319 *sensor)
+{
+	return sensor->xclk ? 500000000 : IMX319_LINK_FREQ_DEFAULT * 8 / 10;
+}
+
 /* Mode configs */
 static const struct imx319_mode supported_modes[] = {
 	{
@@ -1970,7 +2085,7 @@ static int imx319_enum_frame_size(struct v4l2_subdev *sd,
 {
 	struct imx319 *imx319 = to_imx319(sd);
 
-	if (fse->index >= ARRAY_SIZE(supported_modes))
+	if (fse->index >= (imx319->xclk ? 1 : ARRAY_SIZE(supported_modes)))
 		return -EINVAL;
 
 	mutex_lock(&imx319->mutex);
@@ -1980,9 +2095,11 @@ static int imx319_enum_frame_size(struct v4l2_subdev *sd,
 	}
 	mutex_unlock(&imx319->mutex);
 
-	fse->min_width = supported_modes[fse->index].width;
+	fse->min_width = imx319->xclk ? imx319_24mhz_mode.width :
+			 supported_modes[fse->index].width;
 	fse->max_width = fse->min_width;
-	fse->min_height = supported_modes[fse->index].height;
+	fse->min_height = imx319->xclk ? imx319_24mhz_mode.height :
+			  supported_modes[fse->index].height;
 	fse->max_height = fse->min_height;
 
 	return 0;
@@ -2051,7 +2168,8 @@ imx319_set_pad_format(struct v4l2_subdev *sd,
 	 */
 	fmt->format.code = imx319_get_format_code(imx319);
 
-	mode = v4l2_find_nearest_size(supported_modes,
+	mode = imx319->xclk ? &imx319_24mhz_mode :
+		v4l2_find_nearest_size(supported_modes,
 				      ARRAY_SIZE(supported_modes),
 				      width, height,
 				      fmt->format.width, fmt->format.height);
@@ -2061,8 +2179,7 @@ imx319_set_pad_format(struct v4l2_subdev *sd,
 		*framefmt = fmt->format;
 	} else {
 		imx319->cur_mode = mode;
-		pixel_rate = IMX319_LINK_FREQ_DEFAULT * 2 * 4;
-		do_div(pixel_rate, 10);
+		pixel_rate = imx319_pixel_rate(imx319);
 		__v4l2_ctrl_s_ctrl_int64(imx319->pixel_rate, pixel_rate);
 		/* Update limits and set FPS to default */
 		height = imx319->cur_mode->height;
@@ -2121,7 +2238,7 @@ static int imx319_start_streaming(struct imx319 *imx319)
 		return ret;
 
 	/* Global Setting */
-	reg_list = &imx319_global_setting;
+	reg_list = imx319->xclk ? &imx319_24mhz_global : &imx319_global_setting;
 	ret = imx319_write_regs(imx319, reg_list->regs, reg_list->num_of_regs);
 	if (ret) {
 		dev_err(imx319->dev, "failed to set global settings");
@@ -2246,16 +2363,25 @@ static int imx319_init_controls(struct imx319 *imx319)
 		return ret;
 
 	ctrl_hdlr->lock = &imx319->mutex;
-	max = ARRAY_SIZE(link_freq_menu_items) - 1;
+	if (imx319->xclk) {
+		struct v4l2_fwnode_device_properties props;
+
+		ret = v4l2_fwnode_device_parse(imx319->dev, &props);
+		if (ret)
+			goto error;
+		v4l2_ctrl_new_fwnode_properties(ctrl_hdlr, &imx319_ctrl_ops, &props);
+	}
+	max = (imx319->xclk ? ARRAY_SIZE(imx319_24mhz_freqs) :
+	       ARRAY_SIZE(link_freq_menu_items)) - 1;
 	imx319->link_freq = v4l2_ctrl_new_int_menu(ctrl_hdlr, &imx319_ctrl_ops,
 						   V4L2_CID_LINK_FREQ, max, 0,
+						   imx319->xclk ? imx319_24mhz_freqs :
 						   link_freq_menu_items);
 	if (imx319->link_freq)
 		imx319->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 
-	/* pixel_rate = link_freq * 2 * nr_of_lanes / bits_per_sample */
-	pixel_rate = IMX319_LINK_FREQ_DEFAULT * 2 * 4;
-	do_div(pixel_rate, 10);
+	/* Report the line timer clock to userspace. */
+	pixel_rate = imx319_pixel_rate(imx319);
 	/* By default, PIXEL_RATE is read only */
 	imx319->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &imx319_ctrl_ops,
 					       V4L2_CID_PIXEL_RATE, pixel_rate,
@@ -2323,7 +2449,7 @@ error:
 	return ret;
 }
 
-static struct imx319_hwcfg *imx319_get_hwcfg(struct device *dev)
+static struct imx319_hwcfg *imx319_get_hwcfg(struct device *dev, bool ext24)
 {
 	struct imx319_hwcfg *cfg;
 	struct v4l2_fwnode_endpoint bus_cfg = {
@@ -2350,7 +2476,8 @@ static struct imx319_hwcfg *imx319_get_hwcfg(struct device *dev)
 
 	ret = v4l2_link_freq_to_bitmap(dev, bus_cfg.link_frequencies,
 				       bus_cfg.nr_of_link_frequencies,
-				       link_freq_menu_items,
+				       ext24 ? imx319_24mhz_freqs : link_freq_menu_items,
+				       ext24 ? ARRAY_SIZE(imx319_24mhz_freqs) :
 				       ARRAY_SIZE(link_freq_menu_items),
 				       &cfg->link_freq_bitmap);
 	if (ret)
@@ -2365,6 +2492,51 @@ out_err:
 	fwnode_handle_put(ep);
 	return NULL;
 }
+
+static int imx319_power_on(struct device *dev)
+{
+	struct imx319 *sensor = to_imx319(dev_get_drvdata(dev));
+	int i, ret;
+
+	if (!sensor->xclk)
+		return 0;
+
+	for (i = 0; i < ARRAY_SIZE(sensor->supplies); i++) {
+		ret = regulator_enable(sensor->supplies[i].consumer);
+		if (ret)
+			goto disable;
+	}
+	usleep_range(1000, 1500);
+	ret = clk_prepare_enable(sensor->xclk);
+	if (ret)
+		goto disable;
+	usleep_range(1000, 1500);
+	gpiod_set_value_cansleep(sensor->reset, 0);
+	usleep_range(10000, 12000);
+	return 0;
+
+disable:
+	while (i--)
+		regulator_disable(sensor->supplies[i].consumer);
+	return ret;
+}
+
+static int imx319_power_off(struct device *dev)
+{
+	struct imx319 *sensor = to_imx319(dev_get_drvdata(dev));
+	int i;
+
+	if (!sensor->xclk)
+		return 0;
+
+	gpiod_set_value_cansleep(sensor->reset, 1);
+	clk_disable_unprepare(sensor->xclk);
+	for (i = ARRAY_SIZE(sensor->supplies) - 1; i >= 0; i--)
+		regulator_disable(sensor->supplies[i].consumer);
+	return 0;
+}
+
+static DEFINE_RUNTIME_DEV_PM_OPS(imx319_pm_ops, imx319_power_off, imx319_power_on, NULL);
 
 static int imx319_probe(struct i2c_client *client)
 {
@@ -2388,15 +2560,33 @@ static int imx319_probe(struct i2c_client *client)
 				     "failed to acquire clock\n");
 
 	freq = clk_get_rate(clk);
-	if (freq != IMX319_EXT_CLK)
+	if (freq == 24000000 && client->dev.of_node) {
+		imx319->xclk = clk;
+		imx319->reset = devm_gpiod_get(imx319->dev, "reset", GPIOD_OUT_HIGH);
+		if (IS_ERR(imx319->reset))
+			return dev_err_probe(imx319->dev, PTR_ERR(imx319->reset), "reset GPIO\n");
+		imx319->supplies[0].supply = "avdd";
+		imx319->supplies[1].supply = "dvdd";
+		imx319->supplies[2].supply = "dovdd";
+		ret = devm_regulator_bulk_get(imx319->dev, ARRAY_SIZE(imx319->supplies),
+					      imx319->supplies);
+		if (ret)
+			return dev_err_probe(imx319->dev, ret, "sensor supplies\n");
+	} else if (freq != IMX319_EXT_CLK || client->dev.of_node) {
 		return dev_err_probe(imx319->dev, -EINVAL,
 				     "external clock %lu is not supported",
 				     freq);
+	}
 
 	/* Initialize subdev */
 	v4l2_i2c_subdev_init(&imx319->sd, client, &imx319_subdev_ops);
 
-	full_power = acpi_dev_state_d0(imx319->dev);
+	full_power = imx319->xclk || acpi_dev_state_d0(imx319->dev);
+	if (imx319->xclk) {
+		ret = imx319_power_on(imx319->dev);
+		if (ret)
+			return ret;
+	}
 	if (full_power) {
 		/* Check module identity */
 		ret = imx319_identify_module(imx319);
@@ -2406,7 +2596,7 @@ static int imx319_probe(struct i2c_client *client)
 		}
 	}
 
-	imx319->hwcfg = imx319_get_hwcfg(imx319->dev);
+	imx319->hwcfg = imx319_get_hwcfg(imx319->dev, !!imx319->xclk);
 	if (!imx319->hwcfg) {
 		dev_err(imx319->dev, "failed to get hwcfg");
 		ret = -ENODEV;
@@ -2414,7 +2604,7 @@ static int imx319_probe(struct i2c_client *client)
 	}
 
 	/* Set default mode to max resolution */
-	imx319->cur_mode = &supported_modes[0];
+	imx319->cur_mode = imx319->xclk ? &imx319_24mhz_mode : &supported_modes[0];
 
 	ret = imx319_init_controls(imx319);
 	if (ret) {
@@ -2460,6 +2650,8 @@ error_handler_free:
 	v4l2_ctrl_handler_free(imx319->sd.ctrl_handler);
 
 error_probe:
+	if (imx319->xclk)
+		imx319_power_off(imx319->dev);
 	mutex_destroy(&imx319->mutex);
 
 	return ret;
@@ -2475,8 +2667,10 @@ static void imx319_remove(struct i2c_client *client)
 	v4l2_ctrl_handler_free(sd->ctrl_handler);
 
 	pm_runtime_disable(imx319->dev);
-	if (!pm_runtime_status_suspended(imx319->dev))
+	if (!pm_runtime_status_suspended(imx319->dev)) {
+		imx319_power_off(imx319->dev);
 		pm_runtime_set_suspended(imx319->dev);
+	}
 
 	mutex_destroy(&imx319->mutex);
 }
@@ -2487,9 +2681,17 @@ static const struct acpi_device_id imx319_acpi_ids[] __maybe_unused = {
 };
 MODULE_DEVICE_TABLE(acpi, imx319_acpi_ids);
 
+static const struct of_device_id imx319_of_match[] = {
+	{ .compatible = "sony,imx319" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, imx319_of_match);
+
 static struct i2c_driver imx319_i2c_driver = {
 	.driver = {
 		.name = "imx319",
+		.of_match_table = imx319_of_match,
+		.pm = pm_ptr(&imx319_pm_ops),
 		.acpi_match_table = ACPI_PTR(imx319_acpi_ids),
 	},
 	.probe = imx319_probe,
