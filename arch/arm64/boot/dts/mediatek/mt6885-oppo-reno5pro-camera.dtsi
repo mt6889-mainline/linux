@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* OPPO project 20255 uses the 20131 camera module wiring. */
+/ {
+	cam_dvdd: regulator-camera-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "ov64b-dvdd";
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+		gpio = <&pio 147 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
+};
+
+&pio {
+	cam_mclk0: camera-mclk0-pins {
+		pins-mclk {
+			pinmux = <(MTK_PIN_NO(149) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+};
+
+&mt6359_vcamio_ldo_reg {
+	regulator-min-microvolt = <1800000>;
+	regulator-max-microvolt = <1800000>;
+};
+
+&i2c2 {
+	camera_main: camera@36 {
+		compatible = "ovti,ov64b";
+		reg = <0x36>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk0>;
+		clocks = <&topckgen CLK_TOP_CAMTG_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 144 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&cam_avdd>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		dvdd-supply = <&cam_dvdd>;
+		orientation = <1>;
+		rotation = <90>;
+	};
+};
+
+&i2c3 {
+	pmic@35 {
+		compatible = "onnn,fan53870";
+		reg = <0x35>;
+		enable-gpios = <&pio 29 GPIO_ACTIVE_HIGH>;
+
+		regulators {
+			cam_avdd: ldo3 {
+				regulator-name = "ov64b-avdd";
+				/* The vendor module uses selector 0xb3. */
+				regulator-min-microvolt = <2804000>;
+				regulator-max-microvolt = <2804000>;
+			};
+		};
+	};
+};
