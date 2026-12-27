@@ -1322,7 +1322,11 @@ static int seninf_s_stream(struct v4l2_subdev *sd, int enable)
 			return -EINVAL;
 		}
 
-		phy_power_on(ctx->phy);
+		ret = phy_power_on(ctx->phy);
+		if (ret) {
+			pm_runtime_put_sync(ctx->dev);
+			return ret;
+		}
 
 		ret = config_hw(ctx);
 		if (ret) {
@@ -1336,6 +1340,7 @@ static int seninf_s_stream(struct v4l2_subdev *sd, int enable)
 		ret = v4l2_subdev_call(ctx->sensor_sd, video, s_stream, 1);
 		if (ret) {
 			dev_dbg(ctx->dev, "sensor stream-on ret %d\n", ret);
+			phy_power_off(ctx->phy);
 			g_seninf_ops->_set_idle(ctx);
 			mtk_seninf_release_mux(ctx);
 			seninf_dfs_set(ctx, 0);
