@@ -702,6 +702,18 @@ static int scpsys_modem_pwrseq_off(struct scpsys_domain *pd)
 
 	regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_ON_BIT);
 
+	/* MT6885 MD1 must acknowledge power loss before buck isolation. */
+	if (MTK_SCPD_CAPS(pd, MTK_SCPD_ISO_AFTER_PWR_OFF)) {
+		ret = readx_poll_timeout(scpsys_domain_is_on, pd, tmp, !tmp,
+					 MTK_POLL_DELAY_US, MTK_POLL_TIMEOUT);
+		if (ret)
+			return ret;
+		regmap_set_bits(scpsys->base, pd->data->ext_buck_iso_offs,
+				pd->data->ext_buck_iso_mask);
+		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_RST_B_BIT);
+		return 0;
+	}
+
 	if (!MTK_SCPD_CAPS(pd, MTK_SCPD_SKIP_RESET_B))
 		regmap_clear_bits(scpsys->base, pd->data->ctl_offs, PWR_RST_B_BIT);
 
@@ -859,7 +871,8 @@ static int scpsys_power_off_internal(struct scpsys_domain *pd)
 		}
 	}
 
-	if (pd->data->ext_buck_iso_offs && MTK_SCPD_CAPS(pd, MTK_SCPD_EXT_BUCK_ISO))
+	if (pd->data->ext_buck_iso_offs && MTK_SCPD_CAPS(pd, MTK_SCPD_EXT_BUCK_ISO) &&
+	    !MTK_SCPD_CAPS(pd, MTK_SCPD_ISO_AFTER_PWR_OFF))
 		regmap_set_bits(scpsys->base, pd->data->ext_buck_iso_offs,
 				pd->data->ext_buck_iso_mask);
 

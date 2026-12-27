@@ -597,6 +597,30 @@ static const struct scpsys_soc_data mt6893_scpsys_data = {
 
 /* MT6885 uses the same SPM indices but routes the video ports differently. */
 static const struct scpsys_domain_data scpsys_domain_data_mt6885[] = {
+	[MT6885_POWER_DOMAIN_MD] = {
+		.name = "md",
+		.sta_mask = BIT(0),
+		.ctl_offs = 0x300,
+		/* Only the primary status register reports MD1. */
+		.pwr_sta_offs = 0x16c,
+		.pwr_sta2nd_offs = 0x16c,
+		.ext_buck_iso_offs = 0x398,
+		.ext_buck_iso_mask = GENMASK(1, 0),
+		.bp_cfg = {
+			BUS_PROT_WR_IGN(INFRA, BIT(7), MT8192_TOP_AXI_PROT_EN_SET,
+					MT8192_TOP_AXI_PROT_EN_CLR,
+					MT8192_TOP_AXI_PROT_EN_STA1),
+			BUS_PROT_WR_IGN(INFRA, BIT(10) | BIT(21) | BIT(29),
+					0xb84, 0xb88, 0xb90),
+			BUS_PROT_WR_IGN(INFRA, GENMASK(7, 6),
+					MT6893_TOP_AXI_PROT_EN_SUB_INFRA_VDNR_SET,
+					MT6893_TOP_AXI_PROT_EN_SUB_INFRA_VDNR_CLR,
+					MT6893_TOP_AXI_PROT_EN_SUB_INFRA_VDNR_STA1),
+		},
+		.caps = MTK_SCPD_MODEM_PWRSEQ | MTK_SCPD_EXT_BUCK_ISO |
+			MTK_SCPD_ISO_AFTER_PWR_OFF | MTK_SCPD_KEEP_DEFAULT_OFF |
+			MTK_SCPD_ACTIVE_WAKEUP,
+	},
 	[MT6893_POWER_DOMAIN_MFG0] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG0],
 	[MT6893_POWER_DOMAIN_MFG1] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG1],
 	[MT6893_POWER_DOMAIN_MFG2] = scpsys_domain_data_mt6893[MT6893_POWER_DOMAIN_MFG2],
