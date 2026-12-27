@@ -112,9 +112,19 @@ static const struct md_gpio_map ivan_md_gpios[] = {
 	{ "GPIO_SIM2_HOT_PLUG",				177 },
 };
 
-static int lookup_md_gpio(const char *name)
+static int lookup_md_gpio(struct mtk_ccci *md, const char *name)
 {
 	int i;
+
+	if (md->mt6885) {
+		struct device_node *np = md->dev->of_node;
+		u32 pin;
+
+		i = of_property_match_string(np, "mediatek,md-gpio-names", name);
+		if (i < 0 || of_property_read_u32_index(np, "mediatek,md-gpio-ids", i, &pin))
+			return -ENOENT;
+		return pin;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(ivan_md_gpios); i++) {
 		if (!strcmp(name, ivan_md_gpios[i].name))
@@ -130,7 +140,7 @@ static int lookup_md_gpio(const char *name)
  * Note: AP debounce is in us (10000), MD expects ms (10000 / 1000 = 10).
  *       IRQ_TYPE_LEVEL_LOW (8) -> pola = (8 & 0x5) ? 1 : 0 = 0, sens = (8 & 0x3) ? 1 : 0 = 0.
  */
-static int get_sim_eint_attr(const char *name, u32 type, u32 *val_out)
+static int get_sim_eint_attr(struct mtk_ccci *md, const char *name, u32 type, u32 *val_out)
 {
 	int sim_idx = -1;
 
@@ -140,6 +150,10 @@ static int get_sim_eint_attr(const char *name, u32 type, u32 *val_out)
 		sim_idx = 1;
 	else
 		return -EINVAL;
+
+	/* Some dual-SIM trays have one shared hot-plug line. */
+	if (sim_idx && of_property_read_bool(md->dev->of_node, "mediatek,shared-sim-detect"))
+		return -ENOENT;
 
 	switch (type) {
 	case SIM_EINT_NUM:
@@ -246,7 +260,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 	/* Route userspace-owned RPC ops to /dev/ccci_rpc if open, else log */
 	if (rpc->op_id == IPC_RPC_QUERY_AP_SYS_PROPERTY ||
 	    rpc->op_id == IPC_RPC_SAR_TABLE_IDX_QUERY_OP) {
-		dev_info(md->dev, "RPC userspace op=0x%04x para_num=%u resv=%u\n",
+		dev_dbg(md->dev, "RPC userspace op=0x%04x para_num=%u resv=%u\n",
 			 rpc->op_id, rpc->para_num, rpc->header.reserved);
 		return false;
 	}
@@ -266,7 +280,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 			return true;
 		len = *(const u32 *)ptr;
 		aligned = ALIGN(len, 4);
-		if (off + 4 + aligned > skb->len)
+		if (aligned < len || off + 4 + aligned > skb->len)
 			return true;
 		in_pkt[i].len = len;
 		in_pkt[i].buf = ptr + 4;
@@ -288,11 +302,11 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 			memcpy(name, in_pkt[0].buf, n);
 			name[n] = '\0';
 			type = *(const u32 *)in_pkt[2].buf;
-			if (!get_sim_eint_attr(name, type, &val))
+			if (!get_sim_eint_attr(md, name, type, &val))
 				ret = FS_NO_ERROR;
 			else
 				ret = FS_FUNC_FAIL;
-			dev_info(md->dev, "RPC EINT_ATTR name='%s' type=%u -> ret=%d val=%u\n",
+			dev_dbg(md->dev, "RPC EINT_ATTR name='%s' type=%u -> ret=%d val=%u\n",
 				 name, type, ret, val);
 		}
 		tmp[0] = (u32)ret;
@@ -311,7 +325,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 		/* MT6877 uses PMIC RF clock buffer (clkbuf_status/swctrl/driving = 0) */
 		tmp[0] = FS_NO_ERROR;
 		res->clkbuf_count = 4;
-		dev_info(md->dev, "RPC RF_CLK_BUF -> PMIC count=4\n");
+		dev_dbg(md->dev, "RPC RF_CLK_BUF -> PMIC count=4\n");
 		out_pkt[0].len = sizeof(u32);
 		out_pkt[0].buf = &tmp[0];
 		out_pkt[1].len = sizeof(*res);
@@ -330,13 +344,14 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 
 			memcpy(prop, in->str_name, 64);
 			prop[64] = '\0';
-			if (!strcmp(prop, "mediatek,md_drdi_rf_set_idx")) {
+			if (!strcmp(prop, "mediatek,md_drdi_rf_set_idx") ||
+			    !strcmp(prop, "mediatek,md_product_name_model_id")) {
 				u32 val = 0xfffffff1;
 
 				of_property_read_u32(md->dev->of_node, prop, &val);
 				out->ret_value = val;
 			}
-			dev_info(md->dev, "RPC DTSI_QUERY req=%u idx=%u prop='%s' -> 0x%x\n",
+			dev_dbg(md->dev, "RPC DTSI_QUERY req=%u idx=%u prop='%s' -> 0x%x\n",
 				 in->req, in->index, prop, out->ret_value);
 		}
 		tmp[0] = FS_NO_ERROR;
@@ -353,7 +368,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 
 		if (rpc->para_num >= 1 && in_pkt[0].len >= 1)
 			out->lock_vsim1 = *(const u8 *)in_pkt[0].buf;
-		dev_info(md->dev, "RPC USIM2NFC lock_vsim1=%u\n", out->lock_vsim1);
+		dev_dbg(md->dev, "RPC USIM2NFC lock_vsim1=%u\n", out->lock_vsim1);
 		tmp[0] = FS_NO_ERROR;
 		out_pkt[0].len = sizeof(u32);
 		out_pkt[0].buf = &tmp[0];
@@ -364,7 +379,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 	}
 
 	case IPC_RPC_CCCI_LHIF_MAPPING: {
-		dev_info(md->dev, "RPC LHIF_MAPPING acknowledged\n");
+		dev_dbg(md->dev, "RPC LHIF_MAPPING acknowledged\n");
 		tmp[0] = FS_NO_ERROR;
 		out_pkt[0].len = sizeof(u32);
 		out_pkt[0].buf = &tmp[0];
@@ -376,7 +391,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 
 	case IPC_RPC_GET_EMI_CLK_TYPE_OP: {
 		/* LPDDR4X default type=0, clk=0 */
-		dev_info(md->dev, "RPC EMI_CLK_TYPE -> 0, 0\n");
+		dev_dbg(md->dev, "RPC EMI_CLK_TYPE -> 0, 0\n");
 		tmp[0] = FS_NO_ERROR;
 		tmp[1] = 0;
 		tmp[2] = 0;
@@ -399,11 +414,11 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 
 			memcpy(name, in_pkt[0].buf, n);
 			name[n] = '\0';
-			gpio_num = lookup_md_gpio(name);
+			gpio_num = lookup_md_gpio(md, name);
 			if (gpio_num < 0)
 				gpio_num = FS_FUNC_FAIL;
 		}
-		dev_info(md->dev, "RPC GET_GPIO_NUM name='%s' -> %d\n",
+		dev_dbg(md->dev, "RPC GET_GPIO_NUM name='%s' -> %d\n",
 			 name, gpio_num);
 		tmp[0] = (u32)gpio_num;
 		out_pkt[0].len = sizeof(u32);
@@ -424,7 +439,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 			memcpy(name, in_pkt[0].buf, n);
 			name[n] = '\0';
 		}
-		dev_info(md->dev, "RPC op=0x%04x name='%s' -> FUNC_FAIL\n",
+		dev_dbg(md->dev, "RPC op=0x%04x name='%s' -> FUNC_FAIL\n",
 			 rpc->op_id, name);
 		tmp[0] = (u32)FS_FUNC_FAIL;
 		out_pkt[0].len = sizeof(u32);
@@ -440,7 +455,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 		u32 num = (rpc->para_num >= 1 && in_pkt[0].len >= 4) ?
 			  *(const u32 *)in_pkt[0].buf : 0;
 
-		dev_info(md->dev, "RPC op=0x%04x num=%u -> 0\n", rpc->op_id, num);
+		dev_dbg(md->dev, "RPC op=0x%04x num=%u -> 0\n", rpc->op_id, num);
 		tmp[0] = 0;
 		out_pkt[0].len = sizeof(u32);
 		out_pkt[0].buf = &tmp[0];
@@ -451,7 +466,7 @@ bool mtk_ccci_rpc_handle(struct mtk_ccci *md, struct sk_buff *skb)
 	}
 
 	case IPC_RPC_QUERY_CARD_TYPE:
-		dev_info(md->dev, "RPC QUERY_CARD_TYPE\n");
+		dev_dbg(md->dev, "RPC QUERY_CARD_TYPE\n");
 		out_num = 0;
 		break;
 
