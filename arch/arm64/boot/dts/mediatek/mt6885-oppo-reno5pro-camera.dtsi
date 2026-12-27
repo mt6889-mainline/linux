@@ -9,12 +9,49 @@
 		gpio = <&pio 147 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 	};
+
+	front_dvdd: regulator-front-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "front-dvdd";
+		regulator-min-microvolt = <1100000>;
+		regulator-max-microvolt = <1100000>;
+		gpio = <&pio 128 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+	};
 };
 
 &pio {
 	cam_mclk0: camera-mclk0-pins {
 		pins-mclk {
 			pinmux = <(MTK_PIN_NO(149) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+
+	cam_mclk1: camera-mclk1-pins {
+		pins-mclk {
+			pinmux = <(MTK_PIN_NO(150) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+
+	cam_mclk2: camera-mclk2-pins {
+		pins-mclk {
+			pinmux = <(MTK_PIN_NO(151) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+
+	cam_mclk3: camera-mclk3-pins {
+		pins-mclk {
+			pinmux = <(MTK_PIN_NO(136) | 1)>;
+			drive-strength = <4>;
+		};
+	};
+
+	cam_mclk4: camera-mclk4-pins {
+		pins-mclk {
+			pinmux = <(MTK_PIN_NO(137) | 1)>;
 			drive-strength = <4>;
 		};
 	};
@@ -90,6 +127,24 @@
 				regulator-max-microvolt = <2804000>;
 			};
 
+			wide_dvdd: ldo1 {
+				regulator-name = "wide-dvdd";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			front_avdd: ldo4 {
+				regulator-name = "front-avdd";
+				regulator-min-microvolt = <2900000>;
+				regulator-max-microvolt = <2900000>;
+			};
+
+			aux_avdd: ldo6 {
+				regulator-name = "aux-avdd";
+				regulator-min-microvolt = <2804000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
 			cam_af: ldo7 {
 				regulator-name = "ov64b-af";
 				regulator-min-microvolt = <2804000>;
@@ -139,6 +194,198 @@
 	port {
 		camsv_in: endpoint {
 			remote-endpoint = <&seninf_out>;
+		};
+	};
+};
+
+&i2c4 {
+	camera_front: camera@10 {
+		compatible = "sony,imx615";
+		reg = <0x10>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk4>;
+		clocks = <&topckgen CLK_TOP_CAMTG5_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG5_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 143 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&front_avdd>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		dvdd-supply = <&front_dvdd>;
+		orientation = <0>;
+		rotation = <90>;
+
+		port {
+			front_out: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <709263158>;
+				remote-endpoint = <&front_in>;
+			};
+		};
+	};
+
+	camera_mono: camera@37 {
+		compatible = "galaxycore,gc02m1b";
+		reg = <0x37>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk3>;
+		clocks = <&topckgen CLK_TOP_CAMTG4_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG4_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 131 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&aux_avdd>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			mono_out: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <336000000>;
+				remote-endpoint = <&mono_in>;
+			};
+		};
+	};
+};
+
+&i2c8 {
+	camera_wide: camera@10 {
+		compatible = "sony,imx319";
+		reg = <0x10>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk1>;
+		clocks = <&topckgen CLK_TOP_CAMTG2_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG2_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 145 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&aux_avdd>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		dvdd-supply = <&wide_dvdd>;
+		orientation = <1>;
+		rotation = <270>;
+
+		port {
+			wide_out: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <750000000>;
+				remote-endpoint = <&wide_in>;
+			};
+		};
+	};
+
+	camera_macro: camera@3d {
+		compatible = "ovti,ov02b10";
+		reg = <0x3d>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk2>;
+		clocks = <&topckgen CLK_TOP_CAMTG3_SEL>;
+		assigned-clocks = <&topckgen CLK_TOP_CAMTG3_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
+		reset-gpios = <&pio 130 GPIO_ACTIVE_LOW>;
+		avdd-supply = <&aux_avdd>;
+		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			macro_out: endpoint {
+				data-lanes = <1>;
+				link-frequencies = /bits/ 64 <330000000>;
+				remote-endpoint = <&macro_in>;
+			};
+		};
+	};
+};
+
+&{/soc} {
+	csi_rx_0: phy@11c80000 {
+		compatible = "mediatek,mt6885-csi-rx";
+		reg = <0 0x11c80000 0 0x4000>;
+		#phy-cells = <1>;
+		phy-type = <PHY_TYPE_DPHY>;
+		mediatek,csi-port = "0";
+		num-lanes = <4>;
+		dphy_settle_delay_dt = <0x20>;
+		settle_delay_ck = <0>;
+	};
+
+	csi_rx_2: phy@11c88000 {
+		compatible = "mediatek,mt6885-csi-rx";
+		reg = <0 0x11c88000 0 0x4000>;
+		#phy-cells = <1>;
+		phy-type = <PHY_TYPE_DPHY>;
+		mediatek,csi-port = "2";
+		num-lanes = <4>;
+		dphy_settle_delay_dt = <0x20>;
+		settle_delay_ck = <0>;
+	};
+
+	/* CSI1 carries the macro and monochrome cameras on separate half ports. */
+	csi_rx_1: phy@11c84000 {
+		compatible = "mediatek,mt6885-csi-rx";
+		reg = <0 0x11c84000 0 0x4000>;
+		#phy-cells = <2>;
+		phy-type = <PHY_TYPE_DPHY>;
+		mediatek,csi-port = "1A";
+		num-lanes = <1>;
+		dphy_settle_delay_dt = <0x20>;
+		settle_delay_ck = <0>;
+	};
+};
+
+&seninf_core {
+	seninf-csi0 {
+		compatible = "mediatek,mt6885-seninf";
+		mediatek,csi-port = "0";
+		phys = <&csi_rx_0 PHY_TYPE_DPHY>;
+		phy-names = "csi0";
+
+		port {
+			front_in: endpoint {
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&front_out>;
+			};
+		};
+	};
+
+	seninf-csi2 {
+		compatible = "mediatek,mt6885-seninf";
+		mediatek,csi-port = "2";
+		phys = <&csi_rx_2 PHY_TYPE_DPHY>;
+		phy-names = "csi2";
+
+		port {
+			wide_in: endpoint {
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&wide_out>;
+			};
+		};
+	};
+
+	seninf-csi1a {
+		compatible = "mediatek,mt6885-seninf";
+		mediatek,csi-port = "1A";
+		phys = <&csi_rx_1 PHY_TYPE_DPHY 0>;
+		phy-names = "csi1";
+
+		port {
+			macro_in: endpoint {
+				data-lanes = <1>;
+				remote-endpoint = <&macro_out>;
+			};
+		};
+	};
+
+	seninf-csi1b {
+		compatible = "mediatek,mt6885-seninf";
+		mediatek,csi-port = "1B";
+		phys = <&csi_rx_1 PHY_TYPE_DPHY 1>;
+		phy-names = "csi1";
+
+		port {
+			mono_in: endpoint {
+				data-lanes = <1>;
+				remote-endpoint = <&mono_out>;
+			};
 		};
 	};
 };
