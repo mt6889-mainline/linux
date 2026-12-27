@@ -434,12 +434,14 @@
 
 	sound {
 		compatible = "oppo,cph2201-sound";
+		audio-codec = <&speaker_amp>;
 		mediatek,platform = <&afe>;
 		pinctrl-names = "aud_clk_mosi_off", "aud_clk_mosi_on",
 				"aud_dat_mosi_off", "aud_dat_mosi_on",
 				"aud_dat_miso_off", "aud_dat_miso_on",
 				"aud_dat_mosi_ch34_off", "aud_dat_mosi_ch34_on",
-				"aud_dat_miso_ch34_off", "aud_dat_miso_ch34_on";
+				"aud_dat_miso_ch34_off", "aud_dat_miso_ch34_on",
+				"aud_gpio_i2s3_off", "aud_gpio_i2s3_on";
 		pinctrl-0 = <&aud_clk_mosi_off>;
 		pinctrl-1 = <&aud_clk_mosi_on>;
 		pinctrl-2 = <&aud_dat_mosi_off>;
@@ -450,6 +452,8 @@
 		pinctrl-7 = <&aud_dat_mosi_ch34_on>;
 		pinctrl-8 = <&aud_dat_miso_ch34_off>;
 		pinctrl-9 = <&aud_dat_miso_ch34_on>;
+		pinctrl-10 = <&aud_i2s3_off>;
+		pinctrl-11 = <&aud_i2s3_on>;
 	};
 };
 
@@ -666,6 +670,13 @@
 	pinctrl-0 = <&i2c6_pins>;
 	clock-frequency = <400000>;
 	status = "okay";
+
+	speaker_amp: amplifier@34 {
+		compatible = "nxp,tfa9874";
+		reg = <0x34>;
+		reset-gpios = <&pio 111 GPIO_ACTIVE_HIGH>;
+		#sound-dai-cells = <0>;
+	};
 };
 
 &i2c7 {
@@ -776,6 +787,23 @@
 };
 
 &pio {
+	aud_i2s3_off: aud-i2s3-off {
+		pins {
+			pinmux = <(MTK_PIN_NO(32) | 0)>, <(MTK_PIN_NO(33) | 0)>,
+				 <(MTK_PIN_NO(35) | 0)>;
+			input-enable;
+			bias-pull-down;
+		};
+	};
+
+	aud_i2s3_on: aud-i2s3-on {
+		pins {
+			pinmux = <(MTK_PIN_NO(32) | 1)>, <(MTK_PIN_NO(33) | 1)>,
+				 <(MTK_PIN_NO(35) | 1)>;
+			bias-disable;
+		};
+	};
+
 	aud_clk_mosi_off: aud-clk-mosi-off {
 		pins {
 			pinmux = <(MTK_PIN_NO(214) | 0)>, <(MTK_PIN_NO(215) | 0)>;
