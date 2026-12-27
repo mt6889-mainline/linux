@@ -10,7 +10,7 @@
 #include "reno5pro.h"
 
 extern const unsigned char __dtb_reno5pro_board_begin[];
-static u8 board[SZ_64K] __initdata __aligned(8);
+static u8 board[SZ_128K] __initdata __aligned(8);
 
 static int __init copy_prop(const void *lk, int from, int to, const char *name)
 {
