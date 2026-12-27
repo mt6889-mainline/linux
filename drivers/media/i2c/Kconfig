@@ -685,6 +685,13 @@ config VIDEO_OV6211
 	  To compile this driver as a module, choose M here: the
 	  module will be called ov6211.
 
+config VIDEO_OV64B
+	tristate "OmniVision OV64B sensor support"
+	select V4L2_CCI_I2C
+	help
+	  This is a Video4Linux2 sensor driver for the OmniVision
+	  OV64B camera.
+
 config VIDEO_OV64A40
 	tristate "OmniVision OV64A40 sensor support"
 	select V4L2_CCI_I2C
