@@ -1647,7 +1647,8 @@ static const struct mtk_iommu_plat_data mt6795_data = {
 #define MT6885_VENC_PORTS	(GENMASK(6, 0) | GENMASK(22, 13))
 
 static const u32 mt6885_larb_region_msk[][MTK_LARB_NR_MAX] = {
-	[0] = { [7] = MT6885_JPEG_PORTS, [8] = MT6885_JPEG_PORTS },
+	[0] = { [7] = MT6885_JPEG_PORTS, [8] = MT6885_JPEG_PORTS,
+		[14] = BIT(3) }, /* CAMSV0 has a 32-bit image address. */
 	[1] = { [4] = GENMASK(10, 0), [5] = GENMASK(7, 0),
 		[7] = MT6885_VENC_PORTS, [8] = MT6885_VENC_PORTS },
 };
