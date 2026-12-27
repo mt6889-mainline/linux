@@ -8,7 +8,10 @@
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/nvmem-consumer.h>
+#include <linux/of.h>
 #include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <media/v4l2-cci.h>
 #include <media/v4l2-ctrls.h>
@@ -18,6 +21,9 @@
 #define OV64B_REG_MODE_SELECT		CCI_REG8(0x0100)
 #define OV64B_MODE_STANDBY		0x00
 #define OV64B_MODE_STREAMING		0x01
+
+#define OV64B_OVPD_BASE			0x5f80
+#define OV64B_OVPD_SIZE			720
 
 #define OV64B_REG_SW_RESET		CCI_REG8(0x0103)
 #define OV64B_REG_CHIP_ID		CCI_REG16(0x300a)
@@ -1190,6 +1196,7 @@ static const struct ov64b_mode ov64b_modes[] = {
 };
 
 struct ov64b {
+	u8 *ovpd;
 	struct device *dev;
 	struct regmap *regmap;
 	struct clk *xclk;
@@ -1375,6 +1382,32 @@ static int ov64b_init_state(struct v4l2_subdev *sd,
 	return 0;
 }
 
+static int ov64b_read_ovpd(struct ov64b *ov64b)
+{
+	struct device *dev = ov64b->dev;
+	struct nvmem_cell *cell;
+	u8 *data __free(kfree) = NULL;
+	size_t len;
+
+	if (!device_property_present(dev, "nvmem-cells"))
+		return 0;
+
+	cell = devm_nvmem_cell_get(dev, "ovpd");
+	if (IS_ERR(cell))
+		return dev_err_probe(dev, PTR_ERR(cell), "cannot get OVPD cell\n");
+	data = nvmem_cell_read(cell, &len);
+	if (IS_ERR(data))
+		return dev_err_probe(dev, PTR_ERR(data), "cannot read OVPD data\n");
+	if (len != OV64B_OVPD_SIZE || !memchr_inv(data, 0, len) ||
+	    !memchr_inv(data, 0xff, len)) {
+		dev_warn(dev, "ignoring invalid OVPD calibration\n");
+		return 0;
+	}
+
+	ov64b->ovpd = devm_kmemdup(dev, data, len, GFP_KERNEL);
+	return ov64b->ovpd ? 0 : -ENOMEM;
+}
+
 static int ov64b_enable_streams(struct v4l2_subdev *sd,
 				struct v4l2_subdev_state *state,
 				u32 pad, u64 streams_mask)
@@ -1402,10 +1435,31 @@ static int ov64b_enable_streams(struct v4l2_subdev *sd,
 	if (ret)
 		goto err_pm;
 
-	ret = cci_multi_reg_write(ov64b->regmap, ov64b_crosstalk_regs,
-				  ARRAY_SIZE(ov64b_crosstalk_regs), NULL);
+	if (of_device_is_compatible(ov64b->dev->of_node, "oppo,cph2201-ov64b")) {
+		/* The OPPO 20131 module uses a flat table at 0x5b80..0x5edf. */
+		u8 block[32];
+		unsigned int addr;
+
+		memset(block, 0x75, sizeof(block));
+		for (addr = 0x5b80; addr < 0x5ee0; addr += sizeof(block)) {
+			ret = regmap_bulk_write(ov64b->regmap, addr, block, sizeof(block));
+			if (ret)
+				goto err_pm;
+		}
+	} else {
+		ret = cci_multi_reg_write(ov64b->regmap, ov64b_crosstalk_regs,
+					  ARRAY_SIZE(ov64b_crosstalk_regs), NULL);
+	}
 	if (ret)
 		goto err_pm;
+
+	/* The soft reset discards the module-specific correction table. */
+	if (ov64b->ovpd) {
+		ret = regmap_bulk_write(ov64b->regmap, OV64B_OVPD_BASE,
+					ov64b->ovpd, OV64B_OVPD_SIZE);
+		if (ret)
+			goto err_pm;
+	}
 
 	ret = cci_multi_reg_write(ov64b->regmap, mode->regs, mode->num_regs, NULL);
 	if (ret)
@@ -1637,6 +1691,10 @@ static int ov64b_probe(struct i2c_client *client)
 		return ret;
 
 	ret = ov64b_identify(ov64b);
+	if (ret)
+		goto err_power_off;
+
+	ret = ov64b_read_ovpd(ov64b);
 	if (ret)
 		goto err_power_off;
 
