@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* MT6885 internal audio path on the OPPO Reno5 Pro. */
+/* MT6885 audio paths on the OPPO Reno5 Pro. */
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -20,12 +20,18 @@ SND_SOC_DAILINK_DEFS(adda,
 		     DAILINK_COMP_ARRAY(COMP_CPU("ADDA")),
 		     DAILINK_COMP_ARRAY(COMP_CODEC("mt6359-sound", "mt6359-snd-codec-aif1")),
 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+SND_SOC_DAILINK_DEFS(speaker,
+		     DAILINK_COMP_ARRAY(COMP_CPU("I2S3")),
+		     DAILINK_COMP_ARRAY(COMP_CODEC(NULL, "tfa9874-hifi")),
+		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
 
 static struct snd_soc_dai_link mt6885_links[] = {
 	{
 		.name = "Playback",
 		.stream_name = "Playback",
 		.dynamic = 1,
+		.dpcm_merged_format = 1,
+		.dpcm_merged_rate = 1,
 		.playback_only = 1,
 		SND_SOC_DAILINK_REG(playback),
 	}, {
@@ -39,10 +45,15 @@ static struct snd_soc_dai_link mt6885_links[] = {
 		.no_pcm = 1,
 		.init = mt8192_mt6359_init,
 		SND_SOC_DAILINK_REG(adda),
+	}, {
+		.name = "I2S3",
+		.no_pcm = 1,
+		.playback_only = 1,
+		SND_SOC_DAILINK_REG(speaker),
 	},
 };
 
-static void mt6885_put_platform(void *node)
+static void mt6885_put_node(void *node)
 {
 	of_node_put(node);
 }
@@ -52,7 +63,7 @@ static int mt6885_mt6359_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct snd_soc_dai_link *link;
 	struct snd_soc_card *card;
-	struct device_node *afe;
+	struct device_node *afe, *amp;
 	int i, ret;
 
 	card = devm_kzalloc(dev, sizeof(*card), GFP_KERNEL);
@@ -62,7 +73,7 @@ static int mt6885_mt6359_probe(struct platform_device *pdev)
 	afe = of_parse_phandle(dev->of_node, "mediatek,platform", 0);
 	if (!afe)
 		return dev_err_probe(dev, -EINVAL, "missing AFE phandle\n");
-	ret = devm_add_action_or_reset(dev, mt6885_put_platform, afe);
+	ret = devm_add_action_or_reset(dev, mt6885_put_node, afe);
 	if (ret)
 		return ret;
 
@@ -71,6 +82,19 @@ static int mt6885_mt6359_probe(struct platform_device *pdev)
 	card->name = "mt6885-mt6359";
 	card->dai_link = mt6885_links;
 	card->num_links = ARRAY_SIZE(mt6885_links);
+	/* Older device trees describe only the internal codec. */
+	if (of_property_present(dev->of_node, "audio-codec")) {
+		amp = of_parse_phandle(dev->of_node, "audio-codec", 0);
+		if (!amp)
+			return dev_err_probe(dev, -EINVAL, "invalid speaker phandle\n");
+		ret = devm_add_action_or_reset(dev, mt6885_put_node, amp);
+		if (ret)
+			return ret;
+		speaker_codecs[0].of_node = amp;
+	} else {
+		card->num_links--;
+	}
+
 	for_each_card_prelinks(card, i, link)
 		link->platforms->of_node = afe;
 
