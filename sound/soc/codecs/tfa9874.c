@@ -85,9 +85,9 @@ static int tfa9874_configure(struct regmap *map)
 	if (ret)
 		return ret;
 
-	/* Fixed attenuation until host-side speaker protection is available. */
+	/* Keep the unboosted speaker at its reset gain. */
 	ret = regmap_update_bits(map, TFA9874_TDM_GAIN, TFA9874_TDMSPKG,
-				 FIELD_PREP(TFA9874_TDMSPKG, 15));
+				 FIELD_PREP(TFA9874_TDMSPKG, 6));
 	if (ret)
 		return ret;
 
