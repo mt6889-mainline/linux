@@ -81,6 +81,7 @@ static void fmt_to_sparams(const struct mtk_cam_format_info *fmtinfo,
 	case MEDIA_BUS_FMT_SGBRG10_1X10:
 	case MEDIA_BUS_FMT_SGRBG10_1X10:
 	case MEDIA_BUS_FMT_SRGGB10_1X10:
+	case MEDIA_BUS_FMT_Y10_1X10:
 		sparams->w_factor = 1;
 		sparams->module_en_pak = (fmtinfo->packed) ? 0x4 : 0x8;
 		sparams->fmt_sel = 0x1;

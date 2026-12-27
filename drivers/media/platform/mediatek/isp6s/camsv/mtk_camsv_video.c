@@ -61,6 +61,11 @@ static const struct mtk_cam_format_info mtk_cam_format_info[] = {
 		.packed = false,
 		.bpp = 16,
 	}, {
+		.fourcc = V4L2_PIX_FMT_Y14,
+		.code = MEDIA_BUS_FMT_Y10_1X10,
+		.packed = false,
+		.bpp = 16,
+	}, {
 		.fourcc = V4L2_PIX_FMT_SBGGR12,
 		.code = MEDIA_BUS_FMT_SBGGR12_1X12,
 		.packed = false,
@@ -646,6 +651,7 @@ static const u32 stream_out_fmts[] = {
 	V4L2_PIX_FMT_SBGGR14,
 	V4L2_PIX_FMT_SGBRG14,
 	V4L2_PIX_FMT_SRGGB14,
+	V4L2_PIX_FMT_Y14,
 	V4L2_PIX_FMT_SGRBG12,
 	V4L2_PIX_FMT_SBGGR12,
 	V4L2_PIX_FMT_SGBRG12,
