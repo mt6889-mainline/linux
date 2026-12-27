@@ -26,8 +26,38 @@
 };
 
 &i2c2 {
+	cam_eeprom: eeprom@50 {
+		compatible = "atmel,24c64";
+		reg = <0x50>;
+		vcc-supply = <&mt6359_vcamio_ldo_reg>;
+		read-only;
+
+		nvmem-layout {
+			compatible = "fixed-layout";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			cam_focus: focus@92 {
+				reg = <0x92 4>;
+			};
+
+			cam_ovpd: ovpd@190c {
+				reg = <0x190c 0x2d0>;
+			};
+		};
+	};
+
+	cam_lens: lens@72 {
+		compatible = "onnn,lc898229";
+		reg = <0x72>;
+		vdd-supply = <&cam_af>;
+		vio-supply = <&mt6359_vcamio_ldo_reg>;
+		nvmem-cells = <&cam_focus>;
+		nvmem-cell-names = "focus";
+	};
+
 	camera_main: camera@36 {
-		compatible = "ovti,ov64b";
+		compatible = "oppo,cph2201-ov64b", "ovti,ov64b";
 		reg = <0x36>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&cam_mclk0>;
@@ -38,6 +68,9 @@
 		avdd-supply = <&cam_avdd>;
 		dovdd-supply = <&mt6359_vcamio_ldo_reg>;
 		dvdd-supply = <&cam_dvdd>;
+		lens-focus = <&cam_lens>;
+		nvmem-cells = <&cam_ovpd>;
+		nvmem-cell-names = "ovpd";
 		orientation = <1>;
 		rotation = <90>;
 	};
@@ -53,6 +86,12 @@
 			cam_avdd: ldo3 {
 				regulator-name = "ov64b-avdd";
 				/* The vendor module uses selector 0xb3. */
+				regulator-min-microvolt = <2804000>;
+				regulator-max-microvolt = <2804000>;
+			};
+
+			cam_af: ldo7 {
+				regulator-name = "ov64b-af";
 				regulator-min-microvolt = <2804000>;
 				regulator-max-microvolt = <2804000>;
 			};
