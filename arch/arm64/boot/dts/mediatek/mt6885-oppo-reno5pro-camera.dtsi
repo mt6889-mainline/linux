@@ -59,3 +59,47 @@
 		};
 	};
 };
+
+&camera_main {
+	port {
+		ov64b_out: endpoint {
+			data-lanes = <1 2 3 4>;
+			link-frequencies = /bits/ 64 <849600000>;
+			remote-endpoint = <&seninf_in>;
+		};
+	};
+};
+
+&csi_rx {
+	num-lanes = <4>;
+};
+
+&seninf {
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+			seninf_in: endpoint {
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&ov64b_out>;
+			};
+		};
+
+		port@1 {
+			reg = <1>;
+			seninf_out: endpoint {
+				remote-endpoint = <&camsv_in>;
+			};
+		};
+	};
+};
+
+&camsv {
+	port {
+		camsv_in: endpoint {
+			remote-endpoint = <&seninf_out>;
+		};
+	};
+};

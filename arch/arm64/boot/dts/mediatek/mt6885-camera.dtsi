@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/clock/mediatek,mt6885-cam.h>
+#include <dt-bindings/memory/mediatek,mt6885-memory-port.h>
+
+&spm {
+	power-domain@f {
+		power-domain@13 {
+			reg = <MT6893_POWER_DOMAIN_CAM>;
+			clocks = <&topckgen CLK_TOP_CAM_SEL>;
+			clock-names = "cam";
+			mediatek,infracfg = <&infracfg>;
+			#power-domain-cells = <0>;
+		};
+	};
+};
+
+&iommu_mm {
+	mediatek,larbs = <&larb5>, <&larb7>, <&larb14>;
+	status = "okay";
+};
+
+&{/soc} {
+	csi_rx: phy@11c8c000 {
+		compatible = "mediatek,mt6885-csi-rx";
+		reg = <0 0x11c8c000 0 0x4000>;
+		#phy-cells = <1>;
+		phy-type = <PHY_TYPE_DPHY>;
+		mediatek,csi-port = "3";
+		dphy_settle_delay_dt = <0x20>;
+		settle_delay_ck = <0>;
+	};
+
+	camsys: clock-controller@1a000000 {
+		compatible = "mediatek,mt6885-camsys";
+		reg = <0 0x1a000000 0 0x1000>;
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM>;
+		assigned-clocks = <&topckgen CLK_TOP_CAM_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_D4_D2>;
+		#clock-cells = <1>;
+	};
+
+	larb14: smi-larb@1a002000 {
+		compatible = "mediatek,mt6893-smi-larb";
+		reg = <0 0x1a002000 0 0x1000>;
+		interrupts = <GIC_SPI 331 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&camsys CLK_CAM_M_LARB14>, <&camsys CLK_CAM_M_LARB14>;
+		clock-names = "apb", "smi";
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM>;
+		mediatek,larb-id = <14>;
+		mediatek,smi = <&smi_common>;
+		mediatek,comm-port-id = <6>;
+	};
+
+	seninf_core: seninf@1a004000 {
+		compatible = "mediatek,mt6885-seninf-core";
+		reg = <0 0x1a004000 0 0xa000>;
+		reg-names = "base";
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM>;
+		clocks = <&camsys CLK_CAM_M_SENINF>,
+			 <&topckgen CLK_TOP_SENINF_SEL>, <&topckgen CLK_TOP_SENINF1_SEL>,
+			 <&topckgen CLK_TOP_SENINF2_SEL>, <&topckgen CLK_TOP_SENINF3_SEL>,
+			 <&topckgen CLK_TOP_CAMTM_SEL>;
+		clock-names = "CAMSYS_SENINF_CGPDN", "TOP_MUX_SENINF", "TOP_MUX_SENINF1",
+			      "TOP_MUX_SENINF2", "TOP_MUX_SENINF3", "TOP_CAMTM";
+		assigned-clocks = <&topckgen CLK_TOP_SENINF_SEL>, <&topckgen CLK_TOP_SENINF1_SEL>,
+				  <&topckgen CLK_TOP_SENINF2_SEL>, <&topckgen CLK_TOP_SENINF3_SEL>;
+		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_D4_D2>, <&topckgen CLK_TOP_UNIVPLL_D4_D2>,
+					 <&topckgen CLK_TOP_UNIVPLL_D4_D2>, <&topckgen CLK_TOP_UNIVPLL_D4_D2>;
+
+		seninf: seninf-csi3 {
+			compatible = "mediatek,mt6885-seninf";
+			mediatek,csi-port = "3";
+			phys = <&csi_rx PHY_TYPE_DPHY>;
+			phy-names = "csi3";
+		};
+	};
+
+	camsv: camsv@1a090000 {
+		compatible = "mediatek,mt6885-camsv";
+		reg = <0 0x1a090000 0 0x1000>;
+		reg-names = "camsv";
+		interrupts = <GIC_SPI 323 IRQ_TYPE_LEVEL_HIGH>;
+		power-domains = <&spm MT6893_POWER_DOMAIN_CAM>;
+		clocks = <&camsys CLK_CAM_M_CAM>, <&camsys CLK_CAM_M_CAMTG>,
+			 <&camsys CLK_CAM_M_CAMSV0>, <&topckgen CLK_TOP_CAMTM_SEL>;
+		clock-names = "CAMSYS_CAM_CGPDN", "CAMSYS_CAMTG_CGPDN",
+			      "CAMSYS_CAMSV0_CGPDN", "TOPCKGEN_TOP_MUX_CAMTM";
+		iommus = <&iommu_mm M4U_PORT_L14_CAM_CAMSV0_DISP>;
+		mediatek,cammux-id = <3>;
+	};
+};
