@@ -333,13 +333,15 @@ static int camsv_link_setup(struct media_entity *entity,
 		return -EINVAL;
 
 	if (flags & MEDIA_LNK_FL_ENABLED) {
+		if (cam->seninf_sd && &cam->seninf_sd->entity != remote->entity)
+			return -EBUSY;
 		cam->seninf_sd = media_entity_to_v4l2_subdev(remote->entity);
 		dev_dbg(cam->dev, "%s: link setup: %s -> %s seninf_pad_idx: %d\n",
 			__func__,
 			sd->entity.name,
 			cam->seninf_sd->entity.name,
 			remote->index);
-	} else {
+	} else if (cam->seninf_sd && &cam->seninf_sd->entity == remote->entity) {
 		cam->seninf_sd = NULL;
 	}
 

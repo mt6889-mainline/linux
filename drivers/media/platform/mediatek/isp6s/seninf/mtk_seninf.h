@@ -276,6 +276,7 @@ struct mtk_seninf_work {
 struct seninf_core {
 	struct media_device media_dev;
 	struct v4l2_device v4l2_dev;
+	struct media_pad *shared_sink;
 	struct device *dev;
 	int pm_domain_cnt;
 	struct device **pm_domain_devs;

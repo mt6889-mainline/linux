@@ -1509,6 +1509,22 @@ static const struct media_entity_operations seninf_media_ops = {
 	.link_validate = v4l2_subdev_link_validate,
 };
 
+/* The MT6885 crossbar can send any receiver to a single CAMSV. The
+ * output is described once and each sensor binds independently. Both
+ * notifier callbacks run under the V4L2 async lock, in either order.
+ */
+static int seninf_link_shared_sink(struct seninf_ctx *ctx)
+{
+	struct media_pad *sink = ctx->core->shared_sink;
+	struct media_pad *src = &ctx->pads[PAD_SRC_GENERAL0];
+
+	if (!sink || !ctx->subdev.v4l2_dev || media_entity_find_link(src, sink))
+		return 0;
+
+	return media_create_pad_link(src->entity, src->index, sink->entity,
+				     sink->index, 0);
+}
+
 static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 				 struct v4l2_subdev *sd,
 				 struct v4l2_async_connection *asd)
@@ -1530,6 +1546,21 @@ static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 			dev_err(ctx->dev,
 				"No sink pad in external entity\n");
 			return -EINVAL;
+		}
+
+		if (of_device_is_compatible(ctx->core->dev->of_node,
+					    "mediatek,mt6885-seninf-core")) {
+			struct seninf_ctx *rx;
+
+			ctx->core->shared_sink = &sd_entity->pads[i];
+			list_for_each_entry(rx, &ctx->core->list, list) {
+				ret = seninf_link_shared_sink(rx);
+				if (ret) {
+					ctx->core->shared_sink = NULL;
+					return ret;
+				}
+			}
+			return v4l2_device_register_subdev_nodes(notifier->v4l2_dev);
 		}
 
 		for (j = PAD_SRC_GENERAL0; j < PAD_MAXCNT; j++) {
@@ -1560,6 +1591,10 @@ static int seninf_notifier_bound(struct v4l2_async_notifier *notifier,
 			return -EINVAL;
 		}
 
+		ret = seninf_link_shared_sink(ctx);
+		if (ret)
+			return ret;
+
 		ret = media_create_pad_link(sd_entity, i,
 					&ctx->subdev.entity, 0, 0);
 		if (ret) {
@@ -1586,6 +1621,9 @@ static void seninf_notifier_unbind(struct v4l2_async_notifier *notifier,
 				   struct v4l2_async_connection *asd)
 {
 	struct seninf_ctx *ctx = notifier_to_ctx(notifier);
+
+	if (ctx->core->shared_sink && ctx->core->shared_sink->entity == &sd->entity)
+		ctx->core->shared_sink = NULL;
 
 	dev_dbg(ctx->dev, "%s is unbounded\n", sd->entity.name);
 }
