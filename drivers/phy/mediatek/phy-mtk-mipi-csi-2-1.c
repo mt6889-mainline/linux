@@ -690,7 +690,7 @@ static int mtk_mipi_phy_power_off(struct phy *phy)
 		csirx_phyA_power_on(port_ctx, port_ctx->port_a, 0);
 		csirx_phyA_power_on(port_ctx, port_ctx->port_b, 0);
 	} else {
-		csirx_phyA_power_on(port_ctx, port_ctx->port_a, 0);
+		csirx_phyA_power_on(port_ctx, port_ctx->port, 0);
 	}
 	return 0;
 }
@@ -699,6 +699,15 @@ static struct phy *mtk_mipi_cdphy_xlate(struct device *dev,
 					const struct of_phandle_args *args)
 {
 	struct mtk_mipi_cdphy_port *priv = dev_get_drvdata(dev);
+
+	/* A split D-PHY has one shared register block and two receivers. */
+	if (priv->phy_b) {
+		if (args->args_count != 2 || args->args[0] != PHY_TYPE_DPHY ||
+		    args->args[1] > 1)
+			return ERR_PTR(-EINVAL);
+
+		return args->args[1] ? priv->phy_b : priv->phy;
+	}
 
 	/*
 	 * If PHY is CD-PHY then we need to get the operating mode
@@ -788,6 +797,8 @@ static int mtk_mipi_init_port(struct mtk_mipi_cdphy_port *port_ctx, int port)
 	port_ctx->port_a = CSI_PORT_0A;
 	port_ctx->port_b = CSI_PORT_0B;
 	port_ctx->is_4d1c = (port == port_num);
+	if (!port_ctx->is_4d1c)
+		port_ctx->port = (port - CSI_PORT_0A) % 2 ? CSI_PORT_0B : CSI_PORT_0A;
 
 	dev_dbg(port_ctx->dev, "%s port %d, port_num %d, port_a %d, port_b %d, is_4d1c %d\n",
 		 __func__,
@@ -807,7 +818,7 @@ static int mtk_mipi_cdphy_probe(struct platform_device *pdev)
 	struct mtk_mipi_cdphy_port *port_ctx;
 	struct phy *phy;
 	int ret;
-	u32 phy_type;
+	u32 phy_type, cells;
 	u32 port;
 
 	dev_dbg(dev, "MIPI CDPHY | %s start\n", __func__);
@@ -896,6 +907,25 @@ static int mtk_mipi_cdphy_probe(struct platform_device *pdev)
 
 	port_ctx->phy = phy;
 	phy_set_drvdata(phy, port_ctx);
+
+	if (!device_property_read_u32(dev, "#phy-cells", &cells) && cells == 2) {
+		struct mtk_mipi_cdphy_port *port_b;
+
+		if (port_ctx->type != DPHY || port_ctx->port != CSI_PORT_0A)
+			return dev_err_probe(dev, -EINVAL, "expected split D-PHY at port A\n");
+
+		port_ctx->mode = DPHY;
+		port_b = devm_kmemdup(dev, port_ctx, sizeof(*port_b), GFP_KERNEL);
+		if (!port_b)
+			return -ENOMEM;
+
+		mtk_mipi_init_port(port_b, port + 1);
+		port_b->phy = devm_phy_create(dev, NULL, &mtk_cdphy_ops);
+		if (IS_ERR(port_b->phy))
+			return PTR_ERR(port_b->phy);
+		phy_set_drvdata(port_b->phy, port_b);
+		port_ctx->phy_b = port_b->phy;
+	}
 
 	phy_provider = devm_of_phy_provider_register(dev, mtk_mipi_cdphy_xlate);
 	if (IS_ERR(phy_provider)) {

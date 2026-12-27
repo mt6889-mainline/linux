@@ -32,6 +32,7 @@ struct mtk_mipi_cdphy_port {
 	struct device *dev;
 	void __iomem *base;
 	struct phy *phy;
+	struct phy *phy_b;
 	u32 type;
 	u32 mode;
 	u32 num_lanes;
