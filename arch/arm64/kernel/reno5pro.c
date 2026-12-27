@@ -42,11 +42,47 @@ static bool __init samsung_panel(const void *lk, int chosen)
 	       !memcmp(lfb + 20, name, sizeof(name));
 }
 
+/* LK allocates all three modem windows and may renumber the mblocks. */
+static const char * const md_regions[] __initconst = {
+	"mediatek,ccci_tag_mem", "mediatek,ap_md_nc_smem", "mediatek,ap_md_c_smem",
+};
+
+static int __init import_modem(const void *lk, const fdt32_t *handles)
+{
+	static const char * const props[] = {
+		"mediatek,md_product_name_model_id", "mediatek,md_drdi_rf_set_idx",
+	};
+	int attrs, modem, i, len;
+
+	/* Leave MD1 disabled if LK did not describe this modem completely. */
+	attrs = fdt_node_offset_by_compatible(lk, -1, "mediatek,md_attr_node");
+	if (attrs < 0)
+		return 0;
+	for (i = 0; i < ARRAY_SIZE(md_regions); i++)
+		if (!handles[i])
+			return 0;
+	for (i = 0; i < ARRAY_SIZE(props); i++)
+		if (!fdt_getprop(lk, attrs, props[i], &len) || len != sizeof(fdt32_t))
+			return 0;
+
+	/* Adding reservations may have moved the modem node. */
+	modem = fdt_node_offset_by_compatible(board, -1, "mediatek,mt6885-ccci");
+	for (i = 0; i < ARRAY_SIZE(props); i++)
+		if (copy_prop(lk, attrs, modem, props[i]))
+			return -EINVAL;
+	if (fdt_setprop(board, modem, "memory-region", handles,
+			ARRAY_SIZE(md_regions) * sizeof(*handles)))
+		return -EINVAL;
+	return fdt_setprop_string(board, modem, "status", "okay");
+}
+
 static int __init import_memory(const void *lk, int chosen)
 {
 	int src = fdt_path_offset(lk, "/reserved-memory");
 	int dst = fdt_path_offset(board, "/reserved-memory");
+	fdt32_t md_handles[ARRAY_SIZE(md_regions)] = {};
 	int i, n, node, len, count = 0;
+	int modem = fdt_node_offset_by_compatible(board, -1, "mediatek,mt6885-ccci");
 	bool have_fb = false;
 	u64 base, size;
 
@@ -88,9 +124,23 @@ static int __init import_memory(const void *lk, int chosen)
 			if (fdt_setprop_empty(board, node, "no-map"))
 				return -EINVAL;
 		}
+		if (modem >= 0 && fdt_getprop(lk, i, "no-map", NULL)) {
+			for (n = 0; n < ARRAY_SIZE(md_regions); n++) {
+				u32 handle;
+
+				if (fdt_node_check_compatible(lk, i, md_regions[n]))
+					continue;
+				if (md_handles[n] || fdt_generate_phandle(board, &handle) ||
+				    set_size(node, "phandle", handle))
+					return -EINVAL;
+				md_handles[n] = cpu_to_fdt32(handle);
+			}
+		}
 		count++;
 	}
 	if (i != -FDT_ERR_NOTFOUND || !count)
+		return -EINVAL;
+	if (modem >= 0 && import_modem(lk, md_handles))
 		return -EINVAL;
 	if (have_fb && samsung_panel(lk, chosen)) {
 		node = fdt_path_offset(board, "/display-subsystem");

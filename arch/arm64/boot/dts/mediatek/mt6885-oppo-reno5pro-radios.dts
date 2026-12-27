@@ -29,7 +29,84 @@
 	regulator-max-microvolt = <3500000>;
 };
 
+&pio {
+	sim_pins: sim-pins {
+		pins-sim {
+			pinmux = <(MTK_PIN_NO(43) | 1)>,
+				 <(MTK_PIN_NO(45) | 1)>, <(MTK_PIN_NO(46) | 1)>,
+				 <(MTK_PIN_NO(47) | 1)>, <(MTK_PIN_NO(48) | 1)>,
+				 <(MTK_PIN_NO(49) | 1)>, <(MTK_PIN_NO(50) | 1)>;
+		};
+	};
+};
+
+&spm {
+	power-domain@18 {
+		reg = <MT6885_POWER_DOMAIN_MD>;
+		mediatek,infracfg = <&infracfg>;
+		#power-domain-cells = <0>;
+	};
+};
+
 &{/soc} {
+	infracfg_mem: syscon@10002000 {
+		compatible = "mediatek,mt6885-infracfg-ao-mem", "syscon";
+		reg = <0 0x10002000 0 0x1000>;
+	};
+
+	modem@10209000 {
+		compatible = "mediatek,mt6885-ccci";
+		reg = <0 0x10209000 0 0x1000>,
+		      <0 0x1020a000 0 0x1000>,
+		      <0 0x10014000 0 0x1000>,
+		      <0 0x1022d000 0 0x1000>,
+		      <0 0x1022c000 0 0x1000>,
+		      <0 0x1022e000 0 0x1000>;
+		reg-names = "ap_ccif0", "md_ccif0",
+			    "dpmaif_ao", "dpmaif_pd",
+			    "dpmaif_md_misc", "dpmaif_sram";
+		interrupts = <GIC_SPI 78 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 194 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 195 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 209 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "md_wdt", "ccif0_irq0",
+				  "ccif0_irq1", "dpmaif";
+		clocks = <&infracfg CLK_INFRA_AO_DPMAIF_MAIN>,
+			 <&infracfg CLK_INFRA_AO_DPMAIF>,
+			 <&infracfg CLK_INFRA_AO_CCIF_AP>,
+			 <&infracfg CLK_INFRA_AO_CCIF_MD>,
+			 <&infracfg CLK_INFRA_AO_CCIF1_AP>,
+			 <&infracfg CLK_INFRA_AO_CCIF1_MD>,
+			 <&infracfg CLK_INFRA_AO_CCIF2_AP>,
+			 <&infracfg CLK_INFRA_AO_CCIF2_MD>,
+			 <&infracfg CLK_INFRA_AO_CCIF4_MD>,
+			 <&infracfg CLK_INFRA_AO_CCIF5_MD>;
+		clock-names = "dpmaif_main", "dpmaif_blk",
+			      "ccif_ap", "ccif_md",
+			      "ccif1_ap", "ccif1_md",
+			      "ccif2_ap", "ccif2_md",
+			      "ccif4_md", "ccif5_md";
+		pinctrl-names = "default";
+		pinctrl-0 = <&sim_pins>;
+		power-domains = <&spm MT6885_POWER_DOMAIN_MD>;
+		mediatek,infracfg = <&infracfg>;
+		mediatek,infracfg-mem = <&infracfg_mem>;
+		mediatek,spm = <&spm_syscon>;
+		/* Modem pin IDs from the CPH2201 gpio_usage_mapping. */
+		mediatek,md-gpio-names = "GPIO_SIM1_HOT_PLUG",
+			"GPIO_SIM2_SCLK", "GPIO_SIM2_SRST", "GPIO_SIM2_SIO",
+			"GPIO_SIM1_SIO", "GPIO_SIM1_SRST", "GPIO_SIM1_SCLK",
+			"GPIO_FDD_Band_Support_Detection_1",
+			"GPIO_FDD_Band_Support_Detection_2",
+			"GPIO_FDD_Band_Support_Detection_3",
+			"GPIO_FDD_Band_Support_Detection_4";
+		mediatek,md-gpio-ids = <43 45 46 47 48 49 50 63 64 65 66>;
+		mediatek,shared-sim-detect;
+		/* Enabled by the LK fixup only with all three reserved regions. */
+		memory-region-names = "tags", "noncacheable", "cacheable";
+		status = "disabled";
+	};
+
 	btif@1100c000 {
 		compatible = "mediatek,btif";
 		reg = <0 0x1100c000 0 0x1000>,
