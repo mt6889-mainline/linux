@@ -4,6 +4,7 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/mailbox_controller.h>
 #include <linux/io.h>
 #include <linux/debugfs.h>
 #include <linux/proc_fs.h>
@@ -105,10 +106,24 @@ static struct cmdq_util	util;
 
 static DEFINE_MUTEX(cmdq_record_mutex);
 static DEFINE_MUTEX(cmdq_dump_mutex);
+static struct cmdq_util_platform_fp *cmdq_platform;
+
+static const char *cmdq_hw_name(void *chan)
+{
+	struct mbox_chan *mbox_chan = chan;
+
+	if (cmdq_platform && cmdq_platform->util_hw_name)
+		return cmdq_platform->util_hw_name(chan);
+	return dev_name(mbox_chan->mbox->dev);
+}
+
 struct cmdq_util_controller_fp controller_fp = {
 	.track_ctrl = cmdq_util_track_ctrl,
 };
 struct cmdq_util_helper_fp helper_fp = {
+	.hw_name = cmdq_hw_name,
+	.event_module_dispatch = cmdq_util_event_module_dispatch,
+	.thread_module_dispatch = cmdq_util_thread_module_dispatch,
 	.is_feature_en = cmdq_util_is_feature_en,
 	.dump_lock = cmdq_util_dump_lock,
 	.dump_unlock = cmdq_util_dump_unlock,
@@ -119,8 +134,6 @@ struct cmdq_util_helper_fp helper_fp = {
 	.track = cmdq_util_track,
 };
 
-struct cmdq_util_platform_fp *cmdq_platform;
-
 void cmdq_util_set_fp(struct cmdq_util_platform_fp *cust_cmdq_platform)
 {
 	s32 i;
@@ -130,9 +143,6 @@ void cmdq_util_set_fp(struct cmdq_util_platform_fp *cust_cmdq_platform)
 	}
 	cmdq_platform = cust_cmdq_platform;
 	controller_fp.thread_ddr_module = cmdq_platform->thread_ddr_module;
-	helper_fp.hw_name = cmdq_platform->util_hw_name;
-	helper_fp.event_module_dispatch = cmdq_platform->event_module_dispatch;
-	helper_fp.thread_module_dispatch = cmdq_platform->thread_module_dispatch;
 	for (i = 0; i < util.mbox_cnt; i++)
 		cmdq_mbox_set_hw_id(util.cmdq_mbox[i]);
 }
@@ -140,41 +150,31 @@ EXPORT_SYMBOL(cmdq_util_set_fp);
 
 const char *cmdq_util_event_module_dispatch(phys_addr_t gce_pa, const u16 event, s32 thread)
 {
-	const char *mod = NULL;
-
-	if (cmdq_platform->event_module_dispatch)
-		mod = cmdq_platform->event_module_dispatch(gce_pa, event, thread);
-	else
-		cmdq_err("%s event_module_dispatch is NULL ", __func__);
-	return mod;
+	if (cmdq_platform && cmdq_platform->event_module_dispatch)
+		return cmdq_platform->event_module_dispatch(gce_pa, event, thread);
+	return cmdq_util_thread_module_dispatch(gce_pa, thread);
 }
 EXPORT_SYMBOL(cmdq_util_event_module_dispatch);
 
 const char *cmdq_util_thread_module_dispatch(phys_addr_t gce_pa, s32 thread)
 {
-	const char *mod = NULL;
-
-	if (cmdq_platform->thread_module_dispatch)
-		mod = cmdq_platform->thread_module_dispatch(gce_pa, thread);
-	else
-		cmdq_err("%s thread_module_dispatch is NULL ", __func__);
-	return mod;
+	if (cmdq_platform && cmdq_platform->thread_module_dispatch)
+		return cmdq_platform->thread_module_dispatch(gce_pa, thread);
+	return "CMDQ";
 }
 EXPORT_SYMBOL(cmdq_util_thread_module_dispatch);
 
 u32 cmdq_util_get_hw_id(u32 pa)
 {
-	if (!cmdq_platform || !cmdq_platform->util_hw_id) {
-		cmdq_msg("%s cmdq_platform->util_hw_id is NULL ", __func__);
-		return -EINVAL;
-	}
-	return cmdq_platform->util_hw_id(pa);
+	if (cmdq_platform && cmdq_platform->util_hw_id)
+		return cmdq_platform->util_hw_id(pa);
+	return cmdq_mbox_lookup_hw_id(pa);
 }
 EXPORT_SYMBOL(cmdq_util_get_hw_id);
 
 u32 cmdq_util_test_get_subsys_list(u32 **regs_out)
 {
-	if (!cmdq_platform->test_get_subsys_list) {
+	if (!cmdq_platform || !cmdq_platform->test_get_subsys_list) {
 		cmdq_err("%s test_get_subsys_list is NULL ", __func__);
 		return -EINVAL;
 	}
@@ -184,7 +184,7 @@ EXPORT_SYMBOL(cmdq_util_test_get_subsys_list);
 
 void cmdq_util_test_set_ostd(void)
 {
-	if (!cmdq_platform->test_set_ostd) {
+	if (!cmdq_platform || !cmdq_platform->test_set_ostd) {
 		cmdq_err("%s test_set_ostd is NULL ", __func__);
 		return;
 	}
@@ -632,7 +632,8 @@ void cmdq_util_set_first_err_mod(void *chan, const char *mod)
 {
 	u32 hw_id = cmdq_util_get_hw_id((u32)cmdq_mbox_get_base_pa(chan));
 
-	util.first_err_mod[hw_id] = mod;
+	if (hw_id < ARRAY_SIZE(util.first_err_mod))
+		util.first_err_mod[hw_id] = mod;
 }
 EXPORT_SYMBOL(cmdq_util_set_first_err_mod);
 
@@ -640,6 +641,8 @@ const char *cmdq_util_get_first_err_mod(void *chan)
 {
 	u32 hw_id = cmdq_util_get_hw_id((u32)cmdq_mbox_get_base_pa(chan));
 
+	if (hw_id >= ARRAY_SIZE(util.first_err_mod))
+		return NULL;
 	return util.first_err_mod[hw_id];
 }
 EXPORT_SYMBOL(cmdq_util_get_first_err_mod);

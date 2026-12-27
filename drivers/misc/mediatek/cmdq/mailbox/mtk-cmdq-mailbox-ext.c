@@ -242,6 +242,19 @@ EXPORT_SYMBOL(cmdq_get_mminfra_gce_cg_cb);
 
 static struct cmdq *g_cmdq[2];
 
+/* Use the mailbox index when no SoC-specific debug driver is present. */
+u32 cmdq_mbox_lookup_hw_id(phys_addr_t pa)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(g_cmdq); i++) {
+		if (g_cmdq[i] && g_cmdq[i]->base_pa == pa)
+			return i;
+	}
+
+	return -EINVAL;
+}
+
 void cmdq_dump_usage(void)
 {
 	s32 i;

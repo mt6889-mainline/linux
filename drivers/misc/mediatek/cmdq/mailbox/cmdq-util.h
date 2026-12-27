@@ -47,11 +47,11 @@ enum {
 #define cmdq_util_user_msg(chan, fmt, args...) \
 	do { \
 		if (chan) { \
-			u32 gce = cmdq_util_get_hw_id( \
-				(u32)cmdq_mbox_get_base_pa(chan)); \
+			phys_addr_t pa = cmdq_mbox_get_base_pa(chan); \
+			u32 gce = cmdq_util_get_hw_id(pa); \
 			s32 thd = cmdq_mbox_chan_id(chan); \
 			pr_debug("%s: gce %u thread %d: "fmt, \
-				cmdq_util_thread_module_dispatch(gce, thd), \
+				cmdq_util_thread_module_dispatch(pa, thd), \
 				gce, thd, ##args); \
 		} else { \
 			pr_debug(fmt, ##args); \
@@ -62,11 +62,11 @@ enum {
 #define cmdq_util_user_err(chan, fmt, args...) \
 	do { \
 		if (chan) { \
-			u32 gce = cmdq_util_get_hw_id( \
-				(u32)cmdq_mbox_get_base_pa(chan)); \
+			phys_addr_t pa = cmdq_mbox_get_base_pa(chan); \
+			u32 gce = cmdq_util_get_hw_id(pa); \
 			s32 thd = cmdq_mbox_chan_id(chan); \
 			pr_err("%s: gce %u thread %d: "fmt, \
-				cmdq_util_thread_module_dispatch(gce, thd), \
+				cmdq_util_thread_module_dispatch(pa, thd), \
 				gce, thd, ##args); \
 		} else { \
 			pr_err(fmt, ##args); \
@@ -162,6 +162,7 @@ struct cmdq_util_platform_fp {
 void cmdq_util_set_fp(struct cmdq_util_platform_fp *cust_cmdq_platform);
 const char *cmdq_util_event_module_dispatch(phys_addr_t gce_pa, const u16 event, s32 thread);
 const char *cmdq_util_thread_module_dispatch(phys_addr_t gce_pa, s32 thread);
+u32 cmdq_mbox_lookup_hw_id(phys_addr_t pa);
 u32 cmdq_util_get_hw_id(u32 pa);
 u32 cmdq_util_test_get_subsys_list(u32 **regs_out);
 void cmdq_util_test_set_ostd(void);
