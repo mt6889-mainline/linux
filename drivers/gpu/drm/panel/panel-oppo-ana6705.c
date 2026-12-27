@@ -35,7 +35,12 @@ static const struct mtk_panel_params defaults = {
 	.output_mode = MTK_PANEL_DSC_SINGLE_PORT,
 	.physical_width_um = 67000,
 	.physical_height_um = 149000,
-	.data_rate = 418,
+	/*
+	 * Command mode sends one DSC burst per update. Keep the 90 Hz lane
+	 * rate at 60 Hz too so the burst finishes well before the next TE.
+	 * The panel's 0x60 command controls the scan rate independently.
+	 */
+	.data_rate = 830,
 	.dyn_fps.vact_timing_fps = 60,
 	.dsc_params = {
 		.enable = 1,
@@ -162,6 +167,7 @@ static int ana6705_prepare(struct drm_panel *panel)
 {
 	struct ana6705 *p = to_ana6705(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
+	struct mtk_panel_ext *ext = find_panel_ext(panel);
 
 	gpiod_set_value_cansleep(p->reset, 1);
 	msleep(2);
@@ -266,9 +272,9 @@ static int ana6705_prepare(struct drm_panel *panel)
 	ana6705_seq(&ctx, 0xb1, 0x00);
 	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
 
-	/* 60hz Transition */
+	/* A full KMS modeset resets the panel, including its refresh selector. */
 	ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
-	ana6705_seq(&ctx, 0x60, 0x00);
+	ana6705_seq(&ctx, 0x60, ext && ext->params == &p->params[1] ? 0x10 : 0x00);
 	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
 	mipi_dsi_msleep(&ctx, 70);
 
@@ -399,7 +405,6 @@ static int ana6705_probe(struct mipi_dsi_device *dsi)
 		return PTR_ERR(p->bl);
 	p->params[0] = defaults;
 	p->params[1] = defaults;
-	p->params[1].data_rate = 830;
 	p->params[1].dyn_fps.vact_timing_fps = 90;
 	ret = mtk_panel_ext_create(dev, p->params, &ana6705_ext, &p->panel);
 	if (ret)
