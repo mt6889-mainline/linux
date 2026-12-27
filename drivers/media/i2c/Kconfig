@@ -80,6 +80,12 @@ config VIDEO_GC0310
 	  To compile this driver as a module, choose M here: the
 	  module will be called gc0310.
 
+config VIDEO_GC02M1B
+	tristate "GalaxyCore GC02M1B monochrome sensor support"
+	select V4L2_CCI_I2C
+	help
+	  Enable the V4L2 subdevice driver for the GalaxyCore GC02M1B.
+
 config VIDEO_GC05A2
 	tristate "GalaxyCore gc05a2 sensor support"
 	select V4L2_CCI_I2C
