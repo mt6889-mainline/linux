@@ -26,7 +26,7 @@ struct ana6705 {
 
 static const struct drm_display_mode modes[] = {
 	{ DRM_MODE("1080x2400", DRM_MODE_TYPE_DRIVER | DRM_MODE_TYPE_PREFERRED,
-		   163530, 1080, 1120, 1130, 1150, 0, 2400, 2420, 2422, 2430, 0, 0) },
+		   167670, 1080, 1120, 1130, 1150, 0, 2400, 2420, 2422, 2430, 0, 0) },
 	{ DRM_MODE("1080x2400", DRM_MODE_TYPE_DRIVER,
 		   251505, 1080, 1120, 1130, 1150, 0, 2400, 2420, 2422, 2430, 0, 0) },
 };
