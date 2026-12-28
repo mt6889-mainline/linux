@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MT6885 VENC0, single-core intra pictures with no reference history. */
+#include <linux/clk.h>
+#include <linux/dma-mapping.h>
+#include <linux/iopoll.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+
+#include "mt6885-venc.h"
+
+#define VENC_COMMAND		0x058
+#define VENC_STATUS		0x05c
+#define VENC_ACK		0x060
+#define VENC_FRAME		BIT(2)
+#define VENC_DRAM_ERROR		BIT(3)
+#define VENC_BS_BASE		0x064
+#define VENC_BS_LIMIT		0x068
+#define VENC_BS_BYTES		0x098
+#define VENC_RESET_N		0x0a8
+#define VENC_ENABLE		0x0ec
+
+/*
+ * The 320x256 NV12 Baseline configuration uses 20 by 16 macroblocks.
+ * These are the invariant non-address writes observed for the first IDR
+ * from the CPH2201 encoder. Only the driver can select register values.
+ * In particular the VCU command inspection interface stays read-only.
+ */
+struct venc_reg {
+	u16 offset;
+	u32 value;
+};
+
+static const struct venc_reg venc_config[] = {
+	{ 0x004, 0x5807801e }, { 0x008, 0x626e5faf }, { 0x00c, 0x102f8000 },
+	{ 0x024, 0x00100014 }, { 0x028, 0x0140a000 }, { 0x02c, MT6885_VENC_WIDTH },
+	{ 0x030, 0x07c00000 }, { 0x048, 0x000403e8 }, { 0x04c, 0x001e0503 },
+	{ 0x050, 0x03003300 }, { 0x11c8, 6 }, { 0x054, 0x808 },
+	{ 0x12c, 0x200 }, { 0x1c0, 0x11 }, { 0x1c4, 0x003e002e },
+	{ 0x1168, 0 }, { 0x13c, 0 }, { 0x1204, 0 }, { 0x1268, 0 },
+	{ 0x010, 0x0332b406 }, { 0x16c, 0 }, { 0x014, 0 }, { 0x018, 0 },
+	{ 0x01c, 0 }, { 0x020, 0xff }, { 0x11b4, 0x26f }, { 0x124, 0 }, { 0x128, 0 },
+};
+
+static const struct venc_reg venc_picture[] = {
+	{ 0x1030, 0 }, { 0x130, 0xf }, { 0x0a4, 0 },
+	{ 0x000, 0x0f60bf70 }, { 0x12b0, 0x1ff },
+};
+
+/* Annex B SPS and PPS paired with the above profile (Baseline, level 3.1). */
+static const u8 venc_headers[] = {
+	0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0x8d, 0x8d, 0x40, 0xa0, 0x43, 0x4d, 0x41,
+	0x41, 0x81, 0x41, 0xe1, 0x10, 0x8d, 0x40, 0, 0, 0, 1, 0x68, 0xca, 0x43, 0xc8,
+};
+
+/* Keep all DMA in a private coherent arena, including across a timeout.
+ * Offsets are page aligned. The largest reference luma area is 0x1f200.
+ */
+#define VENC_STREAM	0x00000
+#define VENC_INPUT_Y	0x10000
+#define VENC_INPUT_UV	(VENC_INPUT_Y + MT6885_VENC_PIXELS)
+#define VENC_REC_Y	0x30000
+#define VENC_REC_UV	0x50000
+#define VENC_REF_Y	0x60000
+#define VENC_REF_UV	0x80000
+#define VENC_MV0	0x90000
+#define VENC_MV1	0x91000
+#define VENC_WORK0	0x92000
+#define VENC_WORK1	0x9b000
+#define VENC_ARENA_SIZE	0xa0000
+
+static_assert(VENC_INPUT_UV + MT6885_VENC_PIXELS / 2 <= VENC_REC_Y);
+static_assert(sizeof(venc_headers) + SZ_64K <= MT6885_VENC_SIZE);
+
+struct mt6885_venc_hw {
+	struct device *dev;
+	struct clk *clk;
+	void __iomem *base;
+	u8 *arena;
+	dma_addr_t dma;
+	bool failed;
+};
+
+struct mt6885_venc_hw *mt6885_venc_hw_init(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct mt6885_venc_hw *hw;
+	struct resource *res;
+	int ret;
+
+	hw = devm_kzalloc(dev, sizeof(*hw), GFP_KERNEL);
+	if (!hw)
+		return ERR_PTR(-ENOMEM);
+	hw->dev = dev;
+	hw->base = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
+	if (IS_ERR(hw->base))
+		return ERR_CAST(hw->base);
+	if (resource_size(res) < SZ_8K)
+		return ERR_PTR(-EINVAL);
+	hw->clk = devm_clk_get(dev, "venc");
+	if (IS_ERR(hw->clk))
+		return ERR_CAST(hw->clk);
+	hw->arena = dmam_alloc_coherent(dev, VENC_ARENA_SIZE, &hw->dma, GFP_KERNEL);
+	if (!hw->arena)
+		return ERR_PTR(-ENOMEM);
+	if (upper_32_bits(hw->dma) != 1 || upper_32_bits(hw->dma + VENC_ARENA_SIZE - 1) != 1 ||
+	    !IS_ALIGNED(hw->dma, SZ_4K))
+		return ERR_PTR(-ERANGE);
+	ret = devm_pm_runtime_enable(dev);
+	return ret ? ERR_PTR(ret) : hw;
+}
+
+static void venc_write_table(void __iomem *base, const struct venc_reg *table, size_t count)
+{
+	for (size_t i = 0; i < count; i++)
+		writel(table[i].value, base + table[i].offset);
+}
+
+static void venc_address(struct mt6885_venc_hw *hw, u32 reg, u32 offset)
+{
+	/* LARB7 supplies bit 32. The register counts units of 16 bytes. */
+	writel(lower_32_bits(hw->dma + offset) >> 4, hw->base + reg);
+}
+
+static int venc_run(struct mt6885_venc_hw *hw)
+{
+	void __iomem *base = hw->base;
+	u32 status, size;
+	int ret;
+
+	writel(0, base + VENC_RESET_N);
+	readl(base + VENC_RESET_N);
+	writel(1, base + VENC_RESET_N);
+	readl(base + VENC_RESET_N);
+	if (readl(base + VENC_STATUS))
+		return -EBUSY;
+	venc_write_table(base, venc_config, ARRAY_SIZE(venc_config));
+	venc_address(hw, 0x08c, VENC_WORK0);
+	venc_address(hw, 0x090, VENC_WORK1);
+	writel(SZ_64K / 128, base + VENC_BS_LIMIT);
+	venc_address(hw, VENC_BS_BASE, VENC_STREAM);
+	venc_address(hw, 0x06c, VENC_INPUT_Y);
+	venc_address(hw, 0x070, VENC_INPUT_UV);
+	writel(0, base + 0x094);
+	venc_address(hw, 0x074, VENC_REC_Y);
+	venc_address(hw, 0x078, VENC_REC_UV);
+	venc_address(hw, 0x07c, VENC_REF_Y);
+	venc_address(hw, 0x080, VENC_REF_UV);
+	venc_address(hw, 0x084, VENC_MV0);
+	venc_address(hw, 0x088, VENC_MV1);
+	venc_write_table(base, venc_picture, ARRAY_SIZE(venc_picture));
+	writel(1, base + VENC_ENABLE);
+	writel(VENC_FRAME, base + VENC_COMMAND);
+	ret = readl_poll_timeout(base + VENC_STATUS, status,
+				 status & (VENC_FRAME | VENC_DRAM_ERROR), 50, 250000);
+	size = readl(base + VENC_BS_BYTES);
+	if (status & VENC_FRAME)
+		writel(VENC_FRAME, base + VENC_ACK);
+	if (status & VENC_DRAM_ERROR)
+		writel(VENC_DRAM_ERROR, base + VENC_ACK);
+	writel(0, base + VENC_ENABLE);
+	readl(base + VENC_ENABLE);
+	if (ret || status != VENC_FRAME || size < 5 || size > SZ_64K) {
+		dev_err(hw->dev, "VENC0 status %#x, bytes %u, poll %d\n", status, size, ret);
+		return ret ?: -EIO;
+	}
+	return size;
+}
+
+/* Called by the single mem2mem worker with both buffers held. */
+int mt6885_venc_encode(struct mt6885_venc_hw *hw, const u8 *nv12, u8 *out)
+{
+	const u8 *bs = hw->arena + VENC_STREAM;
+	int ret, start;
+
+	if (hw->failed)
+		return -EIO;
+	memset(hw->arena, 0, VENC_ARENA_SIZE);
+	memcpy(hw->arena + VENC_INPUT_Y, nv12, MT6885_VENC_RAW_SIZE);
+	dma_wmb();
+	ret = pm_runtime_resume_and_get(hw->dev);
+	if (ret < 0)
+		return ret;
+	ret = clk_prepare_enable(hw->clk);
+	if (ret)
+		goto power_off;
+	ret = venc_run(hw);
+	if (ret < 0) {
+		/* Do not recycle DMA storage if the engine failed to finish. */
+		writel(0, hw->base + VENC_RESET_N);
+		readl(hw->base + VENC_RESET_N);
+		hw->failed = true;
+	}
+	clk_disable_unprepare(hw->clk);
+power_off:
+	pm_runtime_put_sync(hw->dev);
+	if (ret < 0)
+		return ret;
+	dma_rmb();
+	start = bs[2] == 1 ? 3 : 4;
+	if (bs[0] || bs[1] || (start == 4 && (bs[2] || bs[3] != 1)) || (bs[start] & 0x9f) != 5) {
+		dev_err_ratelimited(hw->dev, "expected IDR, %d bytes, prefix %5ph\n", ret, bs);
+		return -EBADMSG;
+	}
+	memcpy(out, venc_headers, sizeof(venc_headers));
+	memcpy(out + sizeof(venc_headers), bs, ret);
+	return ret + sizeof(venc_headers);
+}

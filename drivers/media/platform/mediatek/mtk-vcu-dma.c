@@ -14,6 +14,7 @@
 #include <linux/uaccess.h>
 #include <uapi/linux/mtk-vcu.h>
 
+#include "mt6885-venc.h"
 #include "mtk-vcu-dma.h"
 
 #define VCU_MAX_BUFFERS		512
@@ -296,6 +297,12 @@ static int vcu_dma_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, -EXDEV, "codec DMA domain mismatch\n");
 	for (i = 0; i < ARRAY_SIZE(engines); i++) {
 		if (!engines[i]) {
+			if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_MT6885_VENC) &&
+			    of_device_is_compatible(dev->of_node, "mediatek,mt6885-venc")) {
+				ret = mt6885_venc_register(pdev);
+				if (ret)
+					return ret;
+			}
 			engines[i] = dev;
 			dev_info(dev, "shared codec DMA region ready\n");
 			return 0;
