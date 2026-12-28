@@ -24,27 +24,45 @@ struct venc_ctx {
 	struct v4l2_fh fh;
 	struct venc_device *enc;
 	struct work_struct work;
+	enum mt6885_venc_codec codec;
 	u32 sequence[2];
 };
 
 static int venc_querycap(struct file *file, void *priv, struct v4l2_capability *cap)
 {
 	strscpy(cap->driver, VENC_NAME);
-	strscpy(cap->card, "MT6885 H.264 encoder");
+	strscpy(cap->card, "MT6885 video encoder");
 	return 0;
+}
+
+static const u32 venc_formats[] = {
+	[MT6885_VENC_H264] = V4L2_PIX_FMT_H264,
+	[MT6885_VENC_HEVC] = V4L2_PIX_FMT_HEVC,
+};
+
+static struct venc_ctx *venc_file_ctx(struct file *file)
+{
+	return container_of(file_to_v4l2_fh(file), struct venc_ctx, fh);
 }
 
 static int venc_enum_format(struct file *file, void *priv, struct v4l2_fmtdesc *fmt)
 {
-	if (fmt->index)
-		return -EINVAL;
-	fmt->pixelformat = V4L2_TYPE_IS_OUTPUT(fmt->type) ? V4L2_PIX_FMT_NV12 : V4L2_PIX_FMT_H264;
+	if (V4L2_TYPE_IS_OUTPUT(fmt->type)) {
+		if (fmt->index)
+			return -EINVAL;
+		fmt->pixelformat = V4L2_PIX_FMT_NV12;
+	} else {
+		if (fmt->index >= ARRAY_SIZE(venc_formats))
+			return -EINVAL;
+		fmt->pixelformat = venc_formats[fmt->index];
+	}
 	return 0;
 }
 
 static int venc_enum_size(struct file *file, void *priv, struct v4l2_frmsizeenum *size)
 {
 	if (size->index || (size->pixel_format != V4L2_PIX_FMT_H264 &&
+			    size->pixel_format != V4L2_PIX_FMT_HEVC &&
 			    size->pixel_format != V4L2_PIX_FMT_NV12))
 		return -EINVAL;
 	size->type = V4L2_FRMSIZE_TYPE_DISCRETE;
@@ -61,11 +79,15 @@ static unsigned int venc_size(enum v4l2_buf_type type)
 static int venc_format(struct file *file, void *priv, struct v4l2_format *f)
 {
 	bool raw = V4L2_TYPE_IS_OUTPUT(f->type);
+	u32 format = f->fmt.pix_mp.pixelformat;
+
+	if (format != V4L2_PIX_FMT_HEVC)
+		format = V4L2_PIX_FMT_H264;
 
 	f->fmt.pix_mp = (struct v4l2_pix_format_mplane) {
 		.width = MT6885_VENC_WIDTH,
 		.height = MT6885_VENC_HEIGHT,
-		.pixelformat = raw ? V4L2_PIX_FMT_NV12 : V4L2_PIX_FMT_H264,
+		.pixelformat = raw ? V4L2_PIX_FMT_NV12 : format,
 		.field = V4L2_FIELD_NONE,
 		.colorspace = V4L2_COLORSPACE_SMPTE170M,
 		.num_planes = 1,
@@ -75,13 +97,23 @@ static int venc_format(struct file *file, void *priv, struct v4l2_format *f)
 	return 0;
 }
 
+static int venc_get_format(struct file *file, void *priv, struct v4l2_format *f)
+{
+	f->fmt.pix_mp.pixelformat = venc_formats[venc_file_ctx(file)->codec];
+	return venc_format(file, priv, f);
+}
+
 static int venc_set_format(struct file *file, void *priv, struct v4l2_format *f)
 {
-	struct v4l2_fh *fh = file_to_v4l2_fh(file);
+	struct venc_ctx *ctx = venc_file_ctx(file);
 
-	if (vb2_is_busy(v4l2_m2m_get_vq(fh->m2m_ctx, f->type)))
+	if (vb2_is_busy(v4l2_m2m_get_vq(ctx->fh.m2m_ctx, f->type)))
 		return -EBUSY;
-	return venc_format(file, priv, f);
+	venc_format(file, priv, f);
+	if (V4L2_TYPE_IS_CAPTURE(f->type))
+		ctx->codec = f->fmt.pix_mp.pixelformat == V4L2_PIX_FMT_HEVC ?
+			     MT6885_VENC_HEVC : MT6885_VENC_H264;
+	return 0;
 }
 
 static int venc_parm(struct file *file, void *priv, struct v4l2_streamparm *parm)
@@ -138,8 +170,8 @@ static const struct v4l2_ioctl_ops venc_ioctl_ops = {
 	.vidioc_enum_framesizes = venc_enum_size,
 	.vidioc_try_fmt_vid_out_mplane = venc_format,
 	.vidioc_try_fmt_vid_cap_mplane = venc_format,
-	.vidioc_g_fmt_vid_out_mplane = venc_format,
-	.vidioc_g_fmt_vid_cap_mplane = venc_format,
+	.vidioc_g_fmt_vid_out_mplane = venc_get_format,
+	.vidioc_g_fmt_vid_cap_mplane = venc_get_format,
 	.vidioc_s_fmt_vid_out_mplane = venc_set_format,
 	.vidioc_s_fmt_vid_cap_mplane = venc_set_format,
 	.vidioc_g_parm = venc_parm,
@@ -272,7 +304,8 @@ static void venc_worker(struct work_struct *work)
 	{
 		guard(mutex)(&enc->hw_lock);
 		if (enc->hw)
-			bytes = mt6885_venc_encode(enc->hw, vb2_plane_vaddr(&src->vb2_buf, 0),
+			bytes = mt6885_venc_encode(enc->hw, ctx->codec,
+						    vb2_plane_vaddr(&src->vb2_buf, 0),
 						    vb2_plane_vaddr(&dst->vb2_buf, 0));
 	}
 	v4l2_m2m_buf_copy_metadata(src, dst);
@@ -330,7 +363,7 @@ static int venc_open(struct file *file)
 
 static int venc_close(struct file *file)
 {
-	struct venc_ctx *ctx = container_of(file_to_v4l2_fh(file), struct venc_ctx, fh);
+	struct venc_ctx *ctx = venc_file_ctx(file);
 
 	guard(mutex)(&ctx->enc->lock);
 	v4l2_m2m_ctx_release(ctx->fh.m2m_ctx);
