@@ -196,13 +196,17 @@ static bool vcu_register_valid(u32 codec, u64 offset)
 	if (codec == VCU_VENC)
 		return offset < VCU_ENC_SIZE;
 
-	/* The decoder virtual aperture includes unmapped holes between blocks. */
+	/*
+	 * The service uses more of the decoder aperture than the VLD and
+	 * MISC status registers described by the platform resources. Include
+	 * the LAT and CORE codec banks seen in the CPH2201 frame setup, but
+	 * keep the unused gap, SMI arbiters and clock controllers out.
+	 */
 	return offset < 0x1000 ||
 	       (offset >= 0x4000 && offset < 0x5000) ||
-	       (offset >= 0x10000 && offset < 0x11400) ||
-	       (offset >= 0x20000 && offset < 0x22000) ||
-	       (offset >= 0x23000 && offset < 0x24000) ||
-	       (offset >= 0x25000 && offset < VCU_DEC_SIZE);
+	       (offset >= 0x10000 && offset < 0x14000) ||
+	       (offset >= 0x15000 && offset < 0x17000) ||
+	       (offset >= 0x20000 && offset < VCU_DEC_SIZE);
 }
 
 static bool vcu_event_valid(u32 codec, u64 event)
