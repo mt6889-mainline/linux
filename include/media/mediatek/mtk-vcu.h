@@ -21,9 +21,9 @@ struct mtk_vcu_format {
 
 struct mtk_vcu_ctx;
 
-struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder);
-int mtk_vcu_h264_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height);
-int mtk_vcu_h264_close(struct mtk_vcu_ctx *ctx);
+struct mtk_vcu_ctx *mtk_vcu_session_open(bool encoder, u32 fourcc);
+int mtk_vcu_session_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height);
+int mtk_vcu_session_close(struct mtk_vcu_ctx *ctx);
 int mtk_vcu_get_formats(bool encoder, struct mtk_vcu_format *formats, unsigned int capacity);
 
 #endif

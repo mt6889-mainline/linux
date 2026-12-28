@@ -35,8 +35,15 @@
 #define VCU_INIT		0
 #define VCU_DEC_COMMON		1
 #define VCU_DEC_H264		2
+#define VCU_DEC_HEVC		3
+#define VCU_DEC_VP9		6
 #define VCU_ENC_COMMON		14
 #define VCU_ENC_H264		15
+#define VCU_ENC_HEVC		16
+/* The MT6885 service predates V4L2_PIX_FMT_HEVC. */
+#define VCU_FMT_HEVC		v4l2_fourcc('H', '2', '6', '5')
+#define VCU_HEVC_MAIN		2
+#define VCU_HEVC_MAIN_3_1	8
 #define VCU_IPI_MAX		50
 #define VCU_DEC_OPEN		0xa000
 #define VCU_DEC_START		0xa001
@@ -180,6 +187,7 @@ static_assert(sizeof(struct vcu_ack) == 40);
 
 struct mtk_vcu_ctx {
 	u64 instance;
+	u32 ipi;
 	bool configured;
 	u32 address;
 	bool encoder;
@@ -196,7 +204,6 @@ struct vcu_channel {
 	struct mtk_vcu_ctx *ctx;
 	struct vcu_transaction *active;
 	u64 serial;
-	bool h264;
 	bool seen_get;
 	struct mtk_vcu_format formats[MTK_VCU_MAX_DEC_FORMATS];
 	unsigned int count;
@@ -284,7 +291,6 @@ static void vcu_disconnect(void)
 		chan->ctx = NULL;
 		chan->count = 0;
 		chan->dispatched = false;
-		chan->h264 = false;
 		WRITE_ONCE(chan->pending, false);
 	}
 	vcu.inspecting = false;
@@ -298,7 +304,7 @@ static int vcu_call(struct mtk_vcu_ctx *ctx, u32 cmd, const void *data, size_t s
 {
 	struct vcu_channel *chan = &vcu.channels[ctx->encoder];
 	struct vcu_transaction txn = {
-		.request.id = ctx->encoder ? VCU_ENC_H264 : VCU_DEC_H264,
+		.request.id = ctx->ipi,
 		.request.len = size,
 		.expected = cmd == VCU_ENC_ENCODE ? VCU_ENC_ENCODE_ACK : cmd + VCU_ACK_OFFSET,
 	};
@@ -328,15 +334,16 @@ static int vcu_call(struct mtk_vcu_ctx *ctx, u32 cmd, const void *data, size_t s
 }
 
 /**
- * mtk_vcu_h264_open() - acquire a daemon AVC session
+ * mtk_vcu_session_open() - acquire a daemon video session
  * @encoder: true for encoding, false for decoding
+ * @fourcc: V4L2 compressed format
  *
  * Only one session per direction is supported. The caller must serialize
- * operations on each session and release it with mtk_vcu_h264_close().
+ * operations on each session and release it with mtk_vcu_session_close().
  *
  * Return: an opaque session handle or an error pointer.
  */
-struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder)
+struct mtk_vcu_ctx *mtk_vcu_session_open(bool encoder, u32 fourcc)
 {
 	struct vcu_channel *chan = &vcu.channels[encoder];
 	struct mtk_vcu_ctx *ctx __free(kfree) = kzalloc_obj(*ctx);
@@ -345,13 +352,34 @@ struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder)
 
 	if (!ctx)
 		return ERR_PTR(-ENOMEM);
+	switch (fourcc) {
+	case V4L2_PIX_FMT_H264:
+		ctx->ipi = encoder ? VCU_ENC_H264 : VCU_DEC_H264;
+		break;
+	case V4L2_PIX_FMT_HEVC:
+		ctx->ipi = encoder ? VCU_ENC_HEVC : VCU_DEC_HEVC;
+		fourcc = VCU_FMT_HEVC;
+		break;
+	case V4L2_PIX_FMT_VP9:
+		if (encoder)
+			return ERR_PTR(-EOPNOTSUPP);
+		ctx->ipi = VCU_DEC_VP9;
+		break;
+	default:
+		return ERR_PTR(-EOPNOTSUPP);
+	}
 	{
+		unsigned int i;
+
 		guard(mutex)(&vcu_lock);
 		if (!vcu.running)
 			return ERR_PTR(-ENODEV);
 		if (!chan->count)
 			return ERR_PTR(-EAGAIN);
-		if (!chan->h264)
+		for (i = 0; i < chan->count; i++)
+			if (chan->formats[i].type == encoder && chan->formats[i].fourcc == fourcc)
+				break;
+		if (i == chan->count)
 			return ERR_PTR(-EOPNOTSUPP);
 		if (chan->ctx)
 			return ERR_PTR(-EBUSY);
@@ -371,15 +399,15 @@ struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder)
 	}
 	return_ptr(ctx);
 }
-EXPORT_SYMBOL_GPL(mtk_vcu_h264_open);
+EXPORT_SYMBOL_GPL(mtk_vcu_session_open);
 
 /**
- * mtk_vcu_h264_close() - release an AVC session, including on daemon failure
- * @ctx: session returned by mtk_vcu_h264_open()
+ * mtk_vcu_session_close() - release a video session, including on daemon failure
+ * @ctx: session returned by mtk_vcu_session_open()
  *
  * Return: 0 on success or a negative error code.
  */
-int mtk_vcu_h264_close(struct mtk_vcu_ctx *ctx)
+int mtk_vcu_session_close(struct mtk_vcu_ctx *ctx)
 {
 	struct vcu_channel *chan = &vcu.channels[ctx->encoder];
 	struct vcu_close_msg msg = {
@@ -395,7 +423,7 @@ int mtk_vcu_h264_close(struct mtk_vcu_ctx *ctx)
 	kfree(ctx);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(mtk_vcu_h264_close);
+EXPORT_SYMBOL_GPL(mtk_vcu_session_close);
 
 static int vcu_init_service(const struct mtk_vcu_message *msg)
 {
@@ -530,6 +558,10 @@ static int vcu_set_encode_params(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
 
 	{
 		guard(mutex)(&vcu_lock);
+		if (ctx->ipi == VCU_ENC_HEVC) {
+			config.profile = VCU_HEVC_MAIN;
+			config.level = VCU_HEVC_MAIN_3_1;
+		}
 		if (chan->ctx != ctx || !vcu_valid_address(ctx->address, VCU_ENC_VSI_SIZE))
 			return -ESHUTDOWN;
 		for (i = 0; i < chan->count; i++) {
@@ -547,17 +579,17 @@ static int vcu_set_encode_params(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
 }
 
 /**
- * mtk_vcu_h264_configure() - set coded size for a new H.264 session
- * @ctx: session returned by mtk_vcu_h264_open()
+ * mtk_vcu_session_configure() - set coded size for a new video session
+ * @ctx: session returned by mtk_vcu_session_open()
  * @width: frame width, multiple of 16
  * @height: frame height, multiple of 32
  *
- * Encoder sessions use two-plane NV12 and Baseline Level 3.1, 1 Mbps at
+ * Encoder sessions use two-plane NV12 and level 3.1, 1 Mbps at
  * 30 fps. Decoder sessions receive the initial container dimensions.
  *
  * Return: 0 on a successful daemon reply or a negative error code.
  */
-int mtk_vcu_h264_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
+int mtk_vcu_session_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
 {
 	struct vcu_dec_param msg = {
 		.cmd = VCU_DEC_SET_PARAM,
@@ -580,7 +612,7 @@ int mtk_vcu_h264_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
 		ctx->configured = true;
 	return ret;
 }
-EXPORT_SYMBOL_GPL(mtk_vcu_h264_configure);
+EXPORT_SYMBOL_GPL(mtk_vcu_session_configure);
 
 #if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA)
 /* Firmware layout, including the 64-entry rings in the CPH2201 service. */
@@ -636,7 +668,11 @@ static int vcu_register_test_buffer(struct file *file, void __user *ptr)
 
 	if (copy_from_user(&buf, ptr, sizeof(buf)))
 		return -EFAULT;
-	if (buf.reserved || buf.fd < 0 || buf.fd > S16_MAX || buf.bytesused > buf.mem.len)
+	if (buf.fourcc && (buf.role != MTK_VCU_TEST_INPUT ||
+			   (buf.fourcc != V4L2_PIX_FMT_H264 && buf.fourcc != V4L2_PIX_FMT_HEVC &&
+			    buf.fourcc != V4L2_PIX_FMT_VP9)))
+		return -EINVAL;
+	if (buf.fd < 0 || buf.fd > S16_MAX || buf.bytesused > buf.mem.len)
 		return -EINVAL;
 	switch (buf.role) {
 	case MTK_VCU_TEST_INPUT:
@@ -670,6 +706,38 @@ static int vcu_register_test_buffer(struct file *file, void __user *ptr)
 	slot->owner = file;
 	slot->buf = buf;
 	return 0;
+}
+
+u32 mtk_vcu_test_format(void)
+{
+	guard(mutex)(&vcu_lock);
+	return vcu.tests[MTK_VCU_TEST_INPUT].buf.fourcc ?: V4L2_PIX_FMT_H264;
+}
+
+/* Check all parameter sets in order within the private byte snapshot. */
+static bool vcu_header_valid(const u8 *data, u32 size, bool hevc)
+{
+	unsigned int expected = hevc ? 32 : 7;
+	unsigned int last = hevc ? 34 : 8;
+	unsigned int i = 0;
+
+	while (i + 5 < size) {
+		if (memcmp(data + i, "\0\0\0\1", 4)) {
+			if (!i)
+				return false;
+			i++;
+			continue;
+		}
+		i += 4;
+		if (data[i] & 0x80 || (hevc && !(data[i + 1] & 7)))
+			return false;
+		if ((hevc ? data[i] >> 1 : data[i] & 0x1f) != expected)
+			return false;
+		if (expected++ == last)
+			return true;
+		i += hevc ? 2 : 1;
+	}
+	return false;
 }
 
 /* The protocol test consumes one input access unit or generates SPS/PPS.
@@ -729,7 +797,7 @@ int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
 		const struct vcu_enc_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
 		u32 size = READ_ONCE(vsi->sizes[0]);
 		u8 data[256];
-		unsigned int i;
+		bool hevc = ctx->ipi == VCU_ENC_HEVC;
 
 		if (READ_ONCE(vsi->count) != 1 || READ_ONCE(vsi->bs_tokens[0]) != token ||
 		    size < 10 || size > sizeof(data))
@@ -737,14 +805,10 @@ int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
 		ret = mtk_vcu_dma_check(slot->owner, &buf.mem, data, size);
 		if (ret)
 			return ret;
-		if (memcmp(data, "\0\0\0\1", 4) || (data[4] & 0x1f) != 7)
+		if (!vcu_header_valid(data, size, hevc))
 			return -EPROTO;
-		for (i = 5; i + 4 < size; i++)
-			if (!memcmp(&data[i], "\0\0\0\1", 4) && (data[i + 4] & 0x1f) == 8)
-				break;
-		if (i + 4 >= size)
-			return -EPROTO;
-		pr_info("H264 encoder SPS and PPS: %u bytes\n", size);
+		pr_info("%s encoder %s: %u bytes\n", hevc ? "HEVC" : "H264",
+			hevc ? "VPS, SPS and PPS" : "SPS and PPS", size);
 	} else {
 		const struct vcu_dec_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
 		u32 changes = READ_ONCE(vsi->changes);
@@ -753,7 +817,9 @@ int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
 		    READ_ONCE(vsi->width) != 320 || READ_ONCE(vsi->height) != 256 ||
 		    READ_ONCE(vsi->depth) != 8)
 			return -EPROTO;
-		pr_info("H264 decoder parsed 320x256 8-bit sequence header\n");
+		pr_info("%s decoder parsed 320x256 8-bit sequence header\n",
+			ctx->ipi == VCU_DEC_HEVC ? "HEVC" :
+			ctx->ipi == VCU_DEC_VP9 ? "VP9" : "H264");
 	}
 	return 0;
 }
@@ -858,7 +924,7 @@ void mtk_vcu_test_check_job(const struct mtk_vcu_gce_cmds *cmds)
 
 static int vcu_session_ack(const struct mtk_vcu_message *msg)
 {
-	bool encoder = msg->id == VCU_ENC_H264;
+	bool encoder = msg->id == VCU_ENC_H264 || msg->id == VCU_ENC_HEVC;
 	struct vcu_channel *chan = &vcu.channels[encoder];
 	struct vcu_session_ack ack;
 	int ret = 0;
@@ -867,8 +933,10 @@ static int vcu_session_ack(const struct mtk_vcu_message *msg)
 		return -EINVAL;
 	memcpy(&ack, msg->data, sizeof(ack));
 	guard(mutex)(&vcu_lock);
+	if (!chan->ctx || msg->id != chan->ctx->ipi)
+		return -ESTALE;
 	/* A buffer notification is asynchronous and must never complete an IPI. */
-	if (encoder && ack.cmd == VCU_ENC_PUT_BUFFER && chan->ctx &&
+	if (encoder && ack.cmd == VCU_ENC_PUT_BUFFER &&
 	    ack.instance == chan->ctx->instance && vcu.inspected && msg->len == 16)
 		return 0;
 	if (!chan->active || !chan->dispatched || ack.instance != chan->ctx->instance)
@@ -912,7 +980,7 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 	unsigned long offset;
 	struct vcu_ack ack;
 	unsigned int i;
-	bool h264 = false;
+	bool h264 = false, hevc = false, vp9 = false;
 
 	if (msg->id != VCU_ENC_COMMON && msg->id != VCU_DEC_COMMON)
 		return -EOPNOTSUPP;
@@ -943,15 +1011,18 @@ static int vcu_format_ack(const struct mtk_vcu_message *msg)
 		if ((fmt->type != MTK_VCU_FMT_FRAME && fmt->type != encoder) ||
 		    !fmt->num_planes || fmt->num_planes > VIDEO_MAX_PLANES)
 			return -EPROTO;
-		if (fmt->type == encoder && fmt->fourcc == V4L2_PIX_FMT_H264)
-			h264 = true;
+		if (fmt->type == encoder) {
+			h264 |= fmt->fourcc == V4L2_PIX_FMT_H264;
+			hevc |= fmt->fourcc == VCU_FMT_HEVC;
+			vp9 |= fmt->fourcc == V4L2_PIX_FMT_VP9;
+		}
 	}
 	if (!i)
 		return -ENODATA;
 	chan->count = i;
-	chan->h264 = h264;
 	chan->dispatched = false;
-	pr_info("%s formats %u H264 %d\n", encoder ? "encoder" : "decoder", i, h264);
+	pr_info("%s formats %u H264 %d HEVC %d VP9 %d\n", encoder ? "encoder" : "decoder",
+		i, h264, hevc, vp9);
 	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && vcu.channels[!encoder].count)
 		schedule_work(&mtk_vcu_test_work);
 	return 0;
@@ -997,7 +1068,8 @@ static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long 
 			return -EMSGSIZE;
 		if (msg.id == VCU_INIT)
 			ret = vcu_init_service(&msg);
-		else if (msg.id == VCU_DEC_H264 || msg.id == VCU_ENC_H264)
+		else if (msg.id == VCU_DEC_H264 || msg.id == VCU_DEC_HEVC ||
+			 msg.id == VCU_DEC_VP9 || msg.id == VCU_ENC_H264 || msg.id == VCU_ENC_HEVC)
 			ret = vcu_session_ack(&msg);
 		else
 			ret = vcu_format_ack(&msg);

@@ -42,7 +42,8 @@ struct mtk_vcu_test_buffer {
 	__s32 fd;
 	__u32 role;
 	__u32 bytesused;
-	__u32 reserved;
+	/* Input only. Zero selects the original H.264 test. */
+	__u32 fourcc;
 };
 
 #define MTK_VCU_TEST_INPUT	0

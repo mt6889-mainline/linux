@@ -16,18 +16,19 @@ config VIDEO_MEDIATEK_VCU
 	help
 	  Provide the legacy /dev/vcu message and shared-memory interface
 	  used by the MT6885 video codec daemon for capability discovery and
-	  H.264 sessions. The matching userspace daemon is required and
+	  H.264, HEVC and VP9 sessions. The matching daemon is required and
 	  32-bit ARM binaries on arm64 also need CONFIG_COMPAT.
 
 	  To build as a module, choose M here. The module is called mtk-vcu.
 
 config VIDEO_MEDIATEK_VCU_TEST
-	bool "Check MediaTek H.264 sessions on daemon startup"
+	bool "Check MediaTek video sessions on daemon startup"
 	depends on VIDEO_MEDIATEK_VCU=y
 	help
 	  After a codec daemon supplies both capability tables, open and
-	  close a single decoder and encoder session and report the results
-	  in the kernel log. When the work buffer driver is enabled, set
+	  close H.264 sessions and report the results in the kernel log.
+	  A test input can also select HEVC or decode-only VP9.
+	  When the work buffer driver is enabled, set
 	  the coded dimensions to 320x256 in both directions. A test service
 	  can also register its own input and output work buffers to check
 	  sequence header parsing and generation without submitting frames.
