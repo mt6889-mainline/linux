@@ -888,7 +888,8 @@ int mtk_vcu_test_encoder_job(struct mtk_vcu_ctx *ctx)
 		return ret;
 	if (!vcu.inspected)
 		return -EPROTO;
-	pr_info("H264 encoder inspected NV12 job, hardware execution disabled\n");
+	pr_info("%s encoder inspected NV12 job, hardware execution disabled\n",
+		ctx->ipi == VCU_ENC_HEVC ? "HEVC" : "H264");
 	return 0;
 }
 
