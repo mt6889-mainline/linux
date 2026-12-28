@@ -192,38 +192,35 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 		}
 	}
 
-	/* switch the cci clock to intermediate clock source. */
-	ret = clk_set_parent(drv->cci_clk, drv->inter_clk);
-	if (ret) {
-		dev_err(dev, "failed to re-parent cci clock\n");
-		goto out_restore_voltage;
-	}
-
-	/* set the original clock to target rate. */
 	if (drv->soc_data->shared_vtrack) {
 		unsigned long old_rate = clk_get_rate(cci_pll);
 
+		/* The MT6885 provider owns the temporary bypass. */
 		*freq = opp_rate;
 		ret = mt6885_dvfs_set_rate(cci_pll, opp_rate);
-		if (ret && mt6885_dvfs_set_rate(cci_pll, old_rate)) {
-			dev_err(dev, "failed to restore CCI PLL, staying on intermediate clock\n");
-			goto out_unlock;
+		if (ret) {
+			if (mt6885_dvfs_set_rate(cci_pll, old_rate))
+				goto out_unlock;
+			goto out_restore_voltage;
 		}
 	} else {
+		ret = clk_set_parent(drv->cci_clk, drv->inter_clk);
+		if (ret) {
+			dev_err(dev, "failed to re-parent cci clock\n");
+			goto out_restore_voltage;
+		}
 		ret = clk_set_rate(cci_pll, *freq);
-	}
-	if (ret) {
-		dev_err(dev, "failed to set cci pll rate: %d\n", ret);
-		clk_set_parent(drv->cci_clk, cci_pll);
-		goto out_restore_voltage;
-	}
-
-	/* switch the cci clock back to the original clock source. */
-	ret = clk_set_parent(drv->cci_clk, cci_pll);
-	if (ret) {
-		dev_err(dev, "failed to re-parent cci clock\n");
-		mtk_ccifreq_set_voltage(drv, inter_voltage);
-		goto out_unlock;
+		if (ret) {
+			dev_err(dev, "failed to set cci pll rate: %d\n", ret);
+			clk_set_parent(drv->cci_clk, cci_pll);
+			goto out_restore_voltage;
+		}
+		ret = clk_set_parent(drv->cci_clk, cci_pll);
+		if (ret) {
+			dev_err(dev, "failed to re-parent cci clock\n");
+			mtk_ccifreq_set_voltage(drv, inter_voltage);
+			goto out_unlock;
+		}
 	}
 
 	/*

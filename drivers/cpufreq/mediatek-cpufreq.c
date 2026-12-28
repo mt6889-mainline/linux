@@ -329,38 +329,34 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 		}
 	}
 
-	/* Reparent the CPU clock to intermediate clock. */
-	ret = clk_set_parent(cpu_clk, info->inter_clk);
-	if (ret) {
-		dev_err(cpu_dev,
-			"cpu%d: failed to re-parent cpu clock!\n", policy->cpu);
-		mtk_cpufreq_set_voltage(info, pre_vproc);
-		goto out;
-	}
-
-	/* Set the original PLL to target rate. */
-	if (info->soc_data->shared_vtrack)
+	if (info->soc_data->shared_vtrack) {
+		/* MT6885 switches the mux inside the PLL register operation. */
 		ret = mt6885_dvfs_set_rate(armpll, freq_hz);
-	else
-		ret = clk_set_rate(armpll, freq_hz);
-	if (ret) {
-		dev_err(cpu_dev,
-			"cpu%d: failed to scale cpu clock rate!\n", policy->cpu);
-		if (info->soc_data->shared_vtrack &&
-		    mt6885_dvfs_set_rate(armpll, pre_freq_hz))
+		if (ret) {
+			if (!mt6885_dvfs_set_rate(armpll, pre_freq_hz))
+				mtk_cpufreq_set_voltage(info, pre_vproc);
 			goto out;
-		clk_set_parent(cpu_clk, armpll);
-		mtk_cpufreq_set_voltage(info, pre_vproc);
-		goto out;
-	}
-
-	/* Set parent of CPU clock back to the original PLL. */
-	ret = clk_set_parent(cpu_clk, armpll);
-	if (ret) {
-		dev_err(cpu_dev,
-			"cpu%d: failed to re-parent cpu clock!\n", policy->cpu);
-		mtk_cpufreq_set_voltage(info, inter_vproc);
-		goto out;
+		}
+	} else {
+		ret = clk_set_parent(cpu_clk, info->inter_clk);
+		if (ret) {
+			dev_err(cpu_dev, "failed to re-parent cpu clock!\n");
+			mtk_cpufreq_set_voltage(info, pre_vproc);
+			goto out;
+		}
+		ret = clk_set_rate(armpll, freq_hz);
+		if (ret) {
+			dev_err(cpu_dev, "failed to scale cpu clock rate!\n");
+			clk_set_parent(cpu_clk, armpll);
+			mtk_cpufreq_set_voltage(info, pre_vproc);
+			goto out;
+		}
+		ret = clk_set_parent(cpu_clk, armpll);
+		if (ret) {
+			dev_err(cpu_dev, "failed to re-parent cpu clock!\n");
+			mtk_cpufreq_set_voltage(info, inter_vproc);
+			goto out;
+		}
 	}
 
 	/*
@@ -374,15 +370,13 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 				"cpu%d: failed to scale down voltage!\n", policy->cpu);
 			/* A failed down-step can leave only part of the old voltage. */
 			if (info->soc_data->shared_vtrack) {
-				if (mtk_cpufreq_set_voltage(info, pre_vproc) ||
-				    clk_set_parent(cpu_clk, info->inter_clk) ||
-				    mt6885_dvfs_set_rate(armpll, pre_freq_hz))
-					goto out;
+				if (!mtk_cpufreq_set_voltage(info, pre_vproc))
+					mt6885_dvfs_set_rate(armpll, pre_freq_hz);
 			} else {
 				clk_set_parent(cpu_clk, info->inter_clk);
 				clk_set_rate(armpll, pre_freq_hz);
+				clk_set_parent(cpu_clk, armpll);
 			}
-			clk_set_parent(cpu_clk, armpll);
 			goto out;
 		}
 	}

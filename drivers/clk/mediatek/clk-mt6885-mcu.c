@@ -1,26 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6885 CPU and CCI clock muxes. */
-#include <linux/bitfield.h>
 #include <linux/clk.h>
 #include <linux/clk-provider.h>
-#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <dt-bindings/clock/mediatek,mt6893-clk.h>
 
-#define MCU_SRC		GENMASK(10, 9)
-#define MCU_SRC_CLKSQ	0
-#define MCU_SRC_PLL	1
-#define MCU_DIV		GENMASK(21, 17)
-#define MCU_DIV_ONE	8
+#include "clk-mt6885-mcu.h"
+
 #define MCU_BL_CORES	4
 #define MCU_CLK26M	6
 
 struct mt6885_mcu_clk {
 	struct clk_hw hw;
 	void __iomem *base;
-	unsigned int count;
 };
 
 struct mt6885_bl_plls {
@@ -63,9 +57,9 @@ static int mt6885_bl_set_rate(struct clk_hw *hw, unsigned long rate, unsigned lo
 	unsigned long old_rate;
 	int i, ret;
 
-	/* Never touch a live PLL, even if another driver requests a rate. */
+	/* The provider bypasses and verifies one A77 PLL at a time. */
 	for (i = 0; i < MCU_BL_CORES; i++)
-		if (FIELD_GET(MCU_SRC, readl(bl->base + 4 * i)) != MCU_SRC_CLKSQ)
+		if (!mt6885_mcu_on_pll(readl(bl->base + 4 * i)))
 			return -EBUSY;
 
 	old_rate = mt6885_bl_rate(hw, parent);
@@ -98,51 +92,11 @@ static u8 mt6885_mcu_get_parent(struct clk_hw *hw)
 {
 	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
 
-	return FIELD_GET(MCU_SRC, readl(clk->base));
-}
-
-static int mt6885_mcu_set_parent(struct clk_hw *hw, u8 index)
-{
-	struct mt6885_mcu_clk *clk = container_of(hw, struct mt6885_mcu_clk, hw);
-	struct clk_hw *parent;
-	u32 before[MCU_BL_CORES];
-	int i;
-
-	if (index != MCU_SRC_CLKSQ && index != MCU_SRC_PLL)
-		return -EINVAL;
-	parent = clk_hw_get_parent_by_index(hw, index);
-	if (!parent || !clk_hw_get_rate(parent))
-		return -EIO;
-
-	for (i = 0; i < clk->count; i++) {
-		before[i] = readl(clk->base + 4 * i);
-		if (FIELD_GET(MCU_DIV, before[i]) != MCU_DIV_ONE ||
-		    FIELD_GET(MCU_SRC, before[i]) != FIELD_GET(MCU_SRC, before[0]))
-			return -EBUSY;
-	}
-
-	for (i = 0; i < clk->count; i++) {
-		void __iomem *reg = clk->base + 4 * i;
-
-		writel((before[i] & ~MCU_SRC) | FIELD_PREP(MCU_SRC, index), reg);
-		if (FIELD_GET(MCU_SRC, readl(reg)) != index)
-			goto rollback;
-	}
-	/* Flush all four writes before CPUFreq can reprogram the PLLs. */
-	udelay(1);
-	return 0;
-
-rollback:
-	for (; i >= 0; i--)
-		writel(before[i], clk->base + 4 * i);
-	readl(clk->base);
-	udelay(1);
-	return -EIO;
+	return FIELD_GET(MT6885_MCU_SRC, readl(clk->base));
 }
 
 static const struct clk_ops mt6885_mcu_ops = {
 	.get_parent = mt6885_mcu_get_parent,
-	.set_parent = mt6885_mcu_set_parent,
 	.determine_rate = clk_hw_determine_rate_no_reparent,
 };
 
@@ -154,9 +108,9 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 		u8 first;
 		u8 count;
 	} desc[] = {
-		[CLK_MCU_ARMPLL_LL_SEL] = { "mcu_ll", 0x2a0, 0, 1 },
-		[CLK_MCU_ARMPLL_BL_SEL] = { "mcu_bl", 0x2a4, 1, MCU_BL_CORES },
-		[CLK_MCU_ARMPLL_BUS_SEL] = { "mcu_cci", 0x2e0, 5, 1 },
+		[CLK_MCU_ARMPLL_LL_SEL] = { "mcu_ll", MT6885_CPU_DIV_CFG(0), 0, 1 },
+		[CLK_MCU_ARMPLL_BL_SEL] = { "mcu_bl", MT6885_CPU_DIV_CFG(1), 1, MCU_BL_CORES },
+		[CLK_MCU_ARMPLL_BUS_SEL] = { "mcu_cci", MT6885_BUS_DIV_CFG, 5, 1 },
 	};
 	const struct clk_parent_data ref = { .index = MCU_CLK26M };
 	const struct clk_init_data bl_init = {
@@ -211,20 +165,18 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 		unsigned long rate;
 
 		if (i == CLK_MCU_ARMPLL_BL_SEL)
-			parents[MCU_SRC_PLL].hw = &bl->hw;
+			parents[MT6885_MCU_PLL].hw = &bl->hw;
 		clk = devm_kzalloc_obj(dev, *clk);
 		if (!clk)
 			return -ENOMEM;
 		clk->base = base + desc[i].offset;
-		clk->count = desc[i].count;
 		clk->hw.init = &init;
 		rate = clk_get_rate(inputs[desc[i].first].clk);
-		for (j = 0; j < clk->count; j++) {
+		for (j = 0; j < desc[i].count; j++) {
 			u32 val = readl(clk->base + j * 4);
 			unsigned long input = clk_get_rate(inputs[desc[i].first + j].clk);
 
-			if (!rate || input != rate || FIELD_GET(MCU_SRC, val) != MCU_SRC_PLL ||
-			    FIELD_GET(MCU_DIV, val) != MCU_DIV_ONE)
+			if (!rate || input != rate || !mt6885_mcu_on_pll(val))
 				return dev_err_probe(dev, -EINVAL, "unexpected %s[%d] handoff\n",
 						     desc[i].name, j);
 		}

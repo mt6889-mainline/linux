@@ -24,7 +24,7 @@ static inline int mt6885_dvfs_set_voltage(struct device *dev, struct regulator *
 }
 #endif
 
-/* Check the programmed PLL rate before reconnecting a CPU or the CCI. */
+/* Verify the rate after the provider has reconnected the CPU or CCI. */
 static inline int mt6885_dvfs_set_rate(struct clk *pll, unsigned long rate)
 {
 	long rounded = clk_round_rate(pll, rate);
