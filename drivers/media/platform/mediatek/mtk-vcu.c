@@ -745,7 +745,8 @@ static bool vcu_is_window(struct vm_area_struct *vma)
 		return len == SZ_256K;
 	case 0x17020000 >> PAGE_SHIFT:
 	case 0x17820000 >> PAGE_SHIFT:
-		return len == SZ_64K;
+		/* The CPH2201 service reserves three pages per encoder core. */
+		return len == 3 * SZ_4K || len == SZ_64K;
 	default:
 		return false;
 	}
