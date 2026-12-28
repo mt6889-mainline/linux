@@ -40,7 +40,8 @@
 #define VCU_ENC_COMMON		14
 #define VCU_ENC_H264		15
 #define VCU_ENC_HEVC		16
-/* The MT6885 service predates V4L2_PIX_FMT_HEVC. */
+/* Legacy format codes used by the CPH2201 service. */
+#define VCU_FMT_MT21S		v4l2_fourcc('M', '2', '1', 'S')
 #define VCU_FMT_HEVC		v4l2_fourcc('H', '2', '6', '5')
 #define VCU_HEVC_MAIN		2
 #define VCU_HEVC_MAIN_3_1	8
@@ -812,14 +813,20 @@ int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
 	} else {
 		const struct vcu_dec_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
 		u32 changes = READ_ONCE(vsi->changes);
+		u32 dpb = READ_ONCE(vsi->dpb_size);
+		u32 bytes = READ_ONCE(vsi->sizes[0]);
 
+		/* The 8-bit fixtures use a single tiled MT21S allocation. */
 		if (!(changes & BIT(0)) || (changes & (BIT(2) | BIT(3))) ||
 		    READ_ONCE(vsi->width) != 320 || READ_ONCE(vsi->height) != 256 ||
-		    READ_ONCE(vsi->depth) != 8)
+		    READ_ONCE(vsi->coded_width) != 320 || READ_ONCE(vsi->coded_height) != 256 ||
+		    READ_ONCE(vsi->depth) != 8 || READ_ONCE(vsi->fourcc) != VCU_FMT_MT21S ||
+		    READ_ONCE(vsi->planes) != 1 || bytes != 320 * 256 * 3 / 2 ||
+		    !dpb || dpb > 64)
 			return -EPROTO;
-		pr_info("%s decoder parsed 320x256 8-bit sequence header\n",
+		pr_info("%s decoder parsed 320x256 8-bit sequence header, MT21S %u bytes, DPB %u\n",
 			ctx->ipi == VCU_DEC_HEVC ? "HEVC" :
-			ctx->ipi == VCU_DEC_VP9 ? "VP9" : "H264");
+			ctx->ipi == VCU_DEC_VP9 ? "VP9" : "H264", bytes, dpb);
 	}
 	return 0;
 }
