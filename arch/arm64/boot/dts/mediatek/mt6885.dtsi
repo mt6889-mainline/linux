@@ -417,6 +417,7 @@
 			compatible = "mediatek,mt6885-apmixedsys",
 				     "mediatek,mt6893-apmixedsys", "syscon";
 			reg = <0 0x1000c000 0 0x1000>;
+			mediatek,mcucfg = <&mcusys>;
 			#clock-cells = <1>;
 		};
 
