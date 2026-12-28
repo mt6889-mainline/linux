@@ -55,9 +55,9 @@
 #define VCU_ACK_OFFSET		0x1000
 #define VCU_TIMEOUT_MS		1500
 
-/* Size of the MT6885 vdec_vsi and venc_vsi in the shared data area. */
-#define VCU_DEC_VSI_SIZE	10424
-#define VCU_ENC_VSI_SIZE	1248
+/* The MT6885 firmware ABI has 64 frame slots, independent of VIDEO_MAX_FRAME. */
+#define VCU_DEC_VSI_SIZE	13752
+#define VCU_ENC_VSI_SIZE	2016
 
 struct vcu_init {
 	u32 running;
