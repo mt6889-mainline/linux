@@ -58,12 +58,15 @@ config VIDEO_MEDIATEK_VCU_GCE
 config VIDEO_MEDIATEK_MT6885_VENC
 	bool "Experimental MT6885 H.264 intra-frame encoder"
 	depends on VIDEO_MEDIATEK_VCU_DMA && PM && VIDEO_DEV=y
+	select CRYPTO_LIB_SHA256
+	select FW_LOADER
 	select V4L2_MEM2MEM_DEV
 	select VIDEOBUF2_VMALLOC
 	help
 	  Provide a V4L2 memory-to-memory device for VENC0. Only the
 	  320x256 NV12 to H.264 Baseline intra-frame configuration is
 	  available. The kernel owns the hardware settings and buffers.
-	  No userspace video service is needed to encode in this mode.
+	  The encoder requires mediatek/mt6885/venc-h264-rc.bin for its
+	  rate-control processor. No userspace video service is needed.
 
 	  If unsure, say N.

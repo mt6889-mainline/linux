@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6885 VENC0, single-core intra pictures with no reference history. */
+#include <crypto/sha2.h>
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
+#include <linux/firmware.h>
 #include <linux/iopoll.h>
+#include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 
@@ -64,10 +67,14 @@ static const u8 venc_headers[] = {
 #define VENC_REF_UV	0x80000
 #define VENC_MV0	0x90000
 #define VENC_MV1	0x91000
-#define VENC_WORK0	0x92000
-#define VENC_WORK1	0x9b000
+#define VENC_RC_CODE	0x92000
+#define VENC_RC_DATA	0x9b000
+#define VENC_RC_SIZE	0x8040
+#define VENC_RC_FW	"mediatek/mt6885/venc-h264-rc.bin"
 #define VENC_ARENA_SIZE	0xa0000
 
+static_assert(VENC_RC_CODE + VENC_RC_SIZE <= VENC_RC_DATA);
+static_assert(VENC_RC_DATA + 0x800 <= VENC_ARENA_SIZE);
 static_assert(VENC_INPUT_UV + MT6885_VENC_PIXELS / 2 <= VENC_REC_Y);
 static_assert(sizeof(venc_headers) + SZ_64K <= MT6885_VENC_SIZE);
 
@@ -76,6 +83,7 @@ struct mt6885_venc_hw {
 	struct clk *clk;
 	void __iomem *base;
 	u8 *arena;
+	const u8 *rc_code;
 	dma_addr_t dma;
 	bool failed;
 };
@@ -109,6 +117,42 @@ struct mt6885_venc_hw *mt6885_venc_hw_init(struct platform_device *pdev)
 	return ret ? ERR_PTR(ret) : hw;
 }
 
+/* The first 64 bytes are part of the image that VENC_RCPU fetches. */
+static int venc_load_rc(struct mt6885_venc_hw *hw)
+{
+	static const u8 expected[SHA256_DIGEST_SIZE] = {
+		0x43, 0x66, 0xf2, 0x4e, 0x0f, 0x46, 0x45, 0xb7,
+		0x4a, 0x9e, 0x2b, 0x32, 0xcf, 0x8a, 0x35, 0x14,
+		0xdd, 0x8f, 0x73, 0x2e, 0xc5, 0x59, 0x11, 0x47,
+		0x7e, 0x00, 0xaa, 0x9e, 0xee, 0x62, 0x31, 0xb6,
+	};
+	u8 digest[SHA256_DIGEST_SIZE];
+	const struct firmware *fw;
+	int ret;
+
+	if (hw->rc_code)
+		return 0;
+
+	/* The firmware filesystem may not be mounted when the device probes. */
+	ret = request_firmware_direct(&fw, VENC_RC_FW, hw->dev);
+	if (ret) {
+		dev_err_ratelimited(hw->dev, "cannot load " VENC_RC_FW ": %d\n", ret);
+		return ret;
+	}
+	ret = -EBADMSG;
+	if (fw->size == VENC_RC_SIZE) {
+		sha256(fw->data, fw->size, digest);
+		if (!memcmp(digest, expected, sizeof(digest))) {
+			hw->rc_code = devm_kmemdup(hw->dev, fw->data, fw->size, GFP_KERNEL);
+			ret = hw->rc_code ? 0 : -ENOMEM;
+		}
+	}
+	release_firmware(fw);
+	if (ret == -EBADMSG)
+		dev_err_ratelimited(hw->dev, "unexpected VENC rate-control firmware\n");
+	return ret;
+}
+
 static void venc_write_table(void __iomem *base, const struct venc_reg *table, size_t count)
 {
 	for (size_t i = 0; i < count; i++)
@@ -134,8 +178,8 @@ static int venc_run(struct mt6885_venc_hw *hw)
 	if (readl(base + VENC_STATUS))
 		return -EBUSY;
 	venc_write_table(base, venc_config, ARRAY_SIZE(venc_config));
-	venc_address(hw, 0x08c, VENC_WORK0);
-	venc_address(hw, 0x090, VENC_WORK1);
+	venc_address(hw, 0x08c, VENC_RC_CODE);
+	venc_address(hw, 0x090, VENC_RC_DATA);
 	writel(SZ_64K / 128, base + VENC_BS_LIMIT);
 	venc_address(hw, VENC_BS_BASE, VENC_STREAM);
 	venc_address(hw, 0x06c, VENC_INPUT_Y);
@@ -160,7 +204,8 @@ static int venc_run(struct mt6885_venc_hw *hw)
 	writel(0, base + VENC_ENABLE);
 	readl(base + VENC_ENABLE);
 	if (ret || status != VENC_FRAME || size < 5 || size > SZ_64K) {
-		dev_err(hw->dev, "VENC0 status %#x, bytes %u, poll %d\n", status, size, ret);
+		dev_err(hw->dev, "VENC0 status %#x, bytes %u, poll %d, DMA base %pad\n",
+			status, size, ret, &hw->dma);
 		return ret ?: -EIO;
 	}
 	return size;
@@ -174,7 +219,11 @@ int mt6885_venc_encode(struct mt6885_venc_hw *hw, const u8 *nv12, u8 *out)
 
 	if (hw->failed)
 		return -EIO;
+	ret = venc_load_rc(hw);
+	if (ret)
+		return ret;
 	memset(hw->arena, 0, VENC_ARENA_SIZE);
+	memcpy(hw->arena + VENC_RC_CODE, hw->rc_code, VENC_RC_SIZE);
 	memcpy(hw->arena + VENC_INPUT_Y, nv12, MT6885_VENC_RAW_SIZE);
 	dma_wmb();
 	ret = pm_runtime_resume_and_get(hw->dev);
@@ -205,3 +254,5 @@ power_off:
 	memcpy(out + sizeof(venc_headers), bs, ret);
 	return ret + sizeof(venc_headers);
 }
+
+MODULE_FIRMWARE(VENC_RC_FW);
