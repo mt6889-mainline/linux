@@ -15,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mt6885-voltage.h>
 #include <linux/soc/mediatek/mtk-cpu-dvfs.h>
 
 struct mtk_cpufreq_platform_data {
@@ -51,6 +52,7 @@ struct mtk_cpu_dvfs_info {
 	bool need_voltage_tracking;
 	int vproc_on_boot;
 	int pre_vproc;
+	int offset_uv;
 	/* Avoid race condition for regulators between notify and policy */
 	struct mutex reg_lock;
 	struct notifier_block opp_nb;
@@ -252,6 +254,13 @@ static bool is_ccifreq_ready(struct mtk_cpu_dvfs_info *info)
 	return true;
 }
 
+static int mtk_cpufreq_opp_voltage(struct dev_pm_opp *opp, int offset)
+{
+	int uv = dev_pm_opp_get_voltage(opp);
+
+	return mt6885_trim_voltage(uv, offset, 650000);
+}
+
 static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 				  unsigned int index)
 {
@@ -294,7 +303,7 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 		ret = PTR_ERR(opp);
 		goto out;
 	}
-	vproc = dev_pm_opp_get_voltage(opp);
+	vproc = mtk_cpufreq_opp_voltage(opp, info->offset_uv);
 	dev_pm_opp_put(opp);
 
 	/*
@@ -402,7 +411,7 @@ static int mtk_cpufreq_opp_notifier(struct notifier_block *nb,
 
 		mutex_lock(&info->reg_lock);
 		if (info->current_freq == freq) {
-			volt = dev_pm_opp_get_voltage(opp);
+			volt = mtk_cpufreq_opp_voltage(opp, info->offset_uv);
 			ret = mtk_cpufreq_set_voltage(info, volt);
 			if (ret)
 				dev_err(info->cpu_dev,
@@ -712,6 +721,74 @@ static unsigned int mt6885_cpufreq_get(unsigned int cpu)
 	return khz;
 }
 
+static ssize_t show_voltage_now_uv(struct cpufreq_policy *policy, char *buf)
+{
+	struct mtk_cpu_dvfs_info *info = policy->driver_data;
+	int uv;
+
+	guard(mutex)(&info->reg_lock);
+	uv = regulator_get_voltage(info->proc_reg);
+	if (uv < 0)
+		return uv;
+	return sysfs_emit(buf, "%d\n", uv);
+}
+cpufreq_freq_attr_ro(voltage_now_uv);
+
+static ssize_t show_voltage_offset_uv(struct cpufreq_policy *policy, char *buf)
+{
+	struct mtk_cpu_dvfs_info *info = policy->driver_data;
+
+	guard(mutex)(&info->reg_lock);
+	return sysfs_emit(buf, "%d\n", info->offset_uv);
+}
+
+static ssize_t store_voltage_offset_uv(struct cpufreq_policy *policy,
+				       const char *buf, size_t count)
+{
+	struct mtk_cpu_dvfs_info *info = policy->driver_data;
+	struct dev_pm_opp *opp;
+	unsigned long freq;
+	int ret, offset, uv, prev;
+
+	ret = mt6885_parse_offset(buf, &offset);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&info->reg_lock);
+	if (offset == info->offset_uv)
+		return count;
+
+	/* Refuse a stale OPP after a failed PLL or parent transition. */
+	freq = (unsigned long)mt6885_cpufreq_get(policy->cpu) * HZ_PER_KHZ;
+	if (!is_ccifreq_ready(info) || freq != info->current_freq ||
+	    clk_is_match(clk_get_parent(info->cpu_clk), info->inter_clk))
+		return -EAGAIN;
+
+	opp = dev_pm_opp_find_freq_exact(info->cpu_dev, freq, true);
+	if (IS_ERR(opp))
+		return PTR_ERR(opp);
+	uv = mtk_cpufreq_opp_voltage(opp, offset);
+	dev_pm_opp_put(opp);
+
+	/* Roll back our vote, not the aggregate of the CPU and CCI votes. */
+	prev = info->pre_vproc;
+	ret = mtk_cpufreq_set_voltage(info, uv);
+	if (ret) {
+		if (mtk_cpufreq_set_voltage(info, prev))
+			dev_err(info->cpu_dev, "failed to restore CPU voltage vote\n");
+		return ret;
+	}
+	info->offset_uv = offset;
+	return count;
+}
+cpufreq_freq_attr_rw(voltage_offset_uv);
+
+static struct freq_attr *mt6885_cpufreq_attrs[] = {
+	&voltage_offset_uv,
+	&voltage_now_uv,
+	NULL,
+};
+
 static struct cpufreq_driver mtk_cpufreq_driver = {
 	.flags = CPUFREQ_NEED_INITIAL_FREQ_CHECK |
 		 CPUFREQ_HAVE_GOVERNOR_PER_POLICY |
@@ -759,6 +836,8 @@ static int mtk_cpufreq_probe(struct platform_device *pdev)
 
 	if (data->shared_vtrack)
 		mtk_cpufreq_driver.get = mt6885_cpufreq_get;
+	if (data->shared_vtrack && of_machine_is_compatible("oppo,cph2201"))
+		mtk_cpufreq_driver.attr = mt6885_cpufreq_attrs;
 	ret = cpufreq_register_driver(&mtk_cpufreq_driver);
 	if (ret) {
 		dev_err_probe(&pdev->dev, ret, "failed to register mtk cpufreq driver\n");
