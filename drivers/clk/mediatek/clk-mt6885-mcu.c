@@ -162,6 +162,7 @@ static int mt6885_mcu_probe(struct platform_device *pdev)
 	const struct clk_init_data bl_init = {
 		.name = "armpll_bl_gang",
 		.ops = &mt6885_bl_ops,
+		.flags = CLK_GET_RATE_NOCACHE,
 		.parent_data = &ref,
 		.num_parents = 1,
 	};

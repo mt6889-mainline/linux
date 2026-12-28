@@ -359,6 +359,8 @@ struct clk_hw *mtk_clk_register_pll_ops(struct mtk_clk_pll *pll,
 
 	init.name = data->name;
 	init.flags = (data->flags & PLL_AO) ? CLK_IS_CRITICAL : 0;
+	if (data->flags & PLL_READBACK)
+		init.flags |= CLK_GET_RATE_NOCACHE;
 	if (data->flags & PLL_PARENT_EN)
 		init.flags |= CLK_OPS_PARENT_ENABLE;
 

@@ -113,9 +113,13 @@ static int clk_mt6893_apmixed_probe(struct platform_device *pdev)
 		mt6885 = devm_kmemdup(&pdev->dev, plls, sizeof(plls), GFP_KERNEL);
 		if (!mt6885)
 			return -ENOMEM;
-		for (i = 0; i < ARRAY_SIZE(plls); i++)
-			if (mt6885[i].id <= CLK_APMIXED_CCIPLL)
-				mt6885[i].div_table = mt6885_mcu_divs;
+		/* Verify PCW and post-divider before leaving the 26 MHz bypass. */
+		for (i = 0; i < ARRAY_SIZE(plls); i++) {
+			if (mt6885[i].id > CLK_APMIXED_CCIPLL)
+				continue;
+			mt6885[i].div_table = mt6885_mcu_divs;
+			mt6885[i].flags |= PLL_READBACK;
+		}
 		pll_data = mt6885;
 	}
 
