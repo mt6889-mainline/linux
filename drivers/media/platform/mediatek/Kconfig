@@ -28,8 +28,9 @@ config VIDEO_MEDIATEK_VCU_TEST
 	  After a codec daemon supplies both capability tables, open and
 	  close a single decoder and encoder session and report the results
 	  in the kernel log. When the work buffer driver is enabled, set
-	  the coded dimensions to 320x256 in both directions. This checks
-	  the daemon protocol without submitting frames.
+	  the coded dimensions to 320x256 in both directions. A test service
+	  can also register its own input and output work buffers to check
+	  sequence header parsing and generation without submitting frames.
 
 	  If unsure, say N.
 

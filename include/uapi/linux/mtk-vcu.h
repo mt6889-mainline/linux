@@ -34,6 +34,21 @@ struct mtk_vcu_memory {
 #define MTK_VCU_GET_OBJECT	_IOWR('v', 10, struct mtk_vcu_message)
 #define MTK_VCU_GET_LOG_OBJECT	_IOW('v', 11, __u8[1024])
 
+/* Optional session self-test. Register one existing VCU work buffer per role
+ * before starting the service. The fd is local to the service process.
+ */
+struct mtk_vcu_test_buffer {
+	struct mtk_vcu_memory mem;
+	__s32 fd;
+	__u32 role;
+	__u32 bytesused;
+	__u32 reserved;
+};
+
+#define MTK_VCU_TEST_INPUT	0
+#define MTK_VCU_TEST_OUTPUT	1
+#define MTK_VCU_TEST_BUFFER	_IOW('v', 12, struct mtk_vcu_test_buffer)
+
 /* The daemon maps the same memory twice during shared section relocation. */
 #define MTK_VCU_SHMEM_ALLOC	0x80000000U
 #define MTK_VCU_SHMEM_COMMIT	0x88000000U

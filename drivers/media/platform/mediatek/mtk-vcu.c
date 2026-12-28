@@ -11,6 +11,7 @@
 
 #include <linux/completion.h>
 #include <linux/delay.h>
+#include <linux/file.h>
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
@@ -38,12 +39,15 @@
 #define VCU_ENC_H264		15
 #define VCU_IPI_MAX		50
 #define VCU_DEC_OPEN		0xa000
+#define VCU_DEC_START		0xa001
 #define VCU_DEC_CLOSE		0xa003
 #define VCU_DEC_SET_PARAM	0xa005
 #define VCU_DEC_QUERY		0xa006
 #define VCU_DEC_QUERY_ACK	0xb006
 #define VCU_ENC_OPEN		0xc000
 #define VCU_ENC_SET_PARAM	0xc001
+#define VCU_ENC_ENCODE		0xc002
+#define VCU_ENC_ENCODE_ACK	0xd005
 #define VCU_ENC_CLOSE		0xc003
 #define VCU_ENC_QUERY		0xc004
 #define VCU_ENC_QUERY_ACK	0xd004
@@ -199,6 +203,11 @@ struct vcu_channel {
 	bool dispatched;
 };
 
+struct vcu_test_slot {
+	struct file *owner;
+	struct mtk_vcu_test_buffer buf;
+};
+
 struct vcu_session {
 	struct pid *owner;
 	unsigned int opens;
@@ -209,6 +218,7 @@ struct vcu_session {
 	bool stopped;
 	u64 generation;
 	struct vcu_channel channels[2];
+	struct vcu_test_slot tests[2];
 };
 
 /* All descriptors and mappings of the daemon belong to one session. */
@@ -285,7 +295,7 @@ static int vcu_call(struct mtk_vcu_ctx *ctx, u32 cmd, const void *data, size_t s
 	struct vcu_transaction txn = {
 		.request.id = ctx->encoder ? VCU_ENC_H264 : VCU_DEC_H264,
 		.request.len = size,
-		.expected = cmd + VCU_ACK_OFFSET,
+		.expected = cmd == VCU_ENC_ENCODE ? VCU_ENC_ENCODE_ACK : cmd + VCU_ACK_OFFSET,
 	};
 
 	if (size > sizeof(txn.request.data))
@@ -565,6 +575,167 @@ int mtk_vcu_h264_configure(struct mtk_vcu_ctx *ctx, u32 width, u32 height)
 }
 EXPORT_SYMBOL_GPL(mtk_vcu_h264_configure);
 
+#if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA)
+/* Firmware layout, including the 64-entry rings in the CPH2201 service. */
+struct vcu_dec_probe {
+	u8 rings[6704];
+	u32 dpb_size, changes;
+	u64 bs_dma, bs_fd;
+	u64 fb_dma[8], fb_fd[8];
+	u64 bs_token, fb_token;
+	u32 planes, index, wait_key_frame, error_map;
+	u64 timestamp;
+	u32 queued, padding;
+	u32 width, height, coded_width, coded_height, sizes[8];
+	u32 depth, layout, fourcc;
+};
+
+struct vcu_enc_probe {
+	u8 config[256];
+	u64 bs_tokens[64], fb_tokens[64];
+	u32 sizes[64], keyframes[64];
+	u32 read_idx, write_idx, count, reserved;
+	u64 bs_dma, bs_fd;
+	u64 fb_dma[8], fb_fd[8];
+	u64 bs_token, fb_token;
+};
+
+struct vcu_dec_start {
+	u32 cmd, address, used, length, flags, reserved;
+};
+
+struct vcu_enc_start {
+	u32 cmd, address, input[3], size[3], bs_addr, bs_size, offset[3];
+	s16 input_fd[3], bs_fd;
+	u8 planes, mode;
+	u16 pad;
+	u32 meta_size;
+	s16 meta_fd;
+	u16 reserved;
+	u32 qpmap;
+};
+
+static_assert(offsetof(struct vcu_dec_probe, width) == 6904);
+static_assert(offsetof(struct vcu_enc_probe, bs_token) == 1952);
+static_assert(sizeof(struct vcu_dec_start) == 24);
+static_assert(sizeof(struct vcu_enc_start) == 76);
+static_assert(sizeof(struct mtk_vcu_test_buffer) == 48);
+
+static int vcu_register_test_buffer(struct file *file, void __user *ptr)
+{
+	struct mtk_vcu_test_buffer buf;
+	struct vcu_test_slot *slot;
+	int ret;
+
+	if (copy_from_user(&buf, ptr, sizeof(buf)))
+		return -EFAULT;
+	if (buf.role >= ARRAY_SIZE(vcu.tests) || buf.reserved || buf.mem.len != SZ_64K ||
+	    buf.fd < 0 || buf.fd > S16_MAX || buf.bytesused > buf.mem.len ||
+	    (buf.role == MTK_VCU_TEST_INPUT) != !!buf.bytesused)
+		return -EINVAL;
+	CLASS(fd, f)(buf.fd);
+	if (fd_empty(f) || fd_file(f) != file)
+		return -EBADF;
+
+	guard(mutex)(&vcu_lock);
+	slot = &vcu.tests[buf.role];
+	if (vcu.running || slot->owner)
+		return -EBUSY;
+	ret = mtk_vcu_dma_check(file, &buf.mem, NULL, 0);
+	if (ret)
+		return ret;
+	slot->owner = file;
+	slot->buf = buf;
+	return 0;
+}
+
+/* The protocol test consumes one input access unit or generates SPS/PPS.
+ * The daemon performs both operations before any frame is submitted to GCE.
+ */
+int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
+{
+	struct vcu_test_slot *slot = &vcu.tests[ctx->encoder];
+	struct vcu_dec_start dec = { .cmd = VCU_DEC_START, .address = ctx->address };
+	struct vcu_enc_start enc = { .cmd = VCU_ENC_ENCODE, .address = ctx->address, .mode = 2 };
+	struct vcu_channel *chan = &vcu.channels[ctx->encoder];
+	struct mtk_vcu_test_buffer buf;
+	u64 token;
+	int ret;
+
+	{
+		guard(mutex)(&vcu_lock);
+		if (chan->ctx != ctx || !ctx->configured)
+			return -ESHUTDOWN;
+		if (!slot->owner)
+			return -ENODATA;
+		buf = slot->buf;
+		ret = mtk_vcu_dma_check(slot->owner, &buf.mem, NULL, 0);
+		if (ret)
+			return ret;
+		token = ++vcu_serial;
+		if (ctx->encoder) {
+			struct vcu_enc_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
+
+			vsi->bs_token = token;
+			vsi->fb_token = 0;
+			enc.bs_addr = buf.mem.iova;
+			enc.bs_size = buf.mem.len;
+			enc.bs_fd = buf.fd;
+		} else {
+			struct vcu_dec_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
+
+			vsi->bs_dma = SZ_4G | buf.mem.iova;
+			vsi->bs_fd = buf.fd;
+			vsi->bs_token = token;
+			vsi->fb_token = 0;
+			dec.used = buf.bytesused;
+			dec.length = buf.mem.len;
+		}
+	}
+	if (ctx->encoder)
+		ret = vcu_call(ctx, enc.cmd, &enc, sizeof(enc));
+	else
+		ret = vcu_call(ctx, dec.cmd, &dec, sizeof(dec));
+	if (ret)
+		return ret;
+
+	guard(mutex)(&vcu_lock);
+	if (chan->ctx != ctx || !slot->owner || slot->buf.mem.tag != buf.mem.tag)
+		return -ESHUTDOWN;
+	if (ctx->encoder) {
+		const struct vcu_enc_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
+		u32 size = READ_ONCE(vsi->sizes[0]);
+		u8 data[256];
+		unsigned int i;
+
+		if (READ_ONCE(vsi->count) != 1 || READ_ONCE(vsi->bs_tokens[0]) != token ||
+		    size < 10 || size > sizeof(data))
+			return -EPROTO;
+		ret = mtk_vcu_dma_check(slot->owner, &buf.mem, data, size);
+		if (ret)
+			return ret;
+		if (memcmp(data, "\0\0\0\1", 4) || (data[4] & 0x1f) != 7)
+			return -EPROTO;
+		for (i = 5; i + 4 < size; i++)
+			if (!memcmp(&data[i], "\0\0\0\1", 4) && (data[i + 4] & 0x1f) == 8)
+				break;
+		if (i + 4 >= size)
+			return -EPROTO;
+		pr_info("H264 encoder SPS and PPS: %u bytes\n", size);
+	} else {
+		const struct vcu_dec_probe *vsi = vcu.shmem + (ctx->address - vcu.base);
+		u32 changes = READ_ONCE(vsi->changes);
+
+		if (!(changes & BIT(0)) || (changes & (BIT(2) | BIT(3))) ||
+		    READ_ONCE(vsi->width) != 320 || READ_ONCE(vsi->height) != 256 ||
+		    READ_ONCE(vsi->depth) != 8)
+			return -EPROTO;
+		pr_info("H264 decoder parsed 320x256 8-bit sequence header\n");
+	}
+	return 0;
+}
+#endif
+
 static int vcu_session_ack(const struct mtk_vcu_message *msg)
 {
 	bool encoder = msg->id == VCU_ENC_H264;
@@ -583,6 +754,10 @@ static int vcu_session_ack(const struct mtk_vcu_message *msg)
 				    ack.cmd, chan->active->expected);
 		return -EPROTO;
 	}
+	if (ack.cmd == VCU_ENC_ENCODE_ACK && msg->len != 32) {
+		vcu_finish(chan, -EPROTO);
+		return -EPROTO;
+	}
 	if (ack.status) {
 		pr_warn_ratelimited("command %#x status %d\n", ack.cmd, ack.status);
 		vcu_finish(chan, -EIO);
@@ -594,7 +769,8 @@ static int vcu_session_ack(const struct mtk_vcu_message *msg)
 
 		if (msg->len < offsetofend(struct vcu_session_ack, address))
 			ret = -EPROTO;
-		else if (!vcu_valid_address(ack.address, size))
+		else if (!IS_ALIGNED(ack.address, sizeof(u64)) ||
+			 !vcu_valid_address(ack.address, size))
 			ret = -ERANGE;
 		else
 			chan->ctx->address = ack.address;
@@ -666,6 +842,10 @@ static long vcu_handle_ioctl(struct file *file, unsigned int cmd, unsigned long 
 	if (task_tgid(current) != vcu.owner)
 		return -EPERM;
 	switch (cmd) {
+#if IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA)
+	case MTK_VCU_TEST_BUFFER:
+		return vcu_register_test_buffer(file, ptr);
+#endif
 	case MTK_VCU_PA_ALLOC:
 	case MTK_VCU_PA_FREE:
 	case MTK_VCU_GCE_FLUSH:
@@ -810,7 +990,12 @@ static int vcu_open(struct inode *inode, struct file *file)
 
 static int vcu_release(struct inode *inode, struct file *file)
 {
+	unsigned int i;
+
 	guard(mutex)(&vcu_lock);
+	for (i = 0; i < ARRAY_SIZE(vcu.tests); i++)
+		if (vcu.tests[i].owner == file)
+			vcu.tests[i].owner = NULL;
 	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE))
 		mtk_vcu_gce_release(file);
 	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_DMA))

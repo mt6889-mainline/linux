@@ -23,8 +23,12 @@ static void vcu_test_session(bool encoder)
 		ret = mtk_vcu_h264_configure(ctx, 320, 256);
 		if (ret)
 			pr_err("H264 %s configure failed: %pe\n", name, ERR_PTR(ret));
-		else
+		else {
 			pr_info("H264 %s configured for 320x256\n", name);
+			ret = mtk_vcu_test_header(ctx);
+			if (ret && ret != -ENODATA)
+				pr_err("H264 %s header failed: %pe\n", name, ERR_PTR(ret));
+		}
 	}
 	ret = mtk_vcu_h264_close(ctx);
 	if (ret)

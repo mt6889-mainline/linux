@@ -161,6 +161,26 @@ static struct vcu_buffer *vcu_find_buffer(struct file *file, u64 offset, size_t 
 	return NULL;
 }
 
+/* Never retain a CPU pointer across a daemon transaction. */
+int mtk_vcu_dma_check(struct file *file, const struct mtk_vcu_memory *mem,
+		      void *prefix, size_t len)
+{
+	struct vcu_buffer *buf;
+
+	if (mem->iova > U32_MAX || len > mem->len)
+		return -EINVAL;
+	guard(mutex)(&pool_lock);
+	buf = vcu_find_buffer(file, mem->iova, mem->len);
+	if (!buf || buf->tag != mem->tag || buf->len != mem->len ||
+	    lower_32_bits(buf->dma) != mem->iova)
+		return -ENOENT;
+	if (len) {
+		dma_rmb();
+		memcpy(prefix, buf->cpu, len);
+	}
+	return 0;
+}
+
 static int vcu_sync_buffer(struct file *file, unsigned int cmd, struct mtk_vcu_memory *mem)
 {
 	guard(mutex)(&pool_lock);
