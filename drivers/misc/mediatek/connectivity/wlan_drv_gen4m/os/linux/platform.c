@@ -157,84 +157,57 @@ static int wlan_netdev_notifier_call(struct notifier_block *nb,
  *                              F U N C T I O N S
  *******************************************************************************
  */
-#if 1
+/* Address notifications cover all network namespaces. Only Gen4m devices
+ * have a NETDEV_PRIVATE_GLUE_INFO in netdev_priv(), regardless of name.
+ */
+static bool wlan_owns_netdev(const struct net_device *dev)
+{
+	if (!dev)
+		return false;
+	if (dev->netdev_ops == wlanGetNdevOps())
+		return true;
+#if CFG_ENABLE_WIFI_DIRECT && CFG_ENABLE_WIFI_DIRECT_CFG_80211
+	if (dev->netdev_ops == &p2p_netdev_ops)
+		return true;
+#endif
+	return false;
+}
+
 static int netdev_event(struct notifier_block *nb,
 			unsigned long notification, void *ptr)
 {
 	struct in_ifaddr *ifa = (struct in_ifaddr *)ptr;
 	struct net_device *prDev = ifa->ifa_dev->dev;
-	struct GLUE_INFO *prGlueInfo = NULL;
+	struct NETDEV_PRIVATE_GLUE_INFO *priv;
+	struct GLUE_INFO *prGlueInfo;
 
-	if (prDev == NULL) {
-		/* DBGLOG(REQ, INFO, ("netdev_event: device is empty.\n")); */
+	if (!wlan_owns_netdev(prDev))
 		return NOTIFY_DONE;
-	}
 
-	if ((strncmp(prDev->name, "p2p", 3) != 0)
-	    && (strncmp(prDev->name, "wlan", 4) != 0)) {
-		/* DBGLOG(REQ, INFO, ("netdev_event: xxx\n")); */
+	priv = netdev_priv(prDev);
+	prGlueInfo = priv->prGlueInfo;
+	if (!prGlueInfo || !prGlueInfo->fgIsInSuspendMode)
 		return NOTIFY_DONE;
-	}
-#if 0				/* CFG_SUPPORT_PASSPOINT */
-	{
-		/* printk(KERN_INFO
-		 *        "[netdev_event] IPV4_DAD is unlock now!!\n");
-		 */
-		prGlueInfo->fgIsDad = FALSE;
-	}
-#endif /* CFG_SUPPORT_PASSPOINT */
-
-	prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prDev));
-	if (prGlueInfo == NULL) {
-		DBGLOG(REQ, INFO, "netdev_event: prGlueInfo is empty.\n");
-		return NOTIFY_DONE;
-	}
-
-	if (prGlueInfo->fgIsInSuspendMode == FALSE) {
-		/* DBGLOG(REQ, INFO,
-		 *  ("netdev_event: MEDIA_STATE_DISCONNECTED. (%d)\n",
-		 * prGlueInfo->eParamMediaStateIndicated));
-		 */
-		return NOTIFY_DONE;
-	}
 
 	kalSetNetAddressFromInterface(prGlueInfo, prDev, TRUE);
 
 	return NOTIFY_DONE;
-
 }
-#endif
+
 #if 0				/* CFG_SUPPORT_PASSPOINT */
 static int net6dev_event(struct notifier_block *nb,
 			 unsigned long notification, void *ptr)
 {
 	struct inet6_ifaddr *ifa = (struct inet6_ifaddr *)ptr;
 	struct net_device *prDev = ifa->idev->dev;
-	struct GLUE_INFO *prGlueInfo = NULL;
+	struct NETDEV_PRIVATE_GLUE_INFO *priv;
+	struct GLUE_INFO *prGlueInfo;
 
-	if (prDev == NULL) {
-		DBGLOG(REQ, INFO, "net6dev_event: device is empty.\n");
+	if (!wlan_owns_netdev(prDev))
 		return NOTIFY_DONE;
-	}
 
-	if ((strncmp(prDev->name, "p2p", 3) != 0)
-	    && (strncmp(prDev->name, "wlan", 4) != 0)) {
-		DBGLOG(REQ, INFO, "net6dev_event: xxx\n");
-		return NOTIFY_DONE;
-	}
-
-	if (strncmp(prDev->name, "p2p", 3) == 0) {
-		/* because we store the address of prGlueInfo in p2p's private
-		 * date of net device
-		 */
-		/* *((P_GLUE_INFO_T *) netdev_priv(
-		 *        prGlueInfo->prP2PInfo[0]->prDevHandler)) = prGlueInfo;
-		 */
-		prGlueInfo = *((struct GLUE_INFO **) netdev_priv(prDev));
-	} else {		/* wlan0 */
-		prGlueInfo = (struct GLUE_INFO *) netdev_priv(prDev);
-	}
-
+	priv = netdev_priv(prDev);
+	prGlueInfo = priv->prGlueInfo;
 	if (prGlueInfo == NULL) {
 		DBGLOG(REQ, INFO, "netdev_event: prGlueInfo is empty.\n");
 		return NOTIFY_DONE;
@@ -484,14 +457,8 @@ static int wlan_netdev_notifier_call(struct notifier_block *nb,
 	struct net_device *dev = ndev;
 #endif
 
-	if (!dev)
+	if (!wlan_owns_netdev(dev))
 		return NOTIFY_DONE;
-
-	if ((strncmp(dev->name, "wlan", 4) != 0) &&
-			(strncmp(dev->name, "p2p", 3) != 0) &&
-			(strncmp(dev->name, "ap", 2) != 0)) {
-		return NOTIFY_DONE;
-	}
 
 	DBGLOG(REQ, TRACE, "%s's new state: %lu %s.\n",
 			dev->name, state, apucDebugNetdevState[state]);

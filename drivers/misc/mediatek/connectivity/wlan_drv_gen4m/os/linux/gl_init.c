@@ -2449,12 +2449,10 @@ static const struct net_device_ops wlan_netdev_ops = {
 	.ndo_set_mac_address = wlanSetMacAddress,
 };
 
-#if CFG_ENABLE_UNIFY_WIPHY
 const struct net_device_ops *wlanGetNdevOps(void)
 {
 	return &wlan_netdev_ops;
 }
-#endif
 void wlanNvramSetState(enum ENUM_NVRAM_STATE state)
 {
 	g_NvramFsm = state;

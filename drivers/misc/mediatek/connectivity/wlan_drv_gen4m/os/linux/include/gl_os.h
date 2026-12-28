@@ -1516,9 +1516,7 @@ int set_p2p_mode_handler(struct net_device *netdev,
 int set_nan_handler(struct net_device *netdev, uint32_t ucEnable);
 #endif
 
-#if CFG_ENABLE_UNIFY_WIPHY
 const struct net_device_ops *wlanGetNdevOps(void);
-#endif
 
 #if CFG_MTK_ANDROID_WMT
 extern void connectivity_export_show_stack(struct task_struct *tsk,
