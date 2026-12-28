@@ -427,7 +427,14 @@
 			      <0 0x10238000 0 0x2000>;
 			reg-names = "dvfsrc", "ddrphy-nao", "ddrphy-ao";
 			mediatek,spm = <&spm_syscon>;
-			clocks = <&topckgen CLK_TOP_DVFSRC_SEL>;
+			clocks = <&topckgen CLK_TOP_DVFSRC_SEL>,
+				 <&topckgen CLK_TOP_DISP_SEL>, <&topckgen CLK_TOP_MDP_SEL>,
+				 <&topckgen CLK_TOP_CAM_SEL>, <&topckgen CLK_TOP_IMG1_SEL>,
+				 <&topckgen CLK_TOP_IMG2_SEL>, <&topckgen CLK_TOP_VENC_SEL>,
+				 <&topckgen CLK_TOP_VDEC_SEL>, <&topckgen CLK_TOP_DPE_SEL>,
+				 <&topckgen CLK_TOP_IPE_SEL>, <&topckgen CLK_TOP_CCU_SEL>;
+			clock-names = "dvfsrc", "disp", "mdp", "cam", "img1", "img2",
+				      "venc", "vdec", "dpe", "ipe", "ccu";
 
 			emi: interconnect {
 				compatible = "mediatek,mt6885-emi";
