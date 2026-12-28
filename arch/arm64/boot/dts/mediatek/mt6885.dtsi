@@ -432,9 +432,12 @@
 				 <&topckgen CLK_TOP_CAM_SEL>, <&topckgen CLK_TOP_IMG1_SEL>,
 				 <&topckgen CLK_TOP_IMG2_SEL>, <&topckgen CLK_TOP_VENC_SEL>,
 				 <&topckgen CLK_TOP_VDEC_SEL>, <&topckgen CLK_TOP_DPE_SEL>,
-				 <&topckgen CLK_TOP_IPE_SEL>, <&topckgen CLK_TOP_CCU_SEL>;
+				 <&topckgen CLK_TOP_IPE_SEL>, <&topckgen CLK_TOP_CCU_SEL>,
+				 <&topckgen CLK_TOP_UNIVPLL_D6>, <&topckgen CLK_TOP_UNIVPLL_D5>,
+				 <&topckgen CLK_TOP_MMPLL_D6>, <&topckgen CLK_TOP_MMPLL_D7>;
 			clock-names = "dvfsrc", "disp", "mdp", "cam", "img1", "img2",
-				      "venc", "vdec", "dpe", "ipe", "ccu";
+				      "venc", "vdec", "dpe", "ipe", "ccu", "univpll-d6",
+				      "univpll-d5", "mmpll-d6", "mmpll-d7";
 
 			emi: interconnect {
 				compatible = "mediatek,mt6885-emi";

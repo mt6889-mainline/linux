@@ -16,6 +16,7 @@
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/reboot.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
 #include <linux/soc/mediatek/mtk_sip_svc.h>
@@ -61,22 +62,26 @@ static const u32 mt6885_rates[] = { 3733, 3068, 2366, 1866, 1534, 1200, 800 };
 /* MT6885 multimedia limits in whole MHz, in ascending VCORE gear order. */
 static const struct {
 	const char *name;
+	const char *parent;
 	u16 max_mhz[VCORE_MAX_GEAR];
 } mt6885_mm_clks[] = {
-	{ "disp", { 249, 312, 416 } },
-	{ "mdp",  { 273, 312, 416 } },
-	{ "cam",  { 312, 392, 499 } },
-	{ "img1", { 273, 343, 416 } },
-	{ "img2", { 273, 343, 416 } },
-	{ "venc", { 273, 312, 416 } },
-	{ "vdec", { 249, 312, 416 } },
-	{ "dpe",  { 312, 364, 458 } },
-	{ "ipe",  { 273, 312, 416 } },
-	{ "ccu",  { 312, 364, 392 } },
+	{ "disp", "univpll-d6", { 249, 312, 416 } },
+	{ "mdp", "univpll-d6", { 273, 312, 416 } },
+	{ "cam", "univpll-d5", { 312, 392, 499 } },
+	{ "img1", "univpll-d6", { 273, 343, 416 } },
+	{ "img2", "univpll-d6", { 273, 343, 416 } },
+	{ "venc", "univpll-d6", { 273, 312, 416 } },
+	{ "vdec", "univpll-d6", { 249, 312, 416 } },
+	{ "dpe", "mmpll-d6", { 312, 364, 458 } },
+	{ "ipe", "univpll-d6", { 273, 312, 416 } },
+	{ "ccu", "mmpll-d7", { 312, 364, 392 } },
 };
 
 struct mt6885_mm_vote {
 	struct notifier_block nb;
+	struct clk *clk;
+	struct clk *balanced;
+	struct clk *saved;
 	struct mtk_dvfsrc *dvfs;
 	u32 index;
 	u32 gear;
@@ -90,6 +95,9 @@ struct mt6885_dram {
 	struct regulator *vcore;
 	/* Serializes SW_REQ3 across devfreq, rate notifiers and manual votes. */
 	struct mutex lock;
+	/* Never take the common clock prepare lock while holding lock. */
+	struct mutex policy_lock;
+	struct notifier_block reboot;
 	struct mt6885_mm_vote mm[ARRAY_SIZE(mt6885_mm_clks)];
 	u32 vcore_uv[VCORE_MAX_GEAR + 1];
 	u32 floor;
@@ -345,6 +353,123 @@ static int mt6885_mm_notify(struct notifier_block *nb, unsigned long event, void
 	return notifier_from_errno(ret);
 }
 
+/*
+ * LK leaves every multimedia mux at the highest step, even when gated.
+ * Switch to the next complete board step before relaxing the SPM vote.
+ * A concurrent client can still raise the floor through its rate notifier.
+ */
+static int mt6885_balance_mux(struct mt6885_mm_vote *vote)
+{
+	struct clk *parent = clk_get_parent(vote->clk);
+	unsigned long rate = clk_get_rate(vote->balanced);
+	int ret;
+
+	if (!parent || !rate || mt6885_mm_gear(vote->index, rate) != 2)
+		return -EINVAL;
+	if (clk_get_rate(vote->clk) <= rate)
+		return 0;
+	ret = clk_set_parent(vote->clk, vote->balanced);
+	if (ret)
+		return ret;
+	vote->saved = parent;
+	return clk_get_rate(vote->clk) == rate ? 0 : -EIO;
+}
+
+static int mt6885_balance_clks(struct mt6885_dram *dram)
+{
+	int i, ret;
+
+	lockdep_assert_held(&dram->policy_lock);
+	for (i = 0; i < ARRAY_SIZE(dram->mm); i++) {
+		struct mt6885_mm_vote *vote = &dram->mm[i];
+
+		/* Protect the saved parent against a concurrent reparent. */
+		ret = clk_rate_exclusive_get(vote->clk);
+		if (ret)
+			return ret;
+		ret = mt6885_balance_mux(vote);
+		clk_rate_exclusive_put(vote->clk);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+static int mt6885_restore_clks(struct mt6885_dram *dram)
+{
+	int i, ret, err = 0;
+
+	lockdep_assert_held(&dram->policy_lock);
+	for (i = ARRAY_SIZE(dram->mm) - 1; i >= 0; i--) {
+		struct mt6885_mm_vote *vote = &dram->mm[i];
+
+		if (!vote->saved)
+			continue;
+		ret = clk_rate_exclusive_get(vote->clk);
+		if (!ret) {
+			/* Keep independent parent changes made by consumers. */
+			if (clk_is_match(clk_get_parent(vote->clk), vote->balanced))
+				ret = clk_set_parent(vote->clk, vote->saved);
+			clk_rate_exclusive_put(vote->clk);
+		}
+		if (ret)
+			err = ret;
+		else
+			vote->saved = NULL;
+	}
+	return err;
+}
+
+static int mt6885_set_floor(struct mtk_dvfsrc *dvfs, u32 floor)
+{
+	struct mt6885_dram *dram = dvfs->dram;
+	bool ready;
+	int ret;
+
+	guard(mutex)(&dram->policy_lock);
+	if (floor < VCORE_MAX_GEAR) {
+		scoped_guard(mutex, &dram->lock) {
+			if (dram->fault)
+				return -EIO;
+			if (dram->floor == floor)
+				return 0;
+		}
+		ret = mt6885_balance_clks(dram);
+		if (ret) {
+			mt6885_restore_clks(dram);
+			return ret;
+		}
+	}
+
+	scoped_guard(mutex, &dram->lock) {
+		/* A devfreq request can fail while we are switching muxes. */
+		dram->floor = dram->fault ? VCORE_MAX_GEAR : floor;
+		ret = mt6885_revote(dvfs);
+		if (!ret && dram->floor != floor)
+			ret = -EIO;
+		if (!ret && floor < VCORE_MAX_GEAR)
+			return 0;
+		/* Including after a failed downshift, confirm the rail first. */
+		if (read_poll_timeout(mt6885_vcore_ready, ready, ready, 10,
+				      TRANSITION_TIMEOUT_US, false, dvfs, VCORE_MAX_GEAR))
+			return -EIO;
+	}
+	return mt6885_restore_clks(dram) ?: ret;
+}
+
+static int mt6885_reboot(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct mt6885_dram *dram = container_of(nb, struct mt6885_dram, reboot);
+
+	mt6885_set_floor(dram->mm[0].dvfs, VCORE_MAX_GEAR);
+	return NOTIFY_DONE;
+}
+
+static void mt6885_exit_mm(void *data)
+{
+	mt6885_set_floor(data, VCORE_MAX_GEAR);
+}
+
 static ssize_t vcore_min_gear_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct mtk_dvfsrc *dvfs = dev_get_drvdata(dev);
@@ -357,7 +482,6 @@ static ssize_t vcore_min_gear_store(struct device *dev, struct device_attribute 
 				    const char *buf, size_t count)
 {
 	struct mtk_dvfsrc *dvfs = dev_get_drvdata(dev);
-	struct mt6885_dram *dram = dvfs->dram;
 	u32 floor;
 	int ret;
 
@@ -367,11 +491,7 @@ static ssize_t vcore_min_gear_store(struct device *dev, struct device_attribute 
 	/* Keep at least the second-highest gear until all clients vote. */
 	if (floor < 2 || floor > VCORE_MAX_GEAR)
 		return -ERANGE;
-	guard(mutex)(&dram->lock);
-	if (dram->fault && floor != VCORE_MAX_GEAR)
-		return -EIO;
-	dram->floor = floor;
-	ret = mt6885_revote(dvfs);
+	ret = mt6885_set_floor(dvfs, floor);
 	if (ret)
 		return ret;
 	return count;
@@ -413,6 +533,10 @@ static int mt6885_track_mm(struct mtk_dvfsrc *dvfs)
 
 		if (IS_ERR(clk))
 			return PTR_ERR(clk);
+		vote->clk = clk;
+		vote->balanced = devm_clk_get(dvfs->dev, mt6885_mm_clks[i].parent);
+		if (IS_ERR(vote->balanced))
+			return PTR_ERR(vote->balanced);
 		vote->dvfs = dvfs;
 		vote->index = i;
 		vote->nb.notifier_call = mt6885_mm_notify;
@@ -509,6 +633,7 @@ int mt6885_dvfsrc_start(struct platform_device *pdev)
 		return -ENOMEM;
 	dvfs->dram = dram;
 	mutex_init(&dram->lock);
+	mutex_init(&dram->policy_lock);
 	dram->floor = VCORE_MAX_GEAR;
 	dram->vcore = devm_regulator_get(dev, "vcore");
 	if (IS_ERR(dram->vcore))
@@ -574,7 +699,12 @@ int mt6885_dvfsrc_start(struct platform_device *pdev)
 		mt6885_restore_boot_rate(dvfs);
 		return PTR_ERR(df);
 	}
+	dram->reboot.notifier_call = mt6885_reboot;
 	ret = mt6885_track_mm(dvfs);
+	if (!ret)
+		ret = devm_add_action_or_reset(dev, mt6885_exit_mm, dvfs);
+	if (!ret)
+		ret = devm_register_reboot_notifier(dev, &dram->reboot);
 	if (!ret)
 		ret = devm_device_add_group(dev, &mt6885_vcore_group);
 	if (ret)
