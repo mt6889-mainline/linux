@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Monolithic Power Systems MP2650 charger monitoring. */
 #include <linux/bitfield.h>
+#include <linux/devm-helpers.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/power_supply.h>
@@ -11,10 +12,79 @@
 #define MP2650_TERMINATION	0x03
 #define MP2650_ITERM		GENMASK(3, 0)
 #define MP2650_STATUS		0x13
+#define MP2650_ACOK		BIT(1)
 #define MP2650_CHG_STAT		GENMASK(3, 2)
+#define MP2650_FAULT		0x14
+#define MP2650_NTC		GENMASK(2, 0)
+#define MP2650_BAT_OVP		BIT(3)
+#define MP2650_CHG_FAULT	GENMASK(5, 4)
+#define MP2650_OTG_FAULT	BIT(6)
+#define MP2650_WATCHDOG		BIT(7)
+#define MP2650_VBUS		0x1c
+#define MP2650_IBUS		0x1e
+#define MP2650_ADC_VALUE	GENMASK(15, 6)
+
+struct mp2650 {
+	struct i2c_client *client;
+	struct power_supply *psy;
+	struct delayed_work poll;
+	int status;
+	int health;
+};
+
+static int mp2650_health(int fault)
+{
+	static const int ntc[] = {
+		POWER_SUPPLY_HEALTH_GOOD, POWER_SUPPLY_HEALTH_COLD,
+		POWER_SUPPLY_HEALTH_COOL, POWER_SUPPLY_HEALTH_WARM,
+		POWER_SUPPLY_HEALTH_OVERHEAT,
+	};
+	u32 temp;
+
+	if (fault < 0)
+		return fault;
+	if (fault & MP2650_BAT_OVP)
+		return POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+	switch (FIELD_GET(MP2650_CHG_FAULT, fault)) {
+	case 1:
+		return POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+	case 2:
+		return POWER_SUPPLY_HEALTH_OVERHEAT;
+	case 3:
+		return POWER_SUPPLY_HEALTH_SAFETY_TIMER_EXPIRE;
+	}
+	if (fault & MP2650_WATCHDOG)
+		return POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
+	if (fault & MP2650_OTG_FAULT)
+		return POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+	temp = FIELD_GET(MP2650_NTC, fault);
+	return temp < ARRAY_SIZE(ntc) ? ntc[temp] : POWER_SUPPLY_HEALTH_UNKNOWN;
+}
+
+static void mp2650_poll(struct work_struct *work)
+{
+	struct mp2650 *chip = container_of(to_delayed_work(work), struct mp2650, poll);
+	int status, health;
+
+	status = i2c_smbus_read_byte_data(chip->client, MP2650_STATUS);
+	health = mp2650_health(i2c_smbus_read_byte_data(chip->client, MP2650_FAULT));
+	if (status >= 0 && health >= 0) {
+		status &= MP2650_ACOK | MP2650_CHG_STAT;
+		if (chip->status != status || chip->health != health) {
+			chip->status = status;
+			chip->health = health;
+			power_supply_changed(chip->psy);
+		}
+	}
+	queue_delayed_work(system_freezable_wq, &chip->poll, round_jiffies_relative(5 * HZ));
+}
 
 static const enum power_supply_property mp2650_properties[] = {
 	POWER_SUPPLY_PROP_STATUS,
+	POWER_SUPPLY_PROP_ONLINE,
+	POWER_SUPPLY_PROP_HEALTH,
+	POWER_SUPPLY_PROP_VOLTAGE_NOW,
+	POWER_SUPPLY_PROP_CURRENT_NOW,
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
 	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
@@ -30,15 +100,45 @@ static int mp2650_get_property(struct power_supply *psy,
 		POWER_SUPPLY_STATUS_CHARGING, /* fast charge */
 		POWER_SUPPLY_STATUS_FULL,
 	};
-	struct i2c_client *client = power_supply_get_drvdata(psy);
+	struct mp2650 *chip = power_supply_get_drvdata(psy);
+	struct i2c_client *client = chip->client;
 	int ret;
 
 	switch (prop) {
+	case POWER_SUPPLY_PROP_HEALTH:
+		ret = mp2650_health(i2c_smbus_read_byte_data(client, MP2650_FAULT));
+		if (ret < 0)
+			return ret;
+		val->intval = ret;
+		break;
+	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
+	case POWER_SUPPLY_PROP_CURRENT_NOW:
+		/* ACOK enables input measurements independently of battery-only mode. */
+		if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_READ_WORD_DATA))
+			return -ENODATA;
+		ret = i2c_smbus_read_byte_data(client, MP2650_STATUS);
+		if (ret < 0)
+			return ret;
+		if (!(ret & MP2650_ACOK))
+			return -ENODATA;
+		ret = i2c_smbus_read_word_data(client, prop == POWER_SUPPLY_PROP_VOLTAGE_NOW ?
+					       MP2650_VBUS : MP2650_IBUS);
+		if (ret < 0)
+			return ret;
+		if (prop == POWER_SUPPLY_PROP_VOLTAGE_NOW && !FIELD_GET(MP2650_ADC_VALUE, ret))
+			return -ENODATA;
+		val->intval = FIELD_GET(MP2650_ADC_VALUE, ret) *
+			      (prop == POWER_SUPPLY_PROP_VOLTAGE_NOW ? 25000 : 6250);
+		break;
+	case POWER_SUPPLY_PROP_ONLINE:
 	case POWER_SUPPLY_PROP_STATUS:
 		ret = i2c_smbus_read_byte_data(client, MP2650_STATUS);
 		if (ret < 0)
 			return ret;
-		val->intval = status[FIELD_GET(MP2650_CHG_STAT, ret)];
+		if (prop == POWER_SUPPLY_PROP_ONLINE)
+			val->intval = !!(ret & MP2650_ACOK);
+		else
+			val->intval = status[FIELD_GET(MP2650_CHG_STAT, ret)];
 		break;
 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
 		ret = i2c_smbus_read_byte_data(client, MP2650_INPUT_LIMIT);
@@ -75,9 +175,9 @@ static const struct power_supply_desc mp2650_desc = {
 
 static int mp2650_probe(struct i2c_client *client)
 {
-	struct power_supply_config cfg = { .drv_data = client };
+	struct power_supply_config cfg = {};
 	struct device *dev = &client->dev;
-	struct power_supply *psy;
+	struct mp2650 *chip;
 	int ret;
 
 	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_READ_BYTE_DATA))
@@ -88,8 +188,22 @@ static int mp2650_probe(struct i2c_client *client)
 	if (ret < 0)
 		return dev_err_probe(dev, ret, "cannot read charger status\n");
 
-	psy = devm_power_supply_register(dev, &mp2650_desc, &cfg);
-	return PTR_ERR_OR_ZERO(psy);
+	chip = devm_kzalloc_obj(dev, *chip);
+	if (!chip)
+		return -ENOMEM;
+	chip->client = client;
+	chip->status = ret & (MP2650_ACOK | MP2650_CHG_STAT);
+	chip->health = POWER_SUPPLY_HEALTH_UNKNOWN;
+	cfg.drv_data = chip;
+	chip->psy = devm_power_supply_register(dev, &mp2650_desc, &cfg);
+	if (IS_ERR(chip->psy))
+		return PTR_ERR(chip->psy);
+
+	ret = devm_delayed_work_autocancel(dev, &chip->poll, mp2650_poll);
+	if (ret)
+		return ret;
+	queue_delayed_work(system_freezable_wq, &chip->poll, HZ);
+	return 0;
 }
 
 static const struct of_device_id mp2650_of_match[] = {
