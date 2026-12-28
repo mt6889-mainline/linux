@@ -27,7 +27,9 @@ struct mtk_ccifreq_drv {
 	struct device *dev;
 	struct devfreq *devfreq;
 	struct icc_path *emi;
+	/* Keep tracking the automatic vote while a manual one is active. */
 	u32 peak_bw;
+	u32 dram_rate_mts;
 	struct regulator *proc_reg;
 	struct regulator *sram_reg;
 	struct clk *cci_clk;
@@ -245,7 +247,7 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	 * Memory bandwidth is a performance hint, not a voltage constraint.
 	 */
 	if (drv->emi && bw != drv->peak_bw) {
-		ret = icc_set_bw(drv->emi, 0, bw);
+		ret = drv->dram_rate_mts ? 0 : icc_set_bw(drv->emi, 0, bw);
 		if (!ret)
 			drv->peak_bw = bw;
 		else
@@ -304,6 +306,64 @@ static struct devfreq_dev_profile mt6885_ccifreq_profile = {
 
 static struct devfreq_dev_profile mtk_ccifreq_profile = {
 	.target = mtk_ccifreq_target,
+};
+
+/*
+ * Replace only the optional CPU bandwidth hint. DVFSRC still arbitrates
+ * devfreq, firmware and latency-sensitive clients and sequences VCORE.
+ * The PHY rate is available from the DRAM devfreq device's cur_freq.
+ */
+static ssize_t dram_rate_mts_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+
+	guard(mutex)(&drv->reg_lock);
+	return sysfs_emit(buf, "%u\n", drv->dram_rate_mts);
+}
+
+static ssize_t dram_rate_mts_store(struct device *dev, struct device_attribute *attr,
+				   const char *buf, size_t count)
+{
+	/* MT6885 DDR QoS thresholds in 100 MB/s units, lowest level first. */
+	static const struct {
+		u16 rate;
+		u8 threshold;
+	} votes[] = {
+		{ 1534, 0 }, { 1866, 98 }, { 2366, 119 }, { 3068, 153 }, { 3733, 204 },
+	};
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+	u32 rate, bw;
+	int i, ret;
+
+	ret = kstrtou32(buf, 10, &rate);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&drv->reg_lock);
+	bw = drv->peak_bw;
+	if (rate) {
+		for (i = 0; i < ARRAY_SIZE(votes); i++)
+			if (rate == votes[i].rate)
+				break;
+		if (i == ARRAY_SIZE(votes))
+			return -ERANGE;
+		bw = votes[i].threshold * 100000;
+	}
+	ret = icc_set_bw(drv->emi, 0, bw);
+	if (ret)
+		return ret;
+	drv->dram_rate_mts = rate;
+	return count;
+}
+static DEVICE_ATTR_RW(dram_rate_mts);
+
+static struct attribute *mt6885_cci_attrs[] = {
+	&dev_attr_dram_rate_mts.attr,
+	NULL,
+};
+
+static const struct attribute_group mt6885_cci_group = {
+	.attrs = mt6885_cci_attrs,
 };
 
 static int mtk_ccifreq_probe(struct platform_device *pdev)
@@ -443,6 +503,11 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 	if (ret) {
 		dev_err(dev, "failed to register opp notifier: %d\n", ret);
 		goto out_remove_opp_table;
+	}
+	if (drv->emi && of_machine_is_compatible("oppo,cph2201")) {
+		ret = devm_device_add_group(dev, &mt6885_cci_group);
+		if (ret)
+			dev_warn(dev, "DRAM rate control unavailable: %d\n", ret);
 	}
 	return 0;
 
