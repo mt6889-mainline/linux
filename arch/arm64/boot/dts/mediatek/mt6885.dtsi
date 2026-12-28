@@ -1068,7 +1068,7 @@
 
 	thermal-zones {
 		big-cpu0-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU0>;
 
@@ -1095,7 +1095,7 @@
 		};
 
 		big-cpu1-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU1>;
 
@@ -1122,7 +1122,7 @@
 		};
 
 		big-cpu2-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU2>;
 
@@ -1149,7 +1149,7 @@
 		};
 
 		big-cpu3-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_BIG_CPU3>;
 
@@ -1176,7 +1176,7 @@
 		};
 
 		little-cpu0-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU0>;
 
@@ -1203,7 +1203,7 @@
 		};
 
 		little-cpu1-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU1>;
 
@@ -1230,7 +1230,7 @@
 		};
 
 		little-cpu2-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU2>;
 
@@ -1257,7 +1257,7 @@
 		};
 
 		little-cpu3-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_mcu MT6893_MCU_LITTLE_CPU3>;
 
@@ -1312,7 +1312,7 @@
 		};
 
 		gpu0-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_ap MT6893_AP_GPU0>;
 
@@ -1339,7 +1339,7 @@
 		};
 
 		gpu1-thermal {
-			polling-delay-passive = <250>;
+			polling-delay-passive = <100>;
 			polling-delay = <1000>;
 			thermal-sensors = <&lvts_ap MT6893_AP_GPU1>;
 
