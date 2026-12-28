@@ -5,8 +5,11 @@
 #include <linux/devfreq.h>
 #include <linux/devfreq_cooling.h>
 #include <linux/nvmem-consumer.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
+#include <linux/pm_runtime.h>
+#include <linux/soc/mediatek/mt6885-voltage.h>
 
 #include <drm/drm_print.h>
 
@@ -120,18 +123,120 @@ static int panfrost_read_speedbin(struct device *dev)
  * MFG1 gates the core only after MFG0 has powered SRAM. A separate
  * regulator_enable() here would leave the core live without its SRAM.
  */
+static int panfrost_vote_core(struct panfrost_devfreq *df, struct dev_pm_opp *opp,
+			      int offset)
+{
+	int uv = dev_pm_opp_get_voltage(opp);
+
+	if (!uv)
+		return -EINVAL;
+	uv = mt6885_trim_voltage(uv, offset, 625000);
+	return regulator_set_voltage(df->core_supply, uv, uv);
+}
+
 static int panfrost_set_core_voltage(struct device *dev, struct dev_pm_opp *old,
 				     struct dev_pm_opp *opp, struct regulator **regs,
 				     unsigned int count)
 {
 	struct panfrost_device *pfdev = dev_get_drvdata(dev);
-	unsigned long uv = dev_pm_opp_get_voltage(opp);
+	struct panfrost_devfreq *df = &pfdev->pfdevfreq;
 
-	if (!uv || count != 1)
+	if (count != 1)
 		return -EINVAL;
 
-	return regulator_set_voltage(pfdev->pfdevfreq.core_supply, uv, uv);
+	return panfrost_vote_core(df, opp, df->offset_uv);
 }
+
+static ssize_t voltage_offset_uv_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	struct panfrost_devfreq *df = &pfdev->pfdevfreq;
+
+	guard(mutex)(&df->devfreq->lock);
+	return sysfs_emit(buf, "%d\n", df->offset_uv);
+}
+
+static ssize_t voltage_offset_uv_store(struct device *dev, struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	struct panfrost_devfreq *df = &pfdev->pfdevfreq;
+	struct dev_pm_opp *opp;
+	unsigned long freq;
+	int ret, offset;
+
+	ret = mt6885_parse_offset(buf, &offset);
+	if (ret)
+		return ret;
+
+	/* Runtime resume itself takes the devfreq lock. */
+	ret = pm_runtime_resume_and_get(dev);
+	if (ret < 0)
+		return ret;
+
+	mutex_lock(&df->devfreq->lock);
+	freq = clk_get_rate(pfdev->clock);
+	if (!freq || freq != df->current_frequency) {
+		ret = -EAGAIN;
+		goto out;
+	}
+	opp = dev_pm_opp_find_freq_ceil(dev, &freq);
+	if (IS_ERR(opp)) {
+		ret = PTR_ERR(opp);
+		goto out;
+	}
+	ret = panfrost_vote_core(df, opp, offset);
+	if (!ret)
+		df->offset_uv = offset;
+	else if (panfrost_vote_core(df, opp, df->offset_uv))
+		dev_err(dev, "failed to restore GPU voltage vote\n");
+	dev_pm_opp_put(opp);
+out:
+	mutex_unlock(&df->devfreq->lock);
+	pm_runtime_put_autosuspend(dev);
+	if (ret)
+		return ret;
+	return count;
+}
+static DEVICE_ATTR_RW(voltage_offset_uv);
+
+static ssize_t voltage_now_uv_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(dev);
+	struct panfrost_devfreq *df = &pfdev->pfdevfreq;
+	int uv;
+
+	/* Report the selector without waking a power-gated GPU. */
+	guard(mutex)(&df->devfreq->lock);
+	uv = regulator_get_voltage(df->core_supply);
+	if (uv < 0)
+		return uv;
+	return sysfs_emit(buf, "%d\n", uv);
+}
+static DEVICE_ATTR_RO(voltage_now_uv);
+
+static umode_t panfrost_voltage_visible(struct kobject *kobj, struct attribute *attr, int n)
+{
+	struct panfrost_device *pfdev = dev_get_drvdata(kobj_to_dev(kobj));
+
+	if (!pfdev->pfdevfreq.core_supply || !pfdev->pfdevfreq.devfreq ||
+	    !of_machine_is_compatible("oppo,cph2201"))
+		return 0;
+	return attr->mode;
+}
+
+static struct attribute *panfrost_voltage_attrs[] = {
+	&dev_attr_voltage_offset_uv.attr,
+	&dev_attr_voltage_now_uv.attr,
+	NULL,
+};
+
+const struct attribute_group panfrost_voltage_group = {
+	.attrs = panfrost_voltage_attrs,
+	.is_visible = panfrost_voltage_visible,
+};
 
 static int panfrost_init_supplies(struct panfrost_device *pfdev)
 {

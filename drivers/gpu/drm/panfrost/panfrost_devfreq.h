@@ -16,6 +16,7 @@ struct panfrost_device;
 struct panfrost_devfreq {
 	struct devfreq *devfreq;
 	struct regulator *core_supply;
+	int offset_uv;
 	struct thermal_cooling_device *cooling;
 	struct devfreq_simple_ondemand_data gov_data;
 	bool opp_of_table_added;
@@ -33,6 +34,8 @@ struct panfrost_devfreq {
 	 */
 	spinlock_t lock;
 };
+
+extern const struct attribute_group panfrost_voltage_group;
 
 int panfrost_devfreq_init(struct panfrost_device *pfdev);
 void panfrost_devfreq_fini(struct panfrost_device *pfdev);

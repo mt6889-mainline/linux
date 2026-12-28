@@ -887,7 +887,15 @@ static struct attribute *panfrost_attrs[] = {
 	NULL,
 };
 
-ATTRIBUTE_GROUPS(panfrost);
+static const struct attribute_group panfrost_group = {
+	.attrs = panfrost_attrs,
+};
+
+static const struct attribute_group *panfrost_groups[] = {
+	&panfrost_group,
+	&panfrost_voltage_group,
+	NULL,
+};
 
 /*
  * The OPP core wants the supply names to be NULL terminated, but we need the
