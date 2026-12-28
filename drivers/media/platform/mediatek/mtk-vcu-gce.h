@@ -5,6 +5,16 @@
 #include <linux/types.h>
 #include <uapi/linux/mtk-vcu-gce.h>
 
+enum vcu_opcode {
+	VCU_READ,
+	VCU_WRITE,
+	VCU_POLL_REG,
+	VCU_WAIT_EVENT,
+	VCU_MEM_MOVE,
+	VCU_POLL_ADDR,
+	VCU_SEC_WRITE,
+};
+
 struct file;
 struct vm_area_struct;
 

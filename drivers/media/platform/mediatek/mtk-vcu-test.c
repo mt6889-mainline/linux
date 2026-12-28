@@ -28,6 +28,11 @@ static void vcu_test_session(bool encoder)
 			ret = mtk_vcu_test_header(ctx);
 			if (ret && ret != -ENODATA)
 				pr_err("H264 %s header failed: %pe\n", name, ERR_PTR(ret));
+			if (!ret && encoder && IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE)) {
+				ret = mtk_vcu_test_encoder_job(ctx);
+				if (ret && ret != -ENODATA)
+					pr_err("H264 job inspection failed: %pe\n", ERR_PTR(ret));
+			}
 		}
 	}
 	ret = mtk_vcu_h264_close(ctx);

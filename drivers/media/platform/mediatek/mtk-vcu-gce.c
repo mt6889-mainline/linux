@@ -12,6 +12,7 @@
 #include <linux/xarray.h>
 
 #include "mtk-vcu-gce.h"
+#include "mtk-vcu-test.h"
 
 static_assert(offsetof(struct mtk_vcu_gce_cmds, count) == 0xe800);
 static_assert(sizeof(struct mtk_vcu_gce_cmds) == 0xe808);
@@ -182,16 +183,6 @@ enum vcu_codec {
 	VCU_VENC,
 };
 
-enum vcu_opcode {
-	VCU_READ,
-	VCU_WRITE,
-	VCU_POLL_REG,
-	VCU_WAIT_EVENT,
-	VCU_MEM_MOVE,
-	VCU_POLL_ADDR,
-	VCU_SEC_WRITE,
-};
-
 /* Register numbers in the daemon ABI, never mapped as MMIO here. */
 #define VCU_DEC_BASE		0x16000000
 #define VCU_DEC_SIZE		0x29000
@@ -292,6 +283,9 @@ static int vcu_inspect_list(struct file *file, const struct mtk_vcu_gce_submit *
 			    req->codec, req->core, cmds->count, count[VCU_READ], count[VCU_WRITE],
 			    count[VCU_POLL_REG], count[VCU_WAIT_EVENT], count[VCU_MEM_MOVE],
 			    count[VCU_POLL_ADDR], bitmap_weight(registers, nbits), offsets);
+
+	if (IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_TEST) && req->codec == VCU_VENC && !req->core)
+		mtk_vcu_test_check_job(cmds);
 
 	/* A valid register offset says nothing about the DMA addresses in writes. */
 	return -EOPNOTSUPP;

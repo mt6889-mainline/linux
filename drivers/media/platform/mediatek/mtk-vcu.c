@@ -48,6 +48,7 @@
 #define VCU_ENC_SET_PARAM	0xc001
 #define VCU_ENC_ENCODE		0xc002
 #define VCU_ENC_ENCODE_ACK	0xd005
+#define VCU_ENC_PUT_BUFFER	0xe003
 #define VCU_ENC_CLOSE		0xc003
 #define VCU_ENC_QUERY		0xc004
 #define VCU_ENC_QUERY_ACK	0xd004
@@ -218,7 +219,9 @@ struct vcu_session {
 	bool stopped;
 	u64 generation;
 	struct vcu_channel channels[2];
-	struct vcu_test_slot tests[2];
+	struct vcu_test_slot tests[4];
+	bool inspecting;
+	bool inspected;
 };
 
 /* All descriptors and mappings of the daemon belong to one session. */
@@ -284,6 +287,8 @@ static void vcu_disconnect(void)
 		chan->h264 = false;
 		WRITE_ONCE(chan->pending, false);
 	}
+	vcu.inspecting = false;
+	vcu.inspected = false;
 	vcu.running = false;
 	WRITE_ONCE(vcu.stopped, true);
 	wake_up_all(&vcu_wait);
@@ -354,6 +359,8 @@ struct mtk_vcu_ctx *mtk_vcu_h264_open(bool encoder)
 		ctx->instance = ++vcu_serial;
 		msg.instance = ctx->instance;
 		chan->ctx = ctx;
+		if (encoder)
+			vcu.inspected = false;
 	}
 	ret = vcu_call(ctx, msg.cmd, &msg, sizeof(msg));
 	if (ret) {
@@ -629,10 +636,23 @@ static int vcu_register_test_buffer(struct file *file, void __user *ptr)
 
 	if (copy_from_user(&buf, ptr, sizeof(buf)))
 		return -EFAULT;
-	if (buf.role >= ARRAY_SIZE(vcu.tests) || buf.reserved || buf.mem.len != SZ_64K ||
-	    buf.fd < 0 || buf.fd > S16_MAX || buf.bytesused > buf.mem.len ||
-	    (buf.role == MTK_VCU_TEST_INPUT) != !!buf.bytesused)
+	if (buf.reserved || buf.fd < 0 || buf.fd > S16_MAX || buf.bytesused > buf.mem.len)
 		return -EINVAL;
+	switch (buf.role) {
+	case MTK_VCU_TEST_INPUT:
+	case MTK_VCU_TEST_OUTPUT:
+		if (buf.mem.len != SZ_64K || (buf.role == MTK_VCU_TEST_INPUT) != !!buf.bytesused)
+			return -EINVAL;
+		break;
+	case MTK_VCU_TEST_LUMA:
+	case MTK_VCU_TEST_CHROMA:
+		if (!IS_ENABLED(CONFIG_VIDEO_MEDIATEK_VCU_GCE) || buf.bytesused != buf.mem.len ||
+		    buf.mem.len != (buf.role == MTK_VCU_TEST_LUMA ? 320 * 256 : 320 * 128))
+			return -EINVAL;
+		break;
+	default:
+		return -EINVAL;
+	}
 	CLASS(fd, f)(buf.fd);
 	if (fd_empty(f) || fd_file(f) != file)
 		return -EBADF;
@@ -644,6 +664,9 @@ static int vcu_register_test_buffer(struct file *file, void __user *ptr)
 	ret = mtk_vcu_dma_check(file, &buf.mem, NULL, 0);
 	if (ret)
 		return ret;
+	for (unsigned int i = 0; i < ARRAY_SIZE(vcu.tests); i++)
+		if (vcu.tests[i].owner && vcu.tests[i].buf.mem.tag == buf.mem.tag)
+			return -EEXIST;
 	slot->owner = file;
 	slot->buf = buf;
 	return 0;
@@ -734,6 +757,103 @@ int mtk_vcu_test_header(struct mtk_vcu_ctx *ctx)
 	}
 	return 0;
 }
+
+/* Exercise the service's NV12 frame path only with the inspection backend.
+ * The firmware acknowledges even rejected jobs. Require a checked list.
+ */
+int mtk_vcu_test_encoder_job(struct mtk_vcu_ctx *ctx)
+{
+	struct vcu_enc_start enc = {
+		.cmd = VCU_ENC_ENCODE, .address = ctx->address, .mode = 3, .planes = 2,
+	};
+	struct vcu_test_slot *output = &vcu.tests[MTK_VCU_TEST_OUTPUT];
+	struct vcu_enc_probe *vsi;
+	int ret;
+
+	{
+		guard(mutex)(&vcu_lock);
+		if (vcu.channels[1].ctx != ctx || !ctx->configured)
+			return -ESHUTDOWN;
+		for (unsigned int i = MTK_VCU_TEST_OUTPUT; i < ARRAY_SIZE(vcu.tests); i++) {
+			struct vcu_test_slot *slot = &vcu.tests[i];
+
+			if (!slot->owner)
+				return -ENODATA;
+			ret = mtk_vcu_dma_check(slot->owner, &slot->buf.mem, NULL, 0);
+			if (ret)
+				return ret;
+		}
+		for (unsigned int i = 0; i < enc.planes; i++) {
+			const struct mtk_vcu_test_buffer *plane;
+
+			plane = &vcu.tests[MTK_VCU_TEST_LUMA + i].buf;
+
+			enc.input[i] = plane->mem.iova;
+			enc.input_fd[i] = plane->fd;
+			enc.size[i] = plane->mem.len;
+		}
+		enc.bs_addr = output->buf.mem.iova;
+		enc.bs_fd = output->buf.fd;
+		enc.bs_size = output->buf.mem.len;
+		vsi = vcu.shmem + (ctx->address - vcu.base);
+		/* Consume the sequence header before issuing the first frame. */
+		if (READ_ONCE(vsi->write_idx) != 1 || READ_ONCE(vsi->count) != 1)
+			return -EPROTO;
+		vsi->read_idx = 1;
+		vsi->count = 0;
+		vsi->bs_token = ++vcu_serial;
+		vsi->fb_token = ++vcu_serial;
+		vcu.inspecting = true;
+		vcu.inspected = false;
+	}
+	ret = vcu_call(ctx, enc.cmd, &enc, sizeof(enc));
+	guard(mutex)(&vcu_lock);
+	if (vcu.channels[1].ctx != ctx)
+		return -ESHUTDOWN;
+	vcu.inspecting = false;
+	if (ret)
+		return ret;
+	if (!vcu.inspected)
+		return -EPROTO;
+	pr_info("H264 encoder inspected NV12 job, hardware execution disabled\n");
+	return 0;
+}
+
+/* Only recognize the test job when its three buffer registers reference
+ * exactly the registered allocations. The MT6885 encoder uses 16-byte units.
+ */
+void mtk_vcu_test_check_job(const struct mtk_vcu_gce_cmds *cmds)
+{
+	static const struct {
+		u32 address;
+		u32 role;
+	} regs[] = {
+		{ 0x17020064, MTK_VCU_TEST_OUTPUT },
+		{ 0x1702006c, MTK_VCU_TEST_LUMA },
+		{ 0x17020070, MTK_VCU_TEST_CHROMA },
+	};
+	unsigned int seen = 0;
+
+	guard(mutex)(&vcu_lock);
+	if (!vcu.inspecting || !vcu.channels[1].active || !vcu.channels[1].dispatched)
+		return;
+	for (unsigned int i = 0; i < cmds->count; i++) {
+		if (cmds->cmd[i] != VCU_WRITE)
+			continue;
+		for (unsigned int j = 0; j < ARRAY_SIZE(regs); j++) {
+			const struct vcu_test_slot *slot = &vcu.tests[regs[j].role];
+
+			if (cmds->addr[i] != regs[j].address)
+				continue;
+			if ((seen & BIT(j)) || !slot->owner || cmds->mask[i] != U32_MAX ||
+			    cmds->data[i] != slot->buf.mem.iova >> 4 ||
+			    mtk_vcu_dma_check(slot->owner, &slot->buf.mem, NULL, 0))
+				return;
+			seen |= BIT(j);
+		}
+	}
+	vcu.inspected = seen == GENMASK(ARRAY_SIZE(regs) - 1, 0);
+}
 #endif
 
 static int vcu_session_ack(const struct mtk_vcu_message *msg)
@@ -747,6 +867,10 @@ static int vcu_session_ack(const struct mtk_vcu_message *msg)
 		return -EINVAL;
 	memcpy(&ack, msg->data, sizeof(ack));
 	guard(mutex)(&vcu_lock);
+	/* A buffer notification is asynchronous and must never complete an IPI. */
+	if (encoder && ack.cmd == VCU_ENC_PUT_BUFFER && chan->ctx &&
+	    ack.instance == chan->ctx->instance && vcu.inspected && msg->len == 16)
+		return 0;
 	if (!chan->active || !chan->dispatched || ack.instance != chan->ctx->instance)
 		return -ESTALE;
 	if (ack.cmd != chan->active->expected) {

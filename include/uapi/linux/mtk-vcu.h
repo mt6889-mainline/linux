@@ -47,6 +47,8 @@ struct mtk_vcu_test_buffer {
 
 #define MTK_VCU_TEST_INPUT	0
 #define MTK_VCU_TEST_OUTPUT	1
+#define MTK_VCU_TEST_LUMA	2
+#define MTK_VCU_TEST_CHROMA	3
 #define MTK_VCU_TEST_BUFFER	_IOW('v', 12, struct mtk_vcu_test_buffer)
 
 /* The daemon maps the same memory twice during shared section relocation. */
