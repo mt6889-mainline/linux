@@ -12,6 +12,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_opp.h>
 #include <linux/regulator/consumer.h>
+#include <linux/soc/mediatek/mt6885-voltage.h>
 #include <linux/soc/mediatek/mtk-cpu-dvfs.h>
 
 struct mtk_ccifreq_platform_data {
@@ -36,6 +37,7 @@ struct mtk_ccifreq_drv {
 	struct clk *inter_clk;
 	int inter_voltage;
 	int pre_vproc;
+	int offset_uv;
 	unsigned long pre_freq;
 	/* Avoid race condition for regulators between notify and policy */
 	struct mutex reg_lock;
@@ -138,6 +140,11 @@ static int mtk_ccifreq_set_voltage(struct mtk_ccifreq_drv *drv, int new_voltage)
 	return 0;
 }
 
+static int mtk_ccifreq_opp_voltage(struct dev_pm_opp *opp, int offset)
+{
+	return mt6885_trim_voltage(dev_pm_opp_get_voltage(opp), offset, 650000);
+}
+
 static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 			      u32 flags)
 {
@@ -174,7 +181,7 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 
 	if (drv->emi)
 		bw = dev_pm_opp_get_bw(opp, true, 0);
-	voltage = dev_pm_opp_get_voltage(opp);
+	voltage = mtk_ccifreq_opp_voltage(opp, drv->offset_uv);
 	dev_pm_opp_put(opp);
 
 	pre_voltage = drv->pre_vproc ?: regulator_get_voltage(drv->proc_reg);
@@ -201,8 +208,10 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 		*freq = opp_rate;
 		ret = mt6885_dvfs_set_rate(cci_pll, opp_rate);
 		if (ret) {
-			if (mt6885_dvfs_set_rate(cci_pll, old_rate))
+			if (mt6885_dvfs_set_rate(cci_pll, old_rate)) {
+				drv->pre_freq = 0;
 				goto out_unlock;
+			}
 			goto out_restore_voltage;
 		}
 	} else {
@@ -281,7 +290,7 @@ static int mtk_ccifreq_opp_notifier(struct notifier_block *nb,
 
 		/* current opp item is changed */
 		if (freq == drv->pre_freq) {
-			volt = dev_pm_opp_get_voltage(opp);
+			volt = mtk_ccifreq_opp_voltage(opp, drv->offset_uv);
 			mtk_ccifreq_set_voltage(drv, volt);
 		}
 		mutex_unlock(&drv->reg_lock);
@@ -357,8 +366,82 @@ static ssize_t dram_rate_mts_store(struct device *dev, struct device_attribute *
 }
 static DEVICE_ATTR_RW(dram_rate_mts);
 
+/* The A55s can hold the shared rail above the CCI's own request. */
+static ssize_t voltage_now_uv_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+	int uv;
+
+	guard(mutex)(&drv->reg_lock);
+	uv = regulator_get_voltage(drv->proc_reg);
+	if (uv < 0)
+		return uv;
+	return sysfs_emit(buf, "%d\n", uv);
+}
+static DEVICE_ATTR_RO(voltage_now_uv);
+
+static ssize_t voltage_vote_uv_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+
+	guard(mutex)(&drv->reg_lock);
+	return sysfs_emit(buf, "%d\n", drv->pre_vproc);
+}
+static DEVICE_ATTR_RO(voltage_vote_uv);
+
+static ssize_t voltage_offset_uv_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+
+	guard(mutex)(&drv->reg_lock);
+	return sysfs_emit(buf, "%d\n", drv->offset_uv);
+}
+
+static ssize_t voltage_offset_uv_store(struct device *dev, struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
+	struct dev_pm_opp *opp;
+	unsigned long rate;
+	int ret, offset, uv, prev;
+
+	ret = mt6885_parse_offset(buf, &offset);
+	if (ret)
+		return ret;
+
+	guard(mutex)(&drv->reg_lock);
+	if (offset == drv->offset_uv)
+		return count;
+
+	/* Never trim using the previous OPP after a failed clock switch. */
+	rate = clk_get_rate(drv->cci_clk);
+	if (!rate || rate > drv->pre_freq || drv->pre_freq - rate > MT6885_PLL_STEP_HZ ||
+	    clk_is_match(clk_get_parent(drv->cci_clk), drv->inter_clk))
+		return -EAGAIN;
+
+	opp = dev_pm_opp_find_freq_exact(dev, drv->pre_freq, true);
+	if (IS_ERR(opp))
+		return PTR_ERR(opp);
+	uv = mtk_ccifreq_opp_voltage(opp, offset);
+	dev_pm_opp_put(opp);
+
+	prev = drv->pre_vproc;
+	ret = mtk_ccifreq_set_voltage(drv, uv);
+	if (ret) {
+		if (mtk_ccifreq_set_voltage(drv, prev))
+			dev_err(dev, "failed to restore CCI voltage vote\n");
+		return ret;
+	}
+	drv->offset_uv = offset;
+	return count;
+}
+static DEVICE_ATTR_RW(voltage_offset_uv);
+
 static struct attribute *mt6885_cci_attrs[] = {
 	&dev_attr_dram_rate_mts.attr,
+	&dev_attr_voltage_now_uv.attr,
+	&dev_attr_voltage_vote_uv.attr,
+	&dev_attr_voltage_offset_uv.attr,
 	NULL,
 };
 
@@ -507,7 +590,7 @@ static int mtk_ccifreq_probe(struct platform_device *pdev)
 	if (drv->emi && of_machine_is_compatible("oppo,cph2201")) {
 		ret = devm_device_add_group(dev, &mt6885_cci_group);
 		if (ret)
-			dev_warn(dev, "DRAM rate control unavailable: %d\n", ret);
+			dev_warn(dev, "CCI controls unavailable: %d\n", ret);
 	}
 	return 0;
 
