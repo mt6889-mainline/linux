@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6885-oppo-reno5pro-radios.dts"
+#include "mt6885-oppo-reno5pro-video.dtsi"
