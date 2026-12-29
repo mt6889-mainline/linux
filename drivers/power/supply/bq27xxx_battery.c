@@ -1945,6 +1945,7 @@ static int bq28z610_resume_charge(struct bq27xxx_device_info *di)
 	lockdep_assert_held(&di->lock);
 	ret = power_supply_set_property(di->charger, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 					&automatic);
+	di->charge_resume_pending = ret && di->charge_inhibited;
 	if (!ret)
 		di->charge_inhibited = false;
 	else
@@ -1973,7 +1974,9 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
 			bq27xxx_battery_current_and_status(di, NULL, &status, &cache);
 	}
 
-	if (di->charge_inhibited && !bq28z610_can_hold(di, cache.capacity))
+	/* A failed release stays pending even if the input recovers. */
+	if (di->charge_resume_pending ||
+	    (di->charge_inhibited && !bq28z610_can_hold(di, cache.capacity)))
 		bq28z610_resume_charge(di);
 
 	if ((di->cache.capacity != cache.capacity) ||
@@ -2287,6 +2290,7 @@ static int bq28z610_set_property(struct power_supply *psy, enum power_supply_pro
 	ret = power_supply_set_property(di->charger, prop, val);
 	/* A failed readback can follow a successful write. Undo it or retry. */
 	di->charge_inhibited = true;
+	di->charge_resume_pending = false;
 	if (ret)
 		bq28z610_resume_charge(di);
 	if (di->charge_inhibited)

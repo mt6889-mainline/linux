@@ -67,6 +67,7 @@ struct bq27xxx_device_info {
 	int voltage_max_design;
 	bool removed;
 	bool charge_inhibited;
+	bool charge_resume_pending;
 	unsigned long last_update;
 	union power_supply_propval last_status;
 	struct delayed_work work;
