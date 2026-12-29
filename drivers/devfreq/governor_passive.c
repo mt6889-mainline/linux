@@ -237,6 +237,8 @@ static int cpufreq_passive_notifier_call(struct notifier_block *nb,
 	if (event != CPUFREQ_POSTCHANGE || !freqs)
 		return 0;
 
+	/* Keep the published policy vote and its rollback in the same update. */
+	guard(mutex)(&devfreq->lock);
 	parent_cpu_data = get_parent_cpu_data(p_data, freqs->policy);
 	if (!parent_cpu_data || parent_cpu_data->cur_freq == freqs->new)
 		return 0;
@@ -244,9 +246,7 @@ static int cpufreq_passive_notifier_call(struct notifier_block *nb,
 	cur_freq = parent_cpu_data->cur_freq;
 	parent_cpu_data->cur_freq = freqs->new;
 
-	mutex_lock(&devfreq->lock);
 	ret = devfreq_update_target(devfreq, freqs->new);
-	mutex_unlock(&devfreq->lock);
 	if (ret) {
 		parent_cpu_data->cur_freq = cur_freq;
 		dev_err(&devfreq->dev, "failed to update the frequency.\n");
@@ -337,7 +337,8 @@ static int cpufreq_passive_register_notifier(struct devfreq *devfreq)
 		parent_cpu_data->min_freq = policy->cpuinfo.min_freq;
 		parent_cpu_data->max_freq = policy->cpuinfo.max_freq;
 
-		list_add_tail(&parent_cpu_data->node, &p_data->cpu_data_list);
+		scoped_guard(mutex, &devfreq->lock)
+			list_add_tail(&parent_cpu_data->node, &p_data->cpu_data_list);
 		cpufreq_cpu_put(policy);
 	}
 
