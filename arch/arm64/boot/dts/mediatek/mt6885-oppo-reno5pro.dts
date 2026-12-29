@@ -688,9 +688,10 @@
 	fuel-gauge@55 {
 		compatible = "ti,bq28z610";
 		reg = <0x55>;
+		power-supplies = <&mp2650>;
 	};
 
-	charger@5c {
+	mp2650: charger@5c {
 		compatible = "mps,mp2650";
 		reg = <0x5c>;
 	};
