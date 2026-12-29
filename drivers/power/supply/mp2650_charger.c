@@ -2,19 +2,28 @@
 /* Monolithic Power Systems MP2650 charger. */
 #include <linux/atomic.h>
 #include <linux/bitfield.h>
+#include <linux/delay.h>
 #include <linux/devm-helpers.h>
+#include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
+#include <linux/pm_wakeup.h>
 #include <linux/power_supply.h>
+#include <linux/property.h>
+#include <linux/regulator/driver.h>
 
 #define MP2650_INPUT_LIMIT	0x00
 #define MP2650_IINLIM		GENMASK(6, 0)
 #define MP2650_CHARGE_CURRENT	0x02
 #define MP2650_TERMINATION	0x03
 #define MP2650_ITERM		GENMASK(3, 0)
+#define MP2650_OTG_VOLTAGE	0x06
+#define MP2650_OTG_VSEL		GENMASK(6, 0)
+#define MP2650_OTG_CURRENT	0x07
+#define MP2650_OTG_ILIM		GENMASK(3, 0)
 #define MP2650_CONTROL		0x08
 #define MP2650_REG_RESET	BIT(7)
 #define MP2650_WDT_RESET	BIT(6)
@@ -33,6 +42,10 @@
 #define MP2650_VBUS		0x1c
 #define MP2650_IBUS		0x1e
 #define MP2650_ADC_VALUE	GENMASK(15, 6)
+#define MP2650_BOOST_BURST	0x3e
+#define MP2650_BOOST_STARTUP	0x3f
+#define MP2650_ACCESS_KEY	0x53
+#define MP2650_ACCESS_UNLOCK	0x95
 
 struct mp2650 {
 	struct i2c_client *client;
@@ -40,6 +53,16 @@ struct mp2650 {
 	struct delayed_work poll;
 	atomic_t settle_polls;
 	struct mutex lock;
+	struct gpio_desc *otg_enable;
+	struct gpio_desc *input_disable;
+	bool vbus_prepared;
+	bool boost_prepared;
+	bool boost_saved;
+	u8 saved_boost_burst;
+	bool sourcing;
+	bool restore_charge;
+	u8 saved_otg_voltage;
+	u8 saved_otg_current;
 	bool inhibited;
 	int status;
 	int health;
@@ -74,6 +97,280 @@ static int mp2650_health(int fault)
 	return temp < ARRAY_SIZE(ntc) ? ntc[temp] : POWER_SUPPLY_HEALTH_UNKNOWN;
 }
 
+/* Restore the vendor boost setup and always attempt to close register access. */
+static int mp2650_restore_boost(struct mp2650 *chip)
+{
+	struct i2c_client *client = chip->client;
+	int ret, close;
+
+	if (!chip->boost_prepared)
+		return 0;
+	ret = i2c_smbus_write_byte_data(client, MP2650_ACCESS_KEY, MP2650_ACCESS_UNLOCK);
+	if (ret < 0)
+		goto lock;
+	if (chip->boost_saved) {
+		ret = i2c_smbus_write_byte_data(client, MP2650_BOOST_STARTUP, 0);
+		if (ret < 0)
+			goto lock;
+		ret = i2c_smbus_write_byte_data(client, MP2650_BOOST_BURST,
+						chip->saved_boost_burst);
+	}
+lock:
+	close = i2c_smbus_write_byte_data(client, MP2650_ACCESS_KEY, 0);
+	if (ret < 0 || close < 0)
+		return ret < 0 ? ret : close;
+	chip->boost_prepared = false;
+	chip->boost_saved = false;
+	return 0;
+}
+
+static int mp2650_vbus_off(struct mp2650 *chip)
+{
+	struct i2c_client *client = chip->client;
+	int ctrl, ret, restore;
+
+	lockdep_assert_held(&chip->lock);
+	if (!chip->vbus_prepared)
+		return 0;
+
+	/* Isolate the output even if the charger has stopped responding. */
+	gpiod_set_value_cansleep(chip->otg_enable, 0);
+	if (chip->sourcing)
+		pm_relax(&client->dev);
+	chip->sourcing = false;
+	ctrl = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ctrl < 0) {
+		ret = ctrl;
+		goto restore_boost;
+	}
+	ctrl &= ~(MP2650_OTG_EN | MP2650_REG_RESET | MP2650_WDT_RESET);
+	ret = i2c_smbus_write_byte_data(client, MP2650_CONTROL, ctrl);
+	if (ret < 0)
+		goto restore_boost;
+	ret = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ret >= 0)
+		ret = ret & MP2650_OTG_EN ? -EIO : 0;
+restore_boost:
+	restore = mp2650_restore_boost(chip);
+	if (ret < 0 || restore < 0)
+		return ret < 0 ? ret : restore;
+
+	gpiod_set_value_cansleep(chip->input_disable, 0);
+	ret = i2c_smbus_write_byte_data(client, MP2650_OTG_VOLTAGE,
+					chip->saved_otg_voltage);
+	if (ret < 0)
+		return ret;
+	ret = i2c_smbus_write_byte_data(client, MP2650_OTG_CURRENT,
+					chip->saved_otg_current);
+	if (ret < 0)
+		return ret;
+	if (chip->restore_charge) {
+		ret = i2c_smbus_write_byte_data(client, MP2650_CONTROL,
+						ctrl | MP2650_CHG_EN);
+		if (ret < 0)
+			return ret;
+	}
+	chip->vbus_prepared = false;
+	return 0;
+}
+
+static int mp2650_vbus_enable(struct regulator_dev *rdev)
+{
+	struct mp2650 *chip = rdev_get_drvdata(rdev);
+	struct i2c_client *client = chip->client;
+	int ctrl, voltage, ilim, burst, ret, rollback;
+
+	guard(mutex)(&chip->lock);
+	if (chip->inhibited || chip->vbus_prepared)
+		return -EBUSY;
+	ret = mp2650_health(i2c_smbus_read_byte_data(client, MP2650_FAULT));
+	if (ret != POWER_SUPPLY_HEALTH_GOOD)
+		return ret < 0 ? ret : -EPERM;
+	ret = i2c_smbus_read_byte_data(client, MP2650_STATUS);
+	if (ret < 0)
+		return ret;
+	if (ret & (MP2650_ACOK | MP2650_CHG_STAT))
+		return -EBUSY;
+	ctrl = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ctrl < 0)
+		return ctrl;
+	if (ctrl & (MP2650_REG_RESET | MP2650_WDT_RESET | MP2650_OTG_EN | MP2650_LEARN_EN))
+		return -EBUSY;
+	voltage = i2c_smbus_read_byte_data(client, MP2650_OTG_VOLTAGE);
+	if (voltage < 0)
+		return voltage;
+	ilim = i2c_smbus_read_byte_data(client, MP2650_OTG_CURRENT);
+	if (ilim < 0)
+		return ilim;
+	chip->saved_otg_voltage = voltage;
+	chip->saved_otg_current = ilim;
+	chip->restore_charge = ctrl & MP2650_CHG_EN;
+	chip->vbus_prepared = true;
+	ctrl &= ~MP2650_CHG_EN;
+	ret = i2c_smbus_write_byte_data(client, MP2650_CONTROL, ctrl);
+	if (ret < 0)
+		goto restore;
+	/* 4.75 V base plus five 50 mV steps. Limit the output to 500 mA. */
+	voltage = (voltage & ~MP2650_OTG_VSEL) | 5;
+	ilim = (ilim & ~MP2650_OTG_ILIM) | 2;
+	ret = i2c_smbus_write_byte_data(client, MP2650_OTG_VOLTAGE, voltage);
+	if (ret < 0)
+		goto restore;
+	ret = i2c_smbus_write_byte_data(client, MP2650_OTG_CURRENT, ilim);
+	if (ret < 0)
+		goto restore;
+	ret = i2c_smbus_read_byte_data(client, MP2650_OTG_VOLTAGE);
+	if (ret != voltage) {
+		ret = ret < 0 ? ret : -EIO;
+		goto restore;
+	}
+	ret = i2c_smbus_read_byte_data(client, MP2650_OTG_CURRENT);
+	if (ret != ilim) {
+		ret = ret < 0 ? ret : -EIO;
+		goto restore;
+	}
+	ret = i2c_smbus_read_byte_data(client, MP2650_STATUS);
+	if (ret < 0 || (ret & (MP2650_ACOK | MP2650_CHG_STAT))) {
+		ret = ret < 0 ? ret : -EBUSY;
+		goto restore;
+	}
+	/*
+	 * The board vendor enables burst mode and holds this startup override
+	 * until the converter has been running for 10 ms.
+	 */
+	chip->boost_prepared = true;
+	ret = i2c_smbus_write_byte_data(client, MP2650_ACCESS_KEY, MP2650_ACCESS_UNLOCK);
+	if (ret < 0)
+		goto restore;
+	burst = i2c_smbus_read_byte_data(client, MP2650_BOOST_BURST);
+	if (burst < 0) {
+		ret = burst;
+		goto restore;
+	}
+	ret = i2c_smbus_read_byte_data(client, MP2650_BOOST_STARTUP);
+	if (ret) {
+		ret = ret < 0 ? ret : -EBUSY;
+		goto restore;
+	}
+	chip->saved_boost_burst = burst;
+	chip->boost_saved = true;
+	ret = i2c_smbus_write_byte_data(client, MP2650_BOOST_BURST, 0);
+	if (ret < 0)
+		goto restore;
+	ret = i2c_smbus_write_byte_data(client, MP2650_BOOST_STARTUP, 0x20);
+	if (ret < 0)
+		goto restore;
+	gpiod_set_value_cansleep(chip->otg_enable, 1);
+	ret = i2c_smbus_write_byte_data(client, MP2650_CONTROL, ctrl | MP2650_OTG_EN);
+	if (ret < 0)
+		goto restore;
+	ret = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ret < 0 || !(ret & MP2650_OTG_EN)) {
+		ret = ret < 0 ? ret : -EIO;
+		goto restore;
+	}
+	usleep_range(10000, 11000);
+	ret = i2c_smbus_write_byte_data(client, MP2650_BOOST_STARTUP, 0);
+	if (ret < 0)
+		goto restore;
+	ret = i2c_smbus_write_byte_data(client, MP2650_ACCESS_KEY, 0);
+	if (ret < 0)
+		goto restore;
+	gpiod_set_value_cansleep(chip->input_disable, 1);
+	chip->sourcing = true;
+	/* Keep the watchdog worker running while an accessory draws power. */
+	pm_stay_awake(&client->dev);
+	return 0;
+
+restore:
+	rollback = mp2650_vbus_off(chip);
+	if (rollback)
+		dev_err(&client->dev, "cannot restore after VBUS failure: %d\n", rollback);
+	return ret;
+}
+
+static int mp2650_vbus_disable(struct regulator_dev *rdev)
+{
+	struct mp2650 *chip = rdev_get_drvdata(rdev);
+
+	guard(mutex)(&chip->lock);
+	return mp2650_vbus_off(chip);
+}
+
+static int mp2650_vbus_is_enabled(struct regulator_dev *rdev)
+{
+	struct mp2650 *chip = rdev_get_drvdata(rdev);
+	int ret;
+
+	guard(mutex)(&chip->lock);
+	ret = i2c_smbus_read_byte_data(chip->client, MP2650_CONTROL);
+	return ret < 0 ? ret : chip->sourcing && !!(ret & MP2650_OTG_EN);
+}
+
+static const struct regulator_ops mp2650_vbus_ops = {
+	.enable = mp2650_vbus_enable,
+	.disable = mp2650_vbus_disable,
+	.is_enabled = mp2650_vbus_is_enabled,
+	.list_voltage = regulator_list_voltage_linear,
+};
+
+static const struct regulator_desc mp2650_vbus_desc = {
+	.name = "mp2650-usb-otg-vbus",
+	.of_match = "usb-otg-vbus",
+	.type = REGULATOR_VOLTAGE,
+	.owner = THIS_MODULE,
+	.ops = &mp2650_vbus_ops,
+	.n_voltages = 1,
+	.min_uV = 5000000,
+	.fixed_uV = 5000000,
+};
+
+static void mp2650_stop_vbus(void *data)
+{
+	struct mp2650 *chip = data;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+	ret = mp2650_vbus_off(chip);
+	if (ret)
+		dev_warn(&chip->client->dev, "cannot stop VBUS: %d\n", ret);
+}
+
+static void mp2650_disable_wakeup(void *data)
+{
+	device_init_wakeup(data, false);
+}
+
+static int mp2650_register_vbus(struct mp2650 *chip)
+{
+	struct device *dev = &chip->client->dev;
+	struct regulator_config config = { .dev = dev, .driver_data = chip };
+	struct regulator_dev *rdev;
+	int ret;
+
+	struct fwnode_handle *node __free(fwnode_handle) =
+		device_get_named_child_node(dev, "usb-otg-vbus");
+	if (!node)
+		return 0;
+	chip->otg_enable = devm_gpiod_get(dev, "otg-enable", GPIOD_OUT_LOW);
+	if (IS_ERR(chip->otg_enable))
+		return PTR_ERR(chip->otg_enable);
+	chip->input_disable = devm_gpiod_get(dev, "input-disable", GPIOD_OUT_LOW);
+	if (IS_ERR(chip->input_disable))
+		return PTR_ERR(chip->input_disable);
+	ret = device_init_wakeup(dev, true);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, mp2650_disable_wakeup, dev);
+	if (ret)
+		return ret;
+	rdev = devm_regulator_register(dev, &mp2650_vbus_desc, &config);
+	if (IS_ERR(rdev))
+		return PTR_ERR(rdev);
+	/* Stop output before devres releases the regulator and its GPIOs. */
+	return devm_add_action_or_reset(dev, mp2650_stop_vbus, chip);
+}
+
 static void mp2650_poll(struct work_struct *work)
 {
 	struct mp2650 *chip = container_of(to_delayed_work(work), struct mp2650, poll);
@@ -81,6 +378,20 @@ static void mp2650_poll(struct work_struct *work)
 
 	status = i2c_smbus_read_byte_data(chip->client, MP2650_STATUS);
 	health = mp2650_health(i2c_smbus_read_byte_data(chip->client, MP2650_FAULT));
+	scoped_guard(mutex, &chip->lock) {
+		if (chip->sourcing) {
+			int ctrl = i2c_smbus_read_byte_data(chip->client, MP2650_CONTROL);
+
+			/* Service the existing watchdog only while sourcing VBUS. */
+			if (health != POWER_SUPPLY_HEALTH_GOOD || ctrl < 0 ||
+			    !(ctrl & MP2650_OTG_EN)) {
+				mp2650_vbus_off(chip);
+			} else if (!(ctrl & (MP2650_REG_RESET | MP2650_WDT_RESET))) {
+				i2c_smbus_write_byte_data(chip->client, MP2650_CONTROL,
+							  ctrl | MP2650_WDT_RESET);
+			}
+		}
+	}
 	if (status >= 0 && health >= 0) {
 		status &= MP2650_ACOK | MP2650_CHG_STAT;
 		if (chip->status != status || chip->health != health) {
@@ -285,6 +596,7 @@ static void mp2650_restore(void *data)
 
 static void mp2650_shutdown(struct i2c_client *client)
 {
+	mp2650_stop_vbus(i2c_get_clientdata(client));
 	mp2650_restore(i2c_get_clientdata(client));
 }
 
@@ -331,6 +643,9 @@ static int mp2650_probe(struct i2c_client *client)
 	chip->psy = devm_power_supply_register(dev, &mp2650_desc, &cfg);
 	if (IS_ERR(chip->psy))
 		return PTR_ERR(chip->psy);
+	ret = mp2650_register_vbus(chip);
+	if (ret)
+		return dev_err_probe(dev, ret, "cannot register USB VBUS\n");
 
 	ret = devm_delayed_work_autocancel(dev, &chip->poll, mp2650_poll);
 	if (ret)

@@ -708,6 +708,7 @@ config CHARGER_MP2629
 config CHARGER_MP2650
 	tristate "Monolithic Power Systems MP2650 charger"
 	depends on I2C
+	depends on REGULATOR
 	help
 	  Read the charge state and programmed current limits of an MP2650
 	  charger. Allow charging to be paused and restored without
