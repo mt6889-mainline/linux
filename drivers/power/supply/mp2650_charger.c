@@ -162,6 +162,8 @@ static int mp2650_get_property(struct power_supply *psy,
 			return ret;
 		if (prop == POWER_SUPPLY_PROP_ONLINE)
 			val->intval = !!(ret & MP2650_ACOK);
+		else if (!(ret & MP2650_ACOK))
+			val->intval = POWER_SUPPLY_STATUS_DISCHARGING;
 		else
 			val->intval = status[FIELD_GET(MP2650_CHG_STAT, ret)];
 		break;

@@ -1880,6 +1880,11 @@ static int bq27xxx_battery_current_and_status(
 	int curr;
 	int flags;
 
+	/* AverageCurrent can keep the old sign well after a cable change. */
+	if (di->charger && val_status && !val_curr &&
+	    !power_supply_get_property(di->charger, POWER_SUPPLY_PROP_STATUS, val_status))
+		return 0;
+
 	curr = bq27xxx_read(di, BQ27XXX_REG_AI, false);
 	if (curr < 0) {
 		dev_err(di->dev, "error reading current\n");
