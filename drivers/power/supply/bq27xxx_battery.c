@@ -2422,15 +2422,33 @@ EXPORT_SYMBOL_GPL(bq27xxx_battery_teardown);
 static int bq27xxx_battery_suspend(struct device *dev)
 {
 	struct bq27xxx_device_info *di = dev_get_drvdata(dev);
+	int ret = 0;
 
-	cancel_delayed_work_sync(&di->work);
-	return 0;
+	if (!di->charger) {
+		cancel_delayed_work_sync(&di->work);
+		return 0;
+	}
+
+	/* Supply changes can queue another poll while the bus is asleep. */
+	disable_delayed_work_sync(&di->work);
+	scoped_guard(mutex, &di->lock) {
+		/* The low-charge guard cannot run while suspended. */
+		if (di->charge_inhibited)
+			ret = bq28z610_resume_charge(di);
+	}
+	if (ret) {
+		enable_delayed_work(&di->work);
+		schedule_delayed_work(&di->work, 0);
+	}
+	return ret;
 }
 
 static int bq27xxx_battery_resume(struct device *dev)
 {
 	struct bq27xxx_device_info *di = dev_get_drvdata(dev);
 
+	if (di->charger)
+		enable_delayed_work(&di->work);
 	schedule_delayed_work(&di->work, 0);
 	return 0;
 }
