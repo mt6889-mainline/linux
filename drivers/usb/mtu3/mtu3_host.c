@@ -13,6 +13,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/platform_device.h>
 #include <linux/regmap.h>
 
 #include "mtu3.h"
@@ -341,6 +342,9 @@ int ssusb_host_suspend(struct ssusb_mtk *ssusb)
 static void ssusb_host_setup(struct ssusb_mtk *ssusb)
 {
 	host_ports_num_get(ssusb);
+	ssusb->host_role_reinit = ssusb->dr_mode == USB_DR_MODE_OTG &&
+		ssusb->u2_ports == 1 && !ssusb->u3_ports &&
+		of_device_is_compatible(ssusb->dev->of_node, "mediatek,mt6885-mtu3");
 
 	/*
 	 * power on host and power on/enable all ports
@@ -390,4 +394,49 @@ void ssusb_host_exit(struct ssusb_mtk *ssusb)
 {
 	of_platform_depopulate(ssusb->dev);
 	ssusb_host_cleanup(ssusb);
+}
+
+int ssusb_host_role_switch(struct ssusb_mtk *ssusb, bool to_host)
+{
+	struct platform_device *child;
+	struct device_node *node;
+	int ret;
+
+	if (!ssusb->host_role_reinit)
+		return 0;
+
+	/* MT6885 shares its only host port with the device controller. */
+	if (!to_host) {
+		of_platform_depopulate(ssusb->dev);
+		return 0;
+	}
+
+	/* A fresh child probe resets xHCI and allocates new command rings. */
+	ret = of_platform_populate(ssusb->dev->of_node, NULL, NULL, ssusb->dev);
+	if (ret)
+		goto remove_child;
+
+	node = of_get_compatible_child(ssusb->dev->of_node, "mediatek,mtk-xhci");
+	if (!node) {
+		ret = -ENODEV;
+		goto remove_child;
+	}
+	child = of_find_device_by_node(node);
+	of_node_put(node);
+	if (!child) {
+		ret = -ENODEV;
+		goto remove_child;
+	}
+
+	/* Do not route the port to a host whose driver could not start. */
+	ret = device_attach(&child->dev);
+	platform_device_put(child);
+	if (ret > 0)
+		return 0;
+	if (!ret)
+		ret = -ENODEV;
+
+remove_child:
+	of_platform_depopulate(ssusb->dev);
+	return ret;
 }

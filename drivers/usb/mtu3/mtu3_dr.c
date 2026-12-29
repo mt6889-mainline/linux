@@ -100,6 +100,22 @@ static void switch_port_to_device(struct ssusb_mtk *ssusb)
 	ssusb_check_clocks(ssusb, check_clk);
 }
 
+static int ssusb_role_set_phy(struct ssusb_mtk *ssusb, enum phy_mode mode)
+{
+	int i, ret;
+
+	/* Keep the shared PHY's ID indication consistent with the port mux. */
+	if (!ssusb->host_role_reinit)
+		return 0;
+
+	for (i = 0; i < ssusb->num_phys; i++) {
+		ret = phy_set_mode(ssusb->phys[i], mode);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 int ssusb_set_vbus(struct otg_switch_mtk *otg_sx, int is_on)
 {
 	struct ssusb_mtk *ssusb = otg_sx_to_ssusb(otg_sx);
@@ -133,6 +149,8 @@ static void ssusb_mode_sw_work(struct work_struct *work)
 	struct mtu3 *mtu = ssusb->u3d;
 	enum usb_role desired_role = otg_sx->desired_role;
 	enum usb_role current_role;
+	unsigned long flags;
+	int ret;
 
 	current_role = ssusb->is_host ? USB_ROLE_HOST : USB_ROLE_DEVICE;
 
@@ -148,17 +166,49 @@ static void ssusb_mode_sw_work(struct work_struct *work)
 
 	dev_dbg(ssusb->dev, "set role : %s\n", usb_role_string(desired_role));
 	mtu3_dbg_trace(ssusb->dev, "set role : %s", usb_role_string(desired_role));
-	pm_runtime_get_sync(ssusb->dev);
+	ret = pm_runtime_resume_and_get(ssusb->dev);
+	if (ret < 0) {
+		dev_err(ssusb->dev, "cannot resume for role switch: %d\n", ret);
+		return;
+	}
 
 	switch (desired_role) {
 	case USB_ROLE_HOST:
+		if (ssusb->host_role_reinit) {
+			/* Flush gadget endpoints while their controller is powered. */
+			spin_lock_irqsave(&mtu->lock, flags);
+			mtu->connected = false;
+			if (mtu->g.speed != USB_SPEED_UNKNOWN)
+				mtu3_gadget_disconnect(mtu);
+			spin_unlock_irqrestore(&mtu->lock, flags);
+		}
+		ret = ssusb_role_set_phy(ssusb, PHY_MODE_USB_HOST);
+		if (ret)
+			goto out;
 		ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_HOST);
 		mtu3_stop(mtu);
+		ret = ssusb_host_role_switch(ssusb, true);
+		if (ret) {
+			dev_err(ssusb->dev, "cannot start host: %d\n", ret);
+			ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_DEVICE);
+			ssusb_role_set_phy(ssusb, PHY_MODE_USB_DEVICE);
+			switch_port_to_device(ssusb);
+			mtu3_start(mtu);
+			goto out;
+		}
+		/* Generate a new connect edge after the host has been reset. */
 		switch_port_to_host(ssusb);
 		ssusb_set_vbus(otg_sx, 1);
 		ssusb->is_host = true;
 		break;
 	case USB_ROLE_DEVICE:
+		/* Remove xHCI before taking its port away, including pending I/O. */
+		ssusb_host_role_switch(ssusb, false);
+		ret = ssusb_role_set_phy(ssusb, PHY_MODE_USB_DEVICE);
+		if (ret) {
+			ssusb_host_role_switch(ssusb, true);
+			goto out;
+		}
 		ssusb_set_force_mode(ssusb, MTU3_DR_FORCE_DEVICE);
 		ssusb->is_host = false;
 		ssusb_set_vbus(otg_sx, 0);
@@ -169,6 +219,7 @@ static void ssusb_mode_sw_work(struct work_struct *work)
 	default:
 		dev_err(ssusb->dev, "invalid role\n");
 	}
+out:
 	pm_runtime_put(ssusb->dev);
 }
 
