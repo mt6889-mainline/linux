@@ -114,7 +114,7 @@ static int mt6360_tcpc_set_vbus(struct tcpci *tcpci, struct tcpci_data *data,
 	}
 	if (ret)
 		return ret;
-	mti->sourcing = source;
+	WRITE_ONCE(mti->sourcing, source);
 
 	/* The external charger owns both the source and sink power paths. */
 	return 1;
@@ -273,10 +273,50 @@ static int mt6360_tcpc_init(struct tcpci *tcpci, struct tcpci_data *tdata)
 	return 0;
 }
 
+static void mt6360_tcpc_recheck_cc(struct mt6360_tcpc_info *mti)
+{
+	struct regmap *regmap = mti->tdata.regmap;
+	unsigned int alert, role, ctrl, cc, pull;
+
+	if (!READ_ONCE(mti->sourcing))
+		return;
+	if (regmap_read(regmap, TCPC_ALERT, &alert) ||
+	    !(alert & TCPC_ALERT_CC_STATUS) ||
+	    (alert & (MT6360_ALERT_MASK & ~TCPC_ALERT_CC_STATUS)))
+		return;
+	if (regmap_read(regmap, TCPC_ROLE_CTRL, &role) ||
+	    (role & TCPC_ROLE_CTRL_DRP) ||
+	    FIELD_GET(TCPC_ROLE_CTRL_RP_VAL, role) != TCPC_ROLE_CTRL_RP_VAL_DEF)
+		return;
+	if (regmap_read(regmap, TCPC_TCPC_CTRL, &ctrl) ||
+	    regmap_read(regmap, TCPC_CC_STATUS, &cc) ||
+	    (cc & (TCPC_CC_STATUS_TOGGLING | TCPC_CC_STATUS_TERM)))
+		return;
+
+	if (ctrl & TCPC_TCPC_CTRL_ORIENTATION) {
+		pull = FIELD_GET(TCPC_ROLE_CTRL_CC2, role);
+		cc = FIELD_GET(TCPC_CC_STATUS_CC2, cc);
+	} else {
+		pull = FIELD_GET(TCPC_ROLE_CTRL_CC1, role);
+		cc = FIELD_GET(TCPC_CC_STATUS_CC1, cc);
+	}
+	if (pull != TCPC_ROLE_CTRL_CC_RP || cc != 1)
+		return;
+
+	/*
+	 * At default Rp, the external-source path can briefly report Ra on
+	 * the active CC pin after VBUS rises. The observed pulse lasts about
+	 * 2 ms. Recheck before TCPM interprets it as source removal. Open-CC
+	 * detachments and other pending alerts retain their normal handling.
+	 */
+	usleep_range(3000, 4000);
+}
+
 static irqreturn_t mt6360_irq(int irq, void *dev_id)
 {
 	struct mt6360_tcpc_info *mti = dev_id;
 
+	mt6360_tcpc_recheck_cc(mti);
 	return tcpci_irq(mti->tcpci);
 }
 
