@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* Monolithic Power Systems MP2650 charger. */
+#include <linux/atomic.h>
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
+#include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
@@ -36,6 +38,7 @@ struct mp2650 {
 	struct i2c_client *client;
 	struct power_supply *psy;
 	struct delayed_work poll;
+	atomic_t settle_polls;
 	struct mutex lock;
 	bool inhibited;
 	int status;
@@ -86,7 +89,19 @@ static void mp2650_poll(struct work_struct *work)
 			power_supply_changed(chip->psy);
 		}
 	}
-	queue_delayed_work(system_freezable_wq, &chip->poll, round_jiffies_relative(5 * HZ));
+	/* Input detection can precede ACOK and the start of charging. */
+	queue_delayed_work(system_freezable_wq, &chip->poll,
+			   atomic_dec_if_positive(&chip->settle_polls) >= 0 ?
+			   msecs_to_jiffies(200) : round_jiffies_relative(5 * HZ));
+}
+
+static irqreturn_t mp2650_input_changed(int irq, void *data)
+{
+	struct mp2650 *chip = data;
+
+	atomic_set(&chip->settle_polls, 5);
+	mod_delayed_work(system_freezable_wq, &chip->poll, 0);
+	return IRQ_HANDLED;
 }
 
 static const enum power_supply_property mp2650_properties[] = {
@@ -320,6 +335,12 @@ static int mp2650_probe(struct i2c_client *client)
 	ret = devm_delayed_work_autocancel(dev, &chip->poll, mp2650_poll);
 	if (ret)
 		return ret;
+	if (client->irq > 0) {
+		ret = devm_request_threaded_irq(dev, client->irq, NULL, mp2650_input_changed,
+						IRQF_ONESHOT, "mp2650-input", chip);
+		if (ret)
+			dev_warn(dev, "input IRQ unavailable, polling: %d\n", ret);
+	}
 	queue_delayed_work(system_freezable_wq, &chip->poll, HZ);
 	return 0;
 }
