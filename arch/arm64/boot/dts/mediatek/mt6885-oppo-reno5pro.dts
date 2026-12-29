@@ -1089,6 +1089,7 @@
 	mediatek,eye-vrt = <7>;
 	mediatek,eye-term = <7>;
 	mediatek,eye-rev6 = <2>;
+	mediatek,discth = <11>;
 };
 
 /* LK leaves the Samsung command-mode panel in dual-pipe DSC mode. */
