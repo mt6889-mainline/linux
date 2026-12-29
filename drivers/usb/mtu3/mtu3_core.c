@@ -346,6 +346,8 @@ void mtu3_dev_on_off(struct mtu3 *mtu, int is_on)
 	else
 		mtu3_hs_softconn_set(mtu, is_on);
 
+	/* softconnect is the gadget request, retained across system sleep. */
+	mtu->pullup_enabled = !!is_on;
 	dev_info(mtu->dev, "gadget (%s) pullup D%s\n",
 		usb_speed_string(mtu->speed), is_on ? "+" : "-");
 }
@@ -1026,12 +1028,11 @@ bool ssusb_gadget_ip_sleep_check(struct ssusb_mtk *ssusb)
 	if (!mtu)
 		return true;
 
-	/* device is started and pullup D+, ip can sleep */
-	if (mtu->is_active && mtu->softconnect)
-		return true;
+	/* A disconnected MT6885 gadget never asserts IP_SLEEP_STS. */
+	if (of_device_is_compatible(ssusb->dev->of_node, "mediatek,mt6885-mtu3"))
+		return mtu->is_active && mtu->pullup_enabled;
 
-	/* ip can't sleep if not pullup D+ when support device mode */
-	return false;
+	return mtu->is_active && mtu->softconnect;
 }
 
 int ssusb_gadget_suspend(struct ssusb_mtk *ssusb, pm_message_t msg)
