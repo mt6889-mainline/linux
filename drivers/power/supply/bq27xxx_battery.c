@@ -1925,11 +1925,39 @@ static int bq27xxx_battery_current_and_status(
 	return 0;
 }
 
+/* A weak USB source can leave the pack discharging even with input present. */
+static bool bq28z610_can_hold(struct bq27xxx_device_info *di, int capacity)
+{
+	union power_supply_propval online;
+
+	return capacity > 10 && capacity <= 100 &&
+	       !power_supply_get_property(di->charger, POWER_SUPPLY_PROP_ONLINE, &online) &&
+	       online.intval;
+}
+
+static int bq28z610_resume_charge(struct bq27xxx_device_info *di)
+{
+	const union power_supply_propval automatic = {
+		.intval = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO,
+	};
+	int ret;
+
+	lockdep_assert_held(&di->lock);
+	ret = power_supply_set_property(di->charger, POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+					&automatic);
+	if (!ret)
+		di->charge_inhibited = false;
+	else
+		dev_warn_ratelimited(di->dev, "cannot resume charging: %d\n", ret);
+	return ret;
+}
+
 static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
 {
 	union power_supply_propval status = di->last_status;
 	struct bq27xxx_reg_cache cache = {0, };
 	bool has_singe_flag = di->opts & BQ27XXX_O_ZERO;
+	unsigned int interval = poll_interval;
 
 	cache.flags = bq27xxx_read(di, BQ27XXX_REG_FLAGS, has_singe_flag);
 	if (di->chip == BQ27000 && (cache.flags & 0xff) == 0xff)
@@ -1945,6 +1973,9 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
 			bq27xxx_battery_current_and_status(di, NULL, &status, &cache);
 	}
 
+	if (di->charge_inhibited && !bq28z610_can_hold(di, cache.capacity))
+		bq28z610_resume_charge(di);
+
 	if ((di->cache.capacity != cache.capacity) ||
 	    (di->cache.flags != cache.flags) ||
 	    (di->last_status.intval != status.intval)) {
@@ -1957,8 +1988,10 @@ static void bq27xxx_battery_update_unlocked(struct bq27xxx_device_info *di)
 
 	di->last_update = jiffies;
 
-	if (!di->removed && poll_interval > 0)
-		mod_delayed_work(system_percpu_wq, &di->work, poll_interval * HZ);
+	if (di->charge_inhibited)
+		interval = min_not_zero(interval, 10U);
+	if (!di->removed && interval > 0)
+		mod_delayed_work(system_percpu_wq, &di->work, interval * HZ);
 }
 
 void bq27xxx_battery_update(struct bq27xxx_device_info *di)
@@ -2138,6 +2171,9 @@ static int bq27xxx_battery_get_property(struct power_supply *psy,
 	int ret = 0;
 	struct bq27xxx_device_info *di = power_supply_get_drvdata(psy);
 
+	if (di->charger && psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
+		return power_supply_get_property(di->charger, psp, val);
+
 	mutex_lock(&di->lock);
 	if (time_is_before_jiffies(di->last_update + 5 * HZ))
 		bq27xxx_battery_update_unlocked(di);
@@ -2229,6 +2265,74 @@ static int bq27xxx_battery_get_property(struct power_supply *psy,
 	return ret;
 }
 
+static int bq28z610_set_property(struct power_supply *psy, enum power_supply_property prop,
+				 const union power_supply_propval *val)
+{
+	struct bq27xxx_device_info *di = power_supply_get_drvdata(psy);
+	int ret;
+
+	if (prop != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
+		return -EINVAL;
+
+	guard(mutex)(&di->lock);
+	if (di->removed)
+		return -ENODEV;
+	if (val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO)
+		return bq28z610_resume_charge(di);
+	if (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE)
+		return -EINVAL;
+	if (!bq28z610_can_hold(di, bq27xxx_battery_read_soc(di)))
+		return -EAGAIN;
+
+	ret = power_supply_set_property(di->charger, prop, val);
+	/* A failed readback can follow a successful write. Undo it or retry. */
+	di->charge_inhibited = true;
+	if (ret)
+		bq28z610_resume_charge(di);
+	if (di->charge_inhibited)
+		mod_delayed_work(system_percpu_wq, &di->work, HZ / 2);
+	return ret;
+}
+
+static int bq28z610_property_is_writeable(struct power_supply *psy,
+					  enum power_supply_property prop)
+{
+	return prop == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+}
+
+static int bq28z610_setup_charger(struct bq27xxx_device_info *di,
+				  struct power_supply_desc *desc)
+{
+	struct device_node *np = di->dev->of_node;
+	enum power_supply_property *props;
+	struct power_supply *charger;
+
+	/* Only delegate to a single charger with reversible charge inhibition. */
+	if (of_property_count_u32_elems(np, "power-supplies") != 1)
+		return 0;
+	struct device_node *supply __free(device_node) = of_parse_phandle(np, "power-supplies", 0);
+
+	if (!of_device_is_compatible(supply, "mps,mp2650"))
+		return 0;
+	charger = devm_power_supply_get_by_reference(di->dev, "power-supplies");
+	if (IS_ERR(charger))
+		return PTR_ERR(charger);
+	if (!charger)
+		return -EPROBE_DEFER;
+
+	props = devm_kmalloc_array(di->dev, desc->num_properties + 1, sizeof(*props), GFP_KERNEL);
+	if (!props)
+		return -ENOMEM;
+	memcpy(props, desc->properties, desc->num_properties * sizeof(*props));
+	props[desc->num_properties++] = POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+	desc->properties = props;
+	desc->charge_behaviours = charger->desc->charge_behaviours;
+	desc->set_property = bq28z610_set_property;
+	desc->property_is_writeable = bq28z610_property_is_writeable;
+	di->charger = charger;
+	return 0;
+}
+
 static void bq27xxx_external_power_changed(struct power_supply *psy)
 {
 	struct bq27xxx_device_info *di = power_supply_get_drvdata(psy);
@@ -2267,6 +2371,12 @@ int bq27xxx_battery_setup(struct bq27xxx_device_info *di)
 	psy_desc->get_property = bq27xxx_battery_get_property;
 	psy_desc->external_power_changed = bq27xxx_external_power_changed;
 
+	if (di->chip == BQ28Z610) {
+		ret = bq28z610_setup_charger(di, psy_desc);
+		if (ret)
+			return ret;
+	}
+
 	/* Cancel the poll work after the power_supply is unregistered. */
 	ret = devm_delayed_work_autocancel(di->dev, &di->work,
 					   bq27xxx_battery_poll);
@@ -2298,6 +2408,8 @@ void bq27xxx_battery_teardown(struct bq27xxx_device_info *di)
 	/* Set removed to avoid bq27xxx_battery_update() re-queuing the work */
 	mutex_lock(&di->lock);
 	di->removed = true;
+	if (di->charge_inhibited)
+		bq28z610_resume_charge(di);
 	mutex_unlock(&di->lock);
 }
 EXPORT_SYMBOL_GPL(bq27xxx_battery_teardown);
