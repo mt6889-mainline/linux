@@ -24,6 +24,16 @@ static inline int mt6885_dvfs_set_voltage(struct device *dev, struct regulator *
 }
 #endif
 
+/*
+ * The MCU mux caches its parent's rate. Read the PLL itself so its
+ * uncached provider checks the mux and divider, including all four A77
+ * PLLs, before we use the result for a voltage change or rollback.
+ */
+static inline unsigned long mt6885_dvfs_get_rate(struct clk *mux)
+{
+	return clk_get_rate(clk_get_parent(mux));
+}
+
 /* Verify the rate after the provider has reconnected the CPU or CCI. */
 static inline int mt6885_dvfs_set_rate(struct clk *pll, unsigned long rate)
 {

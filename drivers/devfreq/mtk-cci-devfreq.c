@@ -151,24 +151,31 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
 	struct clk *cci_pll;
 	struct dev_pm_opp *opp;
-	unsigned long opp_rate;
+	unsigned long opp_rate, old_rate = 0;
 	u32 bw = 0;
 	int voltage, pre_voltage, inter_voltage, target_voltage, ret;
 
 	if (!drv)
 		return -EINVAL;
 
-	if (drv->pre_freq == *freq)
+	if (!drv->soc_data->shared_vtrack && drv->pre_freq == *freq)
 		return 0;
 
 	mutex_lock(&drv->reg_lock);
 
 	inter_voltage = drv->inter_voltage;
 	cci_pll = clk_get_parent(drv->cci_clk);
-	if (drv->soc_data->shared_vtrack &&
-	    (!cci_pll || clk_is_match(cci_pll, drv->inter_clk))) {
-		ret = -EIO;
-		goto out_unlock;
+	if (drv->soc_data->shared_vtrack) {
+		old_rate = clk_get_rate(cci_pll);
+		if (!old_rate || clk_is_match(cci_pll, drv->inter_clk)) {
+			ret = -EIO;
+			goto out_unlock;
+		}
+		if (drv->pre_freq == *freq && old_rate <= *freq &&
+		    *freq - old_rate <= MT6885_PLL_STEP_HZ) {
+			ret = 0;
+			goto out_unlock;
+		}
 	}
 
 	opp_rate = *freq;
@@ -202,8 +209,6 @@ static int mtk_ccifreq_target(struct device *dev, unsigned long *freq,
 	}
 
 	if (drv->soc_data->shared_vtrack) {
-		unsigned long old_rate = clk_get_rate(cci_pll);
-
 		/* The MT6885 provider owns the temporary bypass. */
 		*freq = opp_rate;
 		ret = mt6885_dvfs_set_rate(cci_pll, opp_rate);
@@ -304,8 +309,8 @@ static int mt6885_ccifreq_get_cur_freq(struct device *dev, unsigned long *freq)
 	struct mtk_ccifreq_drv *drv = dev_get_drvdata(dev);
 
 	guard(mutex)(&drv->reg_lock);
-	*freq = clk_get_rate(drv->cci_clk);
-	return 0;
+	*freq = mt6885_dvfs_get_rate(drv->cci_clk);
+	return *freq ? 0 : -EIO;
 }
 
 static struct devfreq_dev_profile mt6885_ccifreq_profile = {
@@ -414,7 +419,7 @@ static ssize_t voltage_offset_uv_store(struct device *dev, struct device_attribu
 		return count;
 
 	/* Never trim using the previous OPP after a failed clock switch. */
-	rate = clk_get_rate(drv->cci_clk);
+	rate = mt6885_dvfs_get_rate(drv->cci_clk);
 	if (!rate || rate > drv->pre_freq || drv->pre_freq - rate > MT6885_PLL_STEP_HZ ||
 	    clk_is_match(clk_get_parent(drv->cci_clk), drv->inter_clk))
 		return -EAGAIN;

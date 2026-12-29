@@ -279,9 +279,12 @@ static int mtk_cpufreq_set_target(struct cpufreq_policy *policy,
 
 	inter_vproc = info->intermediate_voltage;
 
-	pre_freq_hz = clk_get_rate(cpu_clk);
-
 	mutex_lock(&info->reg_lock);
+	pre_freq_hz = clk_get_rate(info->soc_data->shared_vtrack ? armpll : cpu_clk);
+	if (info->soc_data->shared_vtrack && !pre_freq_hz) {
+		ret = -EIO;
+		goto out;
+	}
 
 	if (unlikely(info->pre_vproc <= 0))
 		pre_vproc = regulator_get_voltage(info->proc_reg);
@@ -706,8 +709,13 @@ static void mtk_cpufreq_exit(struct cpufreq_policy *policy)
 /* MT6885 OPPs are whole MHz. A PLL step can truncate up to two kHz. */
 static unsigned int mt6885_cpufreq_get(unsigned int cpu)
 {
-	unsigned int khz = cpufreq_generic_get(cpu);
-	unsigned int nominal = roundup(khz, KHZ_PER_MHZ);
+	struct cpufreq_policy *policy = cpufreq_cpu_get_raw(cpu);
+	unsigned int khz, nominal;
+
+	if (!policy || IS_ERR_OR_NULL(policy->clk))
+		return 0;
+	khz = mt6885_dvfs_get_rate(policy->clk) / HZ_PER_KHZ;
+	nominal = roundup(khz, KHZ_PER_MHZ);
 
 	if (nominal - khz <= DIV_ROUND_UP(MT6885_PLL_STEP_HZ, HZ_PER_KHZ))
 		return nominal;
