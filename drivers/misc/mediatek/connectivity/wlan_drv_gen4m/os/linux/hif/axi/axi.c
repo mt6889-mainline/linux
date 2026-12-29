@@ -999,7 +999,7 @@ int32_t glBusSetIrq(void *pvData, void *pfnIsr, void *pvCookie)
 #ifdef CONFIG_OF
 	struct device_node *node = NULL;
 #endif
-	int ret = 0, en_wake_ret = 0;
+	int ret;
 
 	ASSERT(pvData);
 	if (!pvData)
@@ -1041,10 +1041,7 @@ int32_t glBusSetIrq(void *pvData, void *pfnIsr, void *pvCookie)
 				prHifInfo->u4IrqId, ret);
 		goto exit;
 	}
-	en_wake_ret = enable_irq_wake(prHifInfo->u4IrqId);
-	if (en_wake_ret)
-		DBGLOG(INIT, INFO, "enable_irq_wake(%u) ERROR(%d)\n",
-				prHifInfo->u4IrqId, en_wake_ret);
+	prHifInfo->data_wake_armed = false;
 #if (CFG_SUPPORT_CONNINFRA == 1)
 	ret = request_threaded_irq(prHifInfo->u4IrqId_1,
 		mtk_sw_int_top_handler,
@@ -1055,13 +1052,15 @@ int32_t glBusSetIrq(void *pvData, void *pfnIsr, void *pvCookie)
 	if (ret != 0) {
 		DBGLOG(INIT, INFO, "request_irq(%u) ERROR(%d)\n",
 				prHifInfo->u4IrqId_1, ret);
+		free_irq(prHifInfo->u4IrqId, prGlueInfo);
 		goto exit;
 	}
 
-	en_wake_ret = enable_irq_wake(prHifInfo->u4IrqId_1);
-	if (en_wake_ret)
-		DBGLOG(INIT, INFO, "enable_irq_wake(%u) ERROR(%d)\n",
-				prHifInfo->u4IrqId_1, en_wake_ret);
+	/* Firmware recovery has its own interrupt, separate from RX/TX. */
+	if (enable_irq_wake(prHifInfo->u4IrqId_1))
+		dev_warn(&pdev->dev, "cannot arm firmware wake IRQ\n");
+	else
+		prHifInfo->fw_wake_armed = true;
 #endif
 
 exit:
@@ -1101,9 +1100,17 @@ void glBusFreeIrq(void *pvData, void *pvCookie)
 	prHifInfo = &prGlueInfo->rHifInfo;
 	pdev = prHifInfo->pdev;
 
+	if (prHifInfo->data_wake_armed) {
+		disable_irq_wake(prHifInfo->u4IrqId);
+		prHifInfo->data_wake_armed = false;
+	}
 	synchronize_irq(prHifInfo->u4IrqId);
 	free_irq(prHifInfo->u4IrqId, prGlueInfo);
 #if (CFG_SUPPORT_CONNINFRA == 1)
+	if (prHifInfo->fw_wake_armed) {
+		disable_irq_wake(prHifInfo->u4IrqId_1);
+		prHifInfo->fw_wake_armed = false;
+	}
 	synchronize_irq(prHifInfo->u4IrqId_1);
 	free_irq(prHifInfo->u4IrqId_1, prGlueInfo->prAdapter);
 #endif

@@ -176,8 +176,10 @@ struct GL_HIF_INFO {
 	struct HIF_MEM_OPS rMemOps;
 
 	uint32_t u4IrqId;
+	bool data_wake_armed;
 #if (CFG_SUPPORT_CONNINFRA == 1)
 	uint32_t u4IrqId_1;
+	bool fw_wake_armed;
 #endif
 	int32_t u4HifCnt;
 

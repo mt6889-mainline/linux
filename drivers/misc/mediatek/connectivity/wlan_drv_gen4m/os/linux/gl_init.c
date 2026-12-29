@@ -1174,8 +1174,13 @@ static const struct ieee80211_txrx_stypes
 
 #ifdef CONFIG_PM
 static const struct wiphy_wowlan_support mtk_wlan_wowlan_support = {
+#ifdef _HIF_AXI
+	/* The AXI data IRQ cannot distinguish magic packets or disconnects. */
+	.flags = WIPHY_WOWLAN_ANY,
+#else
 	.flags = WIPHY_WOWLAN_MAGIC_PKT | WIPHY_WOWLAN_DISCONNECT |
 		 WIPHY_WOWLAN_ANY,
+#endif
 };
 #endif
 

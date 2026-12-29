@@ -6267,6 +6267,19 @@ int mtk_cfg80211_suspend(struct wiphy *wiphy,
 
 
 	if (prGlueInfo && prGlueInfo->prAdapter) {
+#ifdef _HIF_AXI
+		struct GL_HIF_INFO *hif = &prGlueInfo->rHifInfo;
+
+		if (wow && wow->any && !hif->data_wake_armed) {
+			int ret = enable_irq_wake(hif->u4IrqId);
+
+			if (ret) {
+				kalHaltUnlock();
+				return ret;
+			}
+			hif->data_wake_armed = true;
+		}
+#endif
 		set_bit(SUSPEND_FLAG_FOR_WAKEUP_REASON,
 			&prGlueInfo->prAdapter->ulSuspendFlag);
 		set_bit(SUSPEND_FLAG_CLEAR_WHEN_RESUME,
@@ -6310,6 +6323,12 @@ int mtk_cfg80211_resume(struct wiphy *wiphy)
 	if (prAdapter == NULL)
 		goto end;
 
+#ifdef _HIF_AXI
+	if (prGlueInfo->rHifInfo.data_wake_armed) {
+		disable_irq_wake(prGlueInfo->rHifInfo.u4IrqId);
+		prGlueInfo->rHifInfo.data_wake_armed = false;
+	}
+#endif
 	clear_bit(SUSPEND_FLAG_CLEAR_WHEN_RESUME,
 		  &prAdapter->ulSuspendFlag);
 
