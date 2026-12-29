@@ -5,13 +5,16 @@
  * Author: ChiYuan Huang <cy_huang@richtek.com>
  */
 
+#include <linux/bitfield.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
+#include <linux/regulator/consumer.h>
 #include <linux/usb/tcpci.h>
 #include <linux/usb/tcpm.h>
 
@@ -47,6 +50,7 @@
 #define MT6360_OPEN40M_ENABLE	BIT(7)
 /* MT6360_REG_CTDCTRL2 */
 #define MT6360_RPONESHOT_ENABLE	BIT(6)
+#define MT6360_RPDET_DISABLE	BIT(7)
 
 #define MT6360_ALERT_MASK	(TCPC_ALERT_TX_SUCCESS | TCPC_ALERT_TX_FAILED | \
 				 TCPC_ALERT_TX_DISCARDED | TCPC_ALERT_RX_STATUS | \
@@ -57,9 +61,64 @@ struct mt6360_tcpc_info {
 	struct tcpci_data tdata;
 	struct tcpci *tcpci;
 	struct device *dev;
+	struct regulator *vbus;
+	bool sourcing;
 	bool irq_ready;
 	int irq;
 };
+
+static int mt6360_tcpc_start_toggling(struct tcpci *tcpci, struct tcpci_data *data,
+				      enum typec_cc_status cc)
+{
+	return regmap_clear_bits(data->regmap, MT6360_REG_CTDCTRL2, MT6360_RPDET_DISABLE);
+}
+
+static int mt6360_tcpc_set_vbus(struct tcpci *tcpci, struct tcpci_data *data,
+				bool source, bool sink)
+{
+	struct mt6360_tcpc_info *mti = container_of(data, struct mt6360_tcpc_info, tdata);
+	unsigned int power, cc, cc1, cc2;
+	int ret;
+
+	if (source && sink)
+		return -EINVAL;
+	if (mti->sourcing == source)
+		return 1;
+	if (source) {
+		/* TCPM must have resolved a sink attachment before powering the cable. */
+		ret = regmap_read(data->regmap, TCPC_CC_STATUS, &cc);
+		if (ret)
+			return ret;
+		if (cc & (TCPC_CC_STATUS_TOGGLING | TCPC_CC_STATUS_TERM))
+			return -EBUSY;
+		cc1 = FIELD_GET(TCPC_CC_STATUS_CC1, cc);
+		cc2 = FIELD_GET(TCPC_CC_STATUS_CC2, cc);
+		if (!((cc1 == 2 && cc2 <= 1) || (cc2 == 2 && cc1 <= 1)))
+			return -ENOTCONN;
+		ret = regmap_read(data->regmap, TCPC_POWER_STATUS, &power);
+		if (ret)
+			return ret;
+		if (!(power & TCPC_POWER_STATUS_VBUS_DET) ||
+		    (power & (TCPC_POWER_STATUS_UNINIT | TCPC_POWER_STATUS_VBUS_PRES |
+			      TCPC_POWER_STATUS_SINKING_VBUS)))
+			return -EBUSY;
+		/* The vendor stops automatic Rp connection in a fixed source role. */
+		ret = regmap_set_bits(data->regmap, MT6360_REG_CTDCTRL2, MT6360_RPDET_DISABLE);
+		if (ret)
+			return ret;
+		ret = regulator_enable(mti->vbus);
+		if (ret)
+			regmap_clear_bits(data->regmap, MT6360_REG_CTDCTRL2, MT6360_RPDET_DISABLE);
+	} else {
+		ret = regulator_disable(mti->vbus);
+	}
+	if (ret)
+		return ret;
+	mti->sourcing = source;
+
+	/* The external charger owns both the source and sink power paths. */
+	return 1;
+}
 
 static inline int mt6360_tcpc_write16(struct regmap *regmap,
 				      unsigned int reg, u16 val)
@@ -232,6 +291,14 @@ static int mt6360_tcpc_probe(struct platform_device *pdev)
 
 	mti->dev = &pdev->dev;
 	mti->tdata.set_vconn = mt6360_tcpc_set_vconn;
+	if (device_property_present(mti->dev, "vbus-supply")) {
+		mti->vbus = devm_regulator_get(mti->dev, "vbus");
+		if (IS_ERR(mti->vbus))
+			return dev_err_probe(mti->dev, PTR_ERR(mti->vbus),
+					     "cannot get VBUS supply\n");
+		mti->tdata.set_vbus = mt6360_tcpc_set_vbus;
+		mti->tdata.start_drp_toggling = mt6360_tcpc_start_toggling;
+	}
 
 	mti->tdata.regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!mti->tdata.regmap) {
@@ -281,6 +348,8 @@ static void mt6360_tcpc_remove(struct platform_device *pdev)
 	disable_irq(mti->irq);
 	mt6360_tcpc_write16(mti->tdata.regmap, TCPC_ALERT_MASK, 0);
 	tcpci_unregister_port(mti->tcpci);
+	if (mti->sourcing)
+		regulator_disable(mti->vbus);
 }
 
 static int __maybe_unused mt6360_tcpc_suspend(struct device *dev)
