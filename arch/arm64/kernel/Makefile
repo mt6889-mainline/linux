@@ -89,6 +89,9 @@ AFLAGS_head.o += -DVMLINUX_PATH="\"$(abspath vmlinux)\""
 endif
 
 obj-$(CONFIG_MTK_RENO5PRO_LK) += reno5pro.o reno5pro-board.dtb.o
+ifeq ($(CONFIG_USB_MTU3_DUAL_ROLE),y)
+$(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_USB_MTU3_DUAL_ROLE
+endif
 ifeq ($(CONFIG_DRM_MEDIATEK_V2),y)
 $(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_DRM_MEDIATEK_V2
 ifeq ($(CONFIG_VIDEO_MEDIATEK_JPEG),y)

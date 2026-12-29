@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #if defined(CONFIG_MTK_COMBO) && defined(CONFIG_VIDEO_MEDIATEK_JPEG)
 #include "../boot/dts/mediatek/mt6885-oppo-reno5pro-multimedia.dts"
+#elif defined(CONFIG_MTK_COMBO) && defined(CONFIG_USB_MTU3_DUAL_ROLE)
+#include "../boot/dts/mediatek/mt6885-oppo-reno5pro-otg.dts"
 #elif defined(CONFIG_MTK_COMBO)
 #include "../boot/dts/mediatek/mt6885-oppo-reno5pro-radios.dts"
 #elif defined(CONFIG_DRM_MEDIATEK_V2) && defined(CONFIG_VIDEO_MEDIATEK_JPEG)

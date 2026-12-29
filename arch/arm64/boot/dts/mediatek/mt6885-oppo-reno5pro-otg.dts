@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6885-oppo-reno5pro-radios.dts"
+
+&mp2650 {
+	otg-enable-gpios = <&pio 129 GPIO_ACTIVE_HIGH>;
+	input-disable-gpios = <&pio 30 GPIO_ACTIVE_HIGH>;
+
+	otg_vbus: usb-otg-vbus {
+		regulator-name = "usb-otg-vbus";
+		regulator-min-microvolt = <5000000>;
+		regulator-max-microvolt = <5000000>;
+	};
+};
+
+&mt6360 {
+	tcpc {
+		vbus-supply = <&otg_vbus>;
+		status = "okay";
+
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			data-role = "dual";
+			power-role = "dual";
+			try-power-role = "sink";
+			typec-power-opmode = "default";
+			pd-disable;
+
+			port {
+				typec_hs: endpoint {
+					remote-endpoint = <&ssusb_hs>;
+				};
+			};
+		};
+	};
+};
+
+&ssusb {
+	dr_mode = "otg";
+	usb-role-switch;
+	role-switch-default-mode = "peripheral";
+	mediatek,u3p-dis-msk = <1>;
+
+	port {
+		ssusb_hs: endpoint {
+			remote-endpoint = <&typec_hs>;
+		};
+	};
+};
+
+&xhci {
+	vusb33-supply = <&mt6359_vusb_ldo_reg>;
+	status = "okay";
+};
