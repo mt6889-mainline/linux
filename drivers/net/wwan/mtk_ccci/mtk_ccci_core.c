@@ -16,6 +16,8 @@
 #include <linux/of_reserved_mem.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/pm_wakeirq.h>
+#include <linux/pm_wakeup.h>
 #include <linux/random.h>
 #include <linux/slab.h>
 #include <linux/timekeeping.h>
@@ -1518,6 +1520,17 @@ static int mtk_ccci_probe(struct platform_device *pdev)
 	ret = mtk_ccci_ccif_init(md);
 	if (ret)
 		goto err_unmap;
+
+	/* Incoming call and SMS indications arrive on the CCIF RX rings. */
+	if (device_property_read_bool(dev, "wakeup-source")) {
+		ret = devm_device_init_wakeup(dev);
+		if (ret)
+			goto err_ccif;
+
+		ret = devm_pm_set_wake_irq(dev, md->ccif_irq0);
+		if (ret)
+			goto err_ccif;
+	}
 
 	irq_set_status_flags(md->wdt_irq, IRQ_NOAUTOEN);
 	ret = devm_request_irq(dev, md->wdt_irq, mtk_ccci_wdt_irq, 0, "md1-wdt", md);
