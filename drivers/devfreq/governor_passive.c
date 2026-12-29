@@ -118,6 +118,12 @@ static int get_target_freq_with_cpufreq(struct devfreq *devfreq,
 			continue;
 		}
 
+		/* Shared CPUs use the same parent data and required OPP. */
+		if (cpu != cpumask_first_and(policy->cpus, cpu_online_mask)) {
+			cpufreq_cpu_put(policy);
+			continue;
+		}
+
 		parent_cpu_data = get_parent_cpu_data(p_data, policy);
 		if (!parent_cpu_data) {
 			cpufreq_cpu_put(policy);
