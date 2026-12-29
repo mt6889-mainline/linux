@@ -4,6 +4,7 @@
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/pm.h>
 #include <linux/power_supply.h>
 
 #define MP2650_INPUT_LIMIT	0x00
@@ -175,8 +176,8 @@ static const struct power_supply_desc mp2650_desc = {
 
 static int mp2650_probe(struct i2c_client *client)
 {
-	struct power_supply_config cfg = {};
 	struct device *dev = &client->dev;
+	struct power_supply_config cfg = { .fwnode = dev_fwnode(dev) };
 	struct mp2650 *chip;
 	int ret;
 
@@ -192,6 +193,7 @@ static int mp2650_probe(struct i2c_client *client)
 	if (!chip)
 		return -ENOMEM;
 	chip->client = client;
+	i2c_set_clientdata(client, chip);
 	chip->status = ret & (MP2650_ACOK | MP2650_CHG_STAT);
 	chip->health = POWER_SUPPLY_HEALTH_UNKNOWN;
 	cfg.drv_data = chip;
@@ -206,6 +208,17 @@ static int mp2650_probe(struct i2c_client *client)
 	return 0;
 }
 
+static int mp2650_resume(struct device *dev)
+{
+	struct mp2650 *chip = dev_get_drvdata(dev);
+
+	/* The cable may have changed while the polling queue was frozen. */
+	mod_delayed_work(system_freezable_wq, &chip->poll, 0);
+	return 0;
+}
+
+static DEFINE_SIMPLE_DEV_PM_OPS(mp2650_pm_ops, NULL, mp2650_resume);
+
 static const struct of_device_id mp2650_of_match[] = {
 	{ .compatible = "mps,mp2650" },
 	{ }
@@ -215,6 +228,7 @@ MODULE_DEVICE_TABLE(of, mp2650_of_match);
 static struct i2c_driver mp2650_driver = {
 	.driver = {
 		.name = "mp2650-charger",
+		.pm = pm_sleep_ptr(&mp2650_pm_ops),
 		.of_match_table = mp2650_of_match,
 	},
 	.probe = mp2650_probe,
