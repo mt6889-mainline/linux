@@ -360,6 +360,12 @@ void mtu3_start(struct mtu3 *mtu)
 		mtu3_readl(mbase, U3D_DEVICE_CONTROL));
 
 	mtu3_dev_power_on(mtu);
+	/* The MAC must be powered before the external VBUS indication is set. */
+	if (mtu->ssusb->dr_mode == USB_DR_MODE_OTG &&
+	    of_device_is_compatible(mtu->dev->of_node, "mediatek,mt6885-mtu3")) {
+		mtu3_clrbits(mtu->ippc_base, SSUSB_U2_CTRL(0), SSUSB_U2_PORT_OTG_SEL);
+		mtu3_setbits(mbase, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	}
 	mtu3_csr_init(mtu);
 	mtu3_set_speed(mtu, mtu->speed);
 
@@ -381,6 +387,11 @@ void mtu3_stop(struct mtu3 *mtu)
 		mtu3_dev_on_off(mtu, 0);
 
 	mtu->is_active = 0;
+	if (mtu->ssusb->dr_mode == USB_DR_MODE_OTG &&
+	    of_device_is_compatible(mtu->dev->of_node, "mediatek,mt6885-mtu3")) {
+		mtu3_setbits(mtu->ippc_base, SSUSB_U2_CTRL(0), SSUSB_U2_PORT_OTG_SEL);
+		mtu3_clrbits(mtu->mac_base, U3D_MISC_CTRL, VBUS_FRC_EN | VBUS_ON);
+	}
 	mtu3_dev_power_down(mtu);
 }
 
