@@ -73,6 +73,7 @@
 			     <GIC_SPI 209 IRQ_TYPE_LEVEL_HIGH>;
 		interrupt-names = "md_wdt", "ccif0_irq0",
 				  "ccif0_irq1", "dpmaif";
+		wakeup-source;
 		clocks = <&infracfg CLK_INFRA_AO_DPMAIF_MAIN>,
 			 <&infracfg CLK_INFRA_AO_DPMAIF>,
 			 <&infracfg CLK_INFRA_AO_CCIF_AP>,
