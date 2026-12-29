@@ -577,7 +577,7 @@
 	mediatek,use-push-pull;
 	status = "okay";
 
-	pmic@34 {
+	mt6360: pmic@34 {
 		compatible = "mediatek,mt6360";
 		reg = <0x34>;
 		interrupts-extended = <&pio 24 IRQ_TYPE_EDGE_FALLING>;
@@ -694,6 +694,7 @@
 	mp2650: charger@5c {
 		compatible = "mps,mp2650";
 		reg = <0x5c>;
+		interrupts-extended = <&mt6360 60>; /* CHRDET_EXT_EVT */
 	};
 };
 
