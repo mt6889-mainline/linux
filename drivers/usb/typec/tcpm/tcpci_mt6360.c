@@ -5,6 +5,7 @@
  * Author: ChiYuan Huang <cy_huang@richtek.com>
  */
 
+#include <linux/delay.h>
 #include <linux/interrupt.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -19,6 +20,8 @@
 #define MT6360_REG_PHYCTRL7	0x86
 #define MT6360_REG_VCONNCTRL1	0x8C
 #define MT6360_REG_MODECTRL2	0x8F
+#define MT6360_REG_MTST1		0x9B
+#define MT6360_REG_MTST2		0x9C
 #define MT6360_REG_SWRESET	0xA0
 #define MT6360_REG_DEBCTRL1	0xA1
 #define MT6360_REG_DRPCTRL1	0xA2
@@ -27,10 +30,19 @@
 #define MT6360_REG_PHYCTRL11	0xCA
 #define MT6360_REG_RXCTRL1	0xCE
 #define MT6360_REG_RXCTRL2	0xCF
+#define MT6360_REG_VCONNCTRL2	0xE2
+#define MT6360_REG_VCONNCTRL3	0xE3
 #define MT6360_REG_CTDCTRL2	0xEC
 
 /* MT6360_REG_VCONNCTRL1 */
 #define MT6360_VCONNCL_ENABLE	BIT(0)
+/* MT6360_REG_VCONNCTRL2 */
+#define MT6360_VCONN_OVP_ENABLE	GENMASK(4, 3)
+/* MT6360_REG_VCONNCTRL3 */
+#define MT6360_VCONN_RVP_ENABLE	BIT(7)
+/* MT6360_REG_MTST1/2 */
+#define MT6360_VCONN_SHORT_GND	BIT(3)
+#define MT6360_VCONN_FAULT	(BIT(4) | GENMASK(2, 0))
 /* MT6360_REG_RXCTRL2 */
 #define MT6360_OPEN40M_ENABLE	BIT(7)
 /* MT6360_REG_CTDCTRL2 */
@@ -53,6 +65,64 @@ static inline int mt6360_tcpc_write16(struct regmap *regmap,
 				      unsigned int reg, u16 val)
 {
 	return regmap_raw_write(regmap, reg, &val, sizeof(u16));
+}
+
+static int mt6360_tcpc_clear_vconn_protection(struct regmap *regmap)
+{
+	int ret, tmp;
+
+	ret = regmap_clear_bits(regmap, MT6360_REG_VCONNCTRL2, MT6360_VCONN_OVP_ENABLE);
+	tmp = regmap_clear_bits(regmap, MT6360_REG_VCONNCTRL3, MT6360_VCONN_RVP_ENABLE);
+
+	return ret ? ret : tmp;
+}
+
+static int mt6360_tcpc_set_vconn(struct tcpci *tcpci, struct tcpci_data *data,
+				 bool enable)
+{
+	struct regmap *regmap = data->regmap;
+	unsigned int fault;
+	int ret;
+
+	if (!enable) {
+		/* TCPCI calls this hook before updating POWER_CTRL. */
+		ret = regmap_clear_bits(regmap, TCPC_POWER_CTRL, TCPC_POWER_CTRL_VCONN_ENABLE);
+		if (ret)
+			return ret;
+		return mt6360_tcpc_clear_vconn_protection(regmap);
+	}
+
+	/* Arm both protections before TCPCI turns on the VCONN switch. */
+	ret = regmap_set_bits(regmap, MT6360_REG_VCONNCTRL2, MT6360_VCONN_OVP_ENABLE);
+	if (ret)
+		goto power_off;
+	ret = regmap_set_bits(regmap, MT6360_REG_VCONNCTRL3, MT6360_VCONN_RVP_ENABLE);
+	if (ret)
+		goto power_off;
+
+	usleep_range(20, 50);
+	ret = regmap_read(regmap, MT6360_REG_MTST1, &fault);
+	if (ret)
+		goto power_off;
+	if (fault & MT6360_VCONN_SHORT_GND) {
+		ret = -EINVAL;
+		goto power_off;
+	}
+	ret = regmap_read(regmap, MT6360_REG_MTST2, &fault);
+	if (ret)
+		goto power_off;
+	if (fault & MT6360_VCONN_FAULT) {
+		ret = -EINVAL;
+		goto power_off;
+	}
+
+	return 0;
+
+power_off:
+	/* Retain protection if an I2C failure prevents switching VCONN off. */
+	if (!regmap_clear_bits(regmap, TCPC_POWER_CTRL, TCPC_POWER_CTRL_VCONN_ENABLE))
+		mt6360_tcpc_clear_vconn_protection(regmap);
+	return ret;
 }
 
 static int mt6360_tcpc_init(struct tcpci *tcpci, struct tcpci_data *tdata)
@@ -161,6 +231,7 @@ static int mt6360_tcpc_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	mti->dev = &pdev->dev;
+	mti->tdata.set_vconn = mt6360_tcpc_set_vconn;
 
 	mti->tdata.regmap = dev_get_regmap(pdev->dev.parent, NULL);
 	if (!mti->tdata.regmap) {
