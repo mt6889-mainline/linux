@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Monolithic Power Systems MP2650 charger monitoring. */
+/* Monolithic Power Systems MP2650 charger. */
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pm.h>
 #include <linux/power_supply.h>
 
@@ -12,6 +13,12 @@
 #define MP2650_CHARGE_CURRENT	0x02
 #define MP2650_TERMINATION	0x03
 #define MP2650_ITERM		GENMASK(3, 0)
+#define MP2650_CONTROL		0x08
+#define MP2650_REG_RESET	BIT(7)
+#define MP2650_WDT_RESET	BIT(6)
+#define MP2650_OTG_EN		BIT(5)
+#define MP2650_CHG_EN		BIT(4)
+#define MP2650_LEARN_EN		BIT(3)
 #define MP2650_STATUS		0x13
 #define MP2650_ACOK		BIT(1)
 #define MP2650_CHG_STAT		GENMASK(3, 2)
@@ -29,6 +36,8 @@ struct mp2650 {
 	struct i2c_client *client;
 	struct power_supply *psy;
 	struct delayed_work poll;
+	struct mutex lock;
+	bool inhibited;
 	int status;
 	int health;
 };
@@ -89,6 +98,7 @@ static const enum power_supply_property mp2650_properties[] = {
 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
 	POWER_SUPPLY_PROP_CHARGE_TERM_CURRENT,
+	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
 };
 
 static int mp2650_get_property(struct power_supply *psy,
@@ -106,6 +116,20 @@ static int mp2650_get_property(struct power_supply *psy,
 	int ret;
 
 	switch (prop) {
+	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+		scoped_guard(mutex, &chip->lock) {
+			if (chip->inhibited) {
+				ret = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+				if (ret < 0)
+					return ret;
+				if (ret & MP2650_CHG_EN)
+					chip->inhibited = false;
+			}
+			val->intval = chip->inhibited ?
+				POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE :
+				POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+		}
+		break;
 	case POWER_SUPPLY_PROP_HEALTH:
 		ret = mp2650_health(i2c_smbus_read_byte_data(client, MP2650_FAULT));
 		if (ret < 0)
@@ -166,12 +190,97 @@ static int mp2650_get_property(struct power_supply *psy,
 	return 0;
 }
 
+/*
+ * Only undo a pause that this driver initiated. Never override an
+ * existing firmware inhibit, switch on boost or replay a reset command.
+ */
+static int mp2650_inhibit_charge(struct mp2650 *chip, bool inhibit)
+{
+	struct i2c_client *client = chip->client;
+	int ctrl, ret;
+
+	lockdep_assert_held(&chip->lock);
+	if (!inhibit && !chip->inhibited)
+		return 0;
+
+	ctrl = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ctrl < 0)
+		return ctrl;
+	if (ctrl & (MP2650_REG_RESET | MP2650_WDT_RESET | MP2650_OTG_EN | MP2650_LEARN_EN))
+		return -EBUSY;
+
+	if (inhibit) {
+		if (!(ctrl & MP2650_CHG_EN))
+			return chip->inhibited ? 0 : -EPERM;
+		ret = i2c_smbus_read_byte_data(client, MP2650_STATUS);
+		if (ret < 0)
+			return ret;
+		if (!(ret & MP2650_ACOK))
+			return -ENODEV;
+		ctrl &= ~MP2650_CHG_EN;
+	} else {
+		ctrl |= MP2650_CHG_EN;
+	}
+
+	ret = i2c_smbus_write_byte_data(client, MP2650_CONTROL, ctrl);
+	if (ret < 0)
+		return ret;
+
+	/* Retain ownership until an explicit restore has been verified. */
+	chip->inhibited = true;
+	ret = i2c_smbus_read_byte_data(client, MP2650_CONTROL);
+	if (ret < 0)
+		return ret;
+	chip->inhibited = !(ret & MP2650_CHG_EN);
+	return chip->inhibited == inhibit ? 0 : -EIO;
+}
+
+static int mp2650_set_property(struct power_supply *psy, enum power_supply_property prop,
+			       const union power_supply_propval *val)
+{
+	struct mp2650 *chip = power_supply_get_drvdata(psy);
+	bool was_inhibited;
+	int ret;
+
+	if (prop != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR ||
+	    (val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO &&
+	     val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE))
+		return -EINVAL;
+
+	guard(mutex)(&chip->lock);
+	was_inhibited = chip->inhibited;
+	ret = mp2650_inhibit_charge(chip, val->intval != POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
+	if (was_inhibited != chip->inhibited)
+		power_supply_changed(psy);
+	return ret;
+}
+
+static void mp2650_restore(void *data)
+{
+	struct mp2650 *chip = data;
+	int ret;
+
+	guard(mutex)(&chip->lock);
+	ret = mp2650_inhibit_charge(chip, false);
+	if (ret)
+		dev_warn(&chip->client->dev, "cannot restore charging: %d\n", ret);
+}
+
+static void mp2650_shutdown(struct i2c_client *client)
+{
+	mp2650_restore(i2c_get_clientdata(client));
+}
+
 static const struct power_supply_desc mp2650_desc = {
 	.name = "mp2650",
 	.type = POWER_SUPPLY_TYPE_USB,
 	.properties = mp2650_properties,
 	.num_properties = ARRAY_SIZE(mp2650_properties),
 	.get_property = mp2650_get_property,
+	/* Only the battery knows when it is safe to pause charging. */
+	.set_property = mp2650_set_property,
+	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
+			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
 };
 
 static int mp2650_probe(struct i2c_client *client)
@@ -181,7 +290,7 @@ static int mp2650_probe(struct i2c_client *client)
 	struct mp2650 *chip;
 	int ret;
 
-	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_READ_BYTE_DATA))
+	if (!i2c_check_functionality(client->adapter, I2C_FUNC_SMBUS_BYTE_DATA))
 		return -EOPNOTSUPP;
 
 	/* Preserve the platform's charging policy, including the watchdog. */
@@ -193,8 +302,13 @@ static int mp2650_probe(struct i2c_client *client)
 	if (!chip)
 		return -ENOMEM;
 	chip->client = client;
-	i2c_set_clientdata(client, chip);
 	chip->status = ret & (MP2650_ACOK | MP2650_CHG_STAT);
+	mutex_init(&chip->lock);
+	ret = devm_add_action_or_reset(dev, mp2650_restore, chip);
+	if (ret)
+		return ret;
+
+	i2c_set_clientdata(client, chip);
 	chip->health = POWER_SUPPLY_HEALTH_UNKNOWN;
 	cfg.drv_data = chip;
 	chip->psy = devm_power_supply_register(dev, &mp2650_desc, &cfg);
@@ -232,8 +346,9 @@ static struct i2c_driver mp2650_driver = {
 		.of_match_table = mp2650_of_match,
 	},
 	.probe = mp2650_probe,
+	.shutdown = mp2650_shutdown,
 };
 module_i2c_driver(mp2650_driver);
 
-MODULE_DESCRIPTION("Monolithic Power Systems MP2650 charger monitor");
+MODULE_DESCRIPTION("Monolithic Power Systems MP2650 charger");
 MODULE_LICENSE("GPL");

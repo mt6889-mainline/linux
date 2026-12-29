@@ -706,11 +706,12 @@ config CHARGER_MP2629
 	  functions on the systems.
 
 config CHARGER_MP2650
-	tristate "Monolithic Power Systems MP2650 charger monitor"
+	tristate "Monolithic Power Systems MP2650 charger"
 	depends on I2C
 	help
 	  Read the charge state and programmed current limits of an MP2650
-	  charger. This driver leaves charging policy to the platform.
+	  charger. Allow charging to be paused and restored without
+	  changing the platform charge current or voltage limits.
 
 config CHARGER_MT6360
 	tristate "Mediatek MT6360 Charger Driver"
