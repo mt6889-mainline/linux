@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* MT6885 L1/L5 transport and the project 20255 external LNA controls. */
+&{/reserved-memory} {
+	gps_mem: gps-reserve-memory {
+		compatible = "mediatek,gps-reserve-memory";
+		no-map;
+		size = <0 0x100000>;
+		alignment = <0 0x100000>;
+		alloc-ranges = <0 0x40000000 0 0x80000000>;
+	};
+};
+
+/ {
+	gps: gps@18c00000 {
+		compatible = "mediatek,mt6885-gps";
+		reg = <0 0x18000000 0 0x100000>,
+		      <0 0x18c00000 0 0x100000>,
+		      <0 0x10003304 0 4>,
+		      <0 0x1001c018 0 12>;
+		reg-names = "conn_infra_base", "conn_gps_base",
+			    "status_dummy_cr", "tia_gps";
+		interrupts = <GIC_SPI 383 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 384 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 385 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 386 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 387 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 388 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 389 IRQ_TYPE_LEVEL_HIGH>;
+		memory-region = <&gps_mem>;
+		pinctrl-names = "default", "gps_l1_lna_disable",
+				"gps_l1_lna_dsp_ctrl", "gps_l1_lna_enable",
+				"gps_l5_lna_disable", "gps_l5_lna_dsp_ctrl",
+				"gps_l5_lna_enable";
+		pinctrl-0 = <&gps_l1_disable>, <&gps_l5_disable>;
+		pinctrl-1 = <&gps_l1_disable>;
+		pinctrl-2 = <&gps_l1_dsp>;
+		pinctrl-3 = <&gps_l1_enable>;
+		pinctrl-4 = <&gps_l5_disable>;
+		pinctrl-5 = <&gps_l5_dsp>;
+		pinctrl-6 = <&gps_l5_enable>;
+	};
+};
+
+&pio {
+	gps_l1_disable: gps-l1-disable {
+		pins {
+			pinmux = <(MTK_PIN_NO(162) | 0)>;
+			output-low;
+		};
+	};
+
+	gps_l1_dsp: gps-l1-dsp {
+		pins {
+			pinmux = <(MTK_PIN_NO(162) | 2)>;
+		};
+	};
+
+	gps_l1_enable: gps-l1-enable {
+		pins {
+			pinmux = <(MTK_PIN_NO(162) | 0)>;
+			output-high;
+		};
+	};
+
+	gps_l5_disable: gps-l5-disable {
+		pins {
+			pinmux = <(MTK_PIN_NO(163) | 0)>;
+			output-low;
+		};
+	};
+
+	gps_l5_dsp: gps-l5-dsp {
+		pins {
+			pinmux = <(MTK_PIN_NO(163) | 2)>;
+		};
+	};
+
+	gps_l5_enable: gps-l5-enable {
+		pins {
+			pinmux = <(MTK_PIN_NO(163) | 0)>;
+			output-high;
+		};
+	};
+};
