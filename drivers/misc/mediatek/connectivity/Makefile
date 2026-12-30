@@ -4,6 +4,7 @@ obj-y += connadp/
 obj-y += conninfra/
 obj-y += connfem/
 obj-$(CONFIG_MTK_COMBO_BT) += bt/mt66xx/btif/
+obj-$(CONFIG_MTK_GPS_SUPPORT) += gps/
 obj-$(CONFIG_MTK_COMBO_WIFI) += wlan_adaptor/
 obj-$(CONFIG_MTK_COMBO_WIFI) += wlan_drv_gen4m/
 

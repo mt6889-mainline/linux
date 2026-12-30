@@ -8,4 +8,5 @@
 extern int do_gps_drv_init(int chip_id);
 extern int mtk_wcn_stpgps_drv_init(void);
 extern int mtk_wcn_gpsdl_drv_init(void);
+void mtk_wcn_gpsdl_drv_exit(void);
 #endif

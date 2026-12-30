@@ -29,4 +29,13 @@ config MTK_COMBO_BT
 	help
 	  Support the integrated Bluetooth controller over the BTIF transport.
 
+config MTK_GPS_SUPPORT
+	bool "MT6885 dual-band GNSS transport"
+	depends on HAS_DMA
+	help
+	  Support the integrated L1/L5 GNSS data links through the shared
+	  connectivity infrastructure. This exposes /dev/gpsdl0 for L1 and
+	  /dev/gpsdl1 for L5. A matching positioning service and firmware
+	  are required to obtain satellite measurements and fixes.
+
 endif
