@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6885-oppo-reno5pro-otg.dts"
+#include "mt6885-oppo-reno5pro-fingerprint.dtsi"
+#include "mt6885-oppo-reno5pro-gnss.dtsi"

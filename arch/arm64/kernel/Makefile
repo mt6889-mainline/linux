@@ -89,6 +89,12 @@ AFLAGS_head.o += -DVMLINUX_PATH="\"$(abspath vmlinux)\""
 endif
 
 obj-$(CONFIG_MTK_RENO5PRO_LK) += reno5pro.o reno5pro-board.dtb.o
+ifeq ($(CONFIG_TEE_FP),y)
+$(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_TEE_FP
+endif
+ifeq ($(CONFIG_MTK_GPS_SUPPORT),y)
+$(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_MTK_GPS_SUPPORT
+endif
 ifeq ($(CONFIG_USB_MTU3_DUAL_ROLE),y)
 $(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_USB_MTU3_DUAL_ROLE
 endif
