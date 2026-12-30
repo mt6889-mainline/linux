@@ -7,6 +7,7 @@
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/regulator/consumer.h>
 #include <drm/drm_connector.h>
@@ -15,6 +16,11 @@
 #include <video/mipi_display.h>
 
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
+
+/* Userspace arms the next blank after presenting its lock screen frame. */
+static bool ambient;
+module_param(ambient, bool, 0664);
+MODULE_PARM_DESC(ambient, "Keep the last frame at 10 nits while scanout is off");
 
 struct ana6705_fp;
 
@@ -25,6 +31,7 @@ struct ana6705 {
 	struct backlight_device *bl;
 	struct mtk_panel_params params[2];
 	struct ana6705_fp *fp;
+	bool in_aod;
 	/* Changed under the MediaTek CRTC lock, observed by the misc device. */
 	bool fp_active;
 	bool fp_panel_on;
@@ -169,11 +176,79 @@ static int ana6705_switch(struct drm_panel *panel, struct drm_connector *connect
 	return ctx.accum_err;
 }
 
+/* The command-mode panel already holds the last complete DSC frame. */
+static int ana6705_enter_aod(struct ana6705 *p)
+{
+	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
+
+	ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
+	ana6705_seq(&ctx, 0xb0, 0x14);
+	ana6705_seq(&ctx, 0xd3, 0x4d, 0x4d);
+	ana6705_seq(&ctx, 0xf7, 0x03);
+	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
+	mipi_dsi_msleep(&ctx, 20);
+
+	/* The low-power oscillator requires the 60 Hz selector. */
+	ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
+	ana6705_seq(&ctx, 0xfc, 0x5a, 0x5a);
+	ana6705_seq(&ctx, 0x60, 0x00);
+	ana6705_seq(&ctx, 0xb0, 0x16);
+	ana6705_seq(&ctx, 0xd1, 0x22);
+	ana6705_seq(&ctx, 0xb0, 0x0b);
+	ana6705_seq(&ctx, 0xd8, 0x00, 0x00);
+	ana6705_seq(&ctx, 0x53, 0x23);
+	ana6705_seq(&ctx, 0xe3, 0x00);
+	ana6705_seq(&ctx, 0xfc, 0xa5, 0xa5);
+	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
+	mipi_dsi_msleep(&ctx, 20);
+	return ctx.accum_err;
+}
+
+static int ana6705_exit_aod(struct ana6705 *p, bool high_refresh)
+{
+	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
+
+	ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
+	ana6705_seq(&ctx, 0xfc, 0x5a, 0x5a);
+	ana6705_seq(&ctx, 0xb0, 0x16);
+	ana6705_seq(&ctx, 0xd1, 0x5c);
+	ana6705_seq(&ctx, 0xb0, 0x0b);
+	ana6705_seq(&ctx, 0xd8, 0x04, 0xb8);
+	ana6705_seq(&ctx, 0x53, 0x28);
+	ana6705_seq(&ctx, 0x60, 0x00);
+	ana6705_seq(&ctx, 0xb0, 0x14);
+	ana6705_seq(&ctx, 0xd3, 0x59, 0x59);
+	ana6705_seq(&ctx, 0xf7, 0x03);
+	ana6705_seq(&ctx, 0xfc, 0xa5, 0xa5);
+	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
+	mipi_dsi_msleep(&ctx, 20);
+
+	if (high_refresh) {
+		ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
+		ana6705_seq(&ctx, 0x60, 0x10);
+		ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
+		mipi_dsi_msleep(&ctx, 3);
+	}
+	ana6705_seq(&ctx, 0x53, 0x20);
+	return ctx.accum_err;
+}
+
 static int ana6705_prepare(struct drm_panel *panel)
 {
 	struct ana6705 *p = to_ana6705(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
 	struct mtk_panel_ext *ext = find_panel_ext(panel);
+	bool high_refresh = ext && ext->params == &p->params[1];
+	int ret;
+
+	/* A minute update also needs normal TE timing, even with ambient set. */
+	if (p->in_aod) {
+		p->in_aod = false;
+		ret = ana6705_exit_aod(p, high_refresh);
+		if (!ret)
+			return 0;
+		dev_warn(&p->dsi->dev, "AOD exit failed (%d), resetting panel\n", ret);
+	}
 
 	gpiod_set_value_cansleep(p->reset, 1);
 	msleep(2);
@@ -280,7 +355,7 @@ static int ana6705_prepare(struct drm_panel *panel)
 
 	/* A full KMS modeset resets the panel, including its refresh selector. */
 	ana6705_seq(&ctx, 0xf0, 0x5a, 0x5a);
-	ana6705_seq(&ctx, 0x60, ext && ext->params == &p->params[1] ? 0x10 : 0x00);
+	ana6705_seq(&ctx, 0x60, high_refresh ? 0x10 : 0x00);
 	ana6705_seq(&ctx, 0xf0, 0xa5, 0xa5);
 	mipi_dsi_msleep(&ctx, 70);
 
@@ -319,12 +394,24 @@ static int ana6705_unprepare(struct drm_panel *panel)
 {
 	struct ana6705 *p = to_ana6705(panel);
 	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
+	bool hbm = READ_ONCE(p->fp_active);
+	int ret;
 
 	/* Never take fp->lock here. An ioctl can hold it while waiting for CRTC. */
 	WRITE_ONCE(p->fp_panel_on, false);
 	WRITE_ONCE(p->fp_active, false);
 	if (p->fp)
 		cancel_delayed_work(&p->fp->timeout);
+
+	/* Never retain a fingerprint illumination frame or a shutdown screen. */
+	if (READ_ONCE(ambient) && !hbm && system_state == SYSTEM_RUNNING) {
+		ret = ana6705_enter_aod(p);
+		if (!ret) {
+			p->in_aod = true;
+			return 0;
+		}
+		dev_warn(&p->dsi->dev, "AOD entry failed (%d), blanking panel\n", ret);
+	}
 
 	mipi_dsi_dcs_set_display_off_multi(&ctx);
 	mipi_dsi_msleep(&ctx, 20);
