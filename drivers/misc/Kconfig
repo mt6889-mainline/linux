@@ -603,6 +603,15 @@ source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
 source "drivers/misc/mediatek/btif/Kconfig"
 source "drivers/misc/mediatek/connectivity/Kconfig"
+config TEE_FP
+	tristate "Fingerprint platform control for secure-world sensors"
+	depends on OF && GPIOLIB && REGULATOR
+	help
+	  Provide power, reset and interrupt control through /dev/tee_fp for
+	  fingerprint sensors managed by a signed trusted application.
+	  Biometric enrollment and matching require a userspace service and
+	  the matching trusted environment firmware.
+
 endmenu
 
 config MTK_CMDQ_MBOX_EXT

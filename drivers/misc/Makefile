@@ -75,3 +75,4 @@ obj-$(CONFIG_TC9564_PCI)	+= tc9564-pci.o
 obj-$(CONFIG_MTK_CMDQ_MBOX_EXT) += mediatek/cmdq/
 obj-$(CONFIG_MTK_BTIF) += mediatek/btif/
 obj-$(CONFIG_MTK_COMBO) += mediatek/connectivity/
+obj-$(CONFIG_TEE_FP) += tee-fp.o
