@@ -16,12 +16,18 @@
 
 #include "../mediatek/mediatek_v2/mtk_panel_ext.h"
 
+struct ana6705_fp;
+
 struct ana6705 {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
 	struct gpio_desc *reset;
 	struct backlight_device *bl;
 	struct mtk_panel_params params[2];
+	struct ana6705_fp *fp;
+	/* Changed under the MediaTek CRTC lock, observed by the misc device. */
+	bool fp_active;
+	bool fp_panel_on;
 };
 
 static const struct drm_display_mode modes[] = {
@@ -295,17 +301,30 @@ static unsigned int ana6705_level(unsigned int level)
 	return level == 1 ? 2 : min(level, 2047U);
 }
 
+#include "panel-oppo-ana6705-fp.h"
+
 static int ana6705_enable(struct drm_panel *panel)
 {
 	struct ana6705 *p = to_ana6705(panel);
 	unsigned int level = ana6705_level(backlight_get_brightness(p->bl));
+	int ret;
 
-	return mipi_dsi_dcs_set_display_brightness_large(p->dsi, level);
+	ret = mipi_dsi_dcs_set_display_brightness_large(p->dsi, level);
+	if (!ret)
+		WRITE_ONCE(p->fp_panel_on, true);
+	return ret;
 }
 
 static int ana6705_unprepare(struct drm_panel *panel)
 {
-	struct mipi_dsi_multi_context ctx = { .dsi = to_ana6705(panel)->dsi };
+	struct ana6705 *p = to_ana6705(panel);
+	struct mipi_dsi_multi_context ctx = { .dsi = p->dsi };
+
+	/* Never take fp->lock here. An ioctl can hold it while waiting for CRTC. */
+	WRITE_ONCE(p->fp_panel_on, false);
+	WRITE_ONCE(p->fp_active, false);
+	if (p->fp)
+		cancel_delayed_work(&p->fp->timeout);
 
 	mipi_dsi_dcs_set_display_off_multi(&ctx);
 	mipi_dsi_msleep(&ctx, 20);
@@ -336,6 +355,9 @@ static struct mtk_panel_funcs ana6705_ext = {
 	.set_backlight_cmdq = ana6705_set_bl,
 	.ext_param_set = ana6705_params,
 	.mode_switch = ana6705_switch,
+	.hbm_set_cmdq = ana6705_hbm,
+	.hbm_get_state = ana6705_hbm_get,
+	.hbm_set_state = ana6705_hbm_state,
 };
 
 static int ana6705_update(struct backlight_device *bl)
@@ -343,6 +365,8 @@ static int ana6705_update(struct backlight_device *bl)
 	struct ana6705 *p = bl_get_data(bl);
 
 	if (!p->panel.enabled)
+		return 0;
+	if (READ_ONCE(p->fp_active))
 		return 0;
 	return mtk_dsi_panel_set_brightness(p->dsi, backlight_get_brightness(bl));
 }
@@ -353,6 +377,8 @@ static int ana6705_get_brightness(struct backlight_device *bl)
 
 	if (!p->panel.enabled)
 		return 0;
+	if (READ_ONCE(p->fp_active))
+		return backlight_get_brightness(bl);
 	return mtk_dsi_panel_get_brightness(p->dsi);
 }
 
@@ -414,10 +440,14 @@ static int ana6705_probe(struct mipi_dsi_device *dsi)
 		return ret;
 	p->panel.prepared = true;
 	p->panel.enabled = true;
+	p->fp_panel_on = true;
 	ret = devm_drm_panel_add(dev, &p->panel);
 	if (ret)
 		return ret;
-	return devm_mipi_dsi_attach(dev, dsi);
+	ret = devm_mipi_dsi_attach(dev, dsi);
+	if (ret)
+		return ret;
+	return IS_ENABLED(CONFIG_TEE_FP) ? ana6705_fp_init(p) : 0;
 }
 
 static const struct of_device_id ana6705_match[] = {

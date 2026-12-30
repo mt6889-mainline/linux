@@ -6488,6 +6488,88 @@ int mtk_dsi_panel_set_brightness(struct mipi_dsi_device *device, unsigned int le
 	return mtk_drm_setbacklight(crtc, level);
 }
 
+/* Complete optical-fingerprint HBM changes before acknowledging userspace. */
+int mtk_dsi_panel_set_hbm(struct mipi_dsi_device *device, bool enable)
+{
+	struct mtk_drm_private *priv;
+	struct mtk_drm_crtc *mtk_crtc;
+	const struct mtk_panel_funcs *funcs;
+	struct cmdq_client *client;
+	struct cmdq_pkt *packet;
+	struct drm_crtc *crtc;
+	struct mtk_dsi *dsi;
+	bool frame_mode, active;
+	int ret = -EHOSTDOWN;
+
+	if (device->host->ops != &mtk_dsi_ops)
+		return -ENODEV;
+	dsi = host_to_dsi(device->host);
+	crtc = READ_ONCE(dsi->encoder.crtc);
+	if (!crtc)
+		return -ENODEV;
+	priv = crtc->dev->dev_private;
+	mtk_crtc = to_mtk_crtc(crtc);
+	mutex_lock(&priv->commit.lock);
+	mutex_lock(&mtk_crtc->lock);
+	if (!mtk_crtc->enabled || mtk_crtc->ddp_mode == DDP_NO_USE ||
+	    mtk_ddp_comp_request_output(mtk_crtc) != &dsi->ddp_comp)
+		goto unlock;
+	funcs = dsi->ext ? dsi->ext->funcs : NULL;
+	if (!funcs || !funcs->hbm_set_cmdq || !funcs->hbm_get_state ||
+	    !funcs->hbm_set_state) {
+		ret = -EOPNOTSUPP;
+		goto unlock;
+	}
+	funcs->hbm_get_state(dsi->panel, &active);
+	if (active == enable) {
+		ret = 0;
+		goto unlock;
+	}
+	mtk_drm_idlemgr_kick(__func__, crtc, 0);
+	client = mtk_crtc->gce_obj.client[CLIENT_DSI_CFG];
+	if (!client) {
+		ret = -ENODEV;
+		goto unlock;
+	}
+	packet = cmdq_pkt_create(client);
+	if (IS_ERR_OR_NULL(packet)) {
+		ret = packet ? PTR_ERR(packet) : -ENOMEM;
+		goto unlock;
+	}
+	frame_mode = mtk_crtc_is_frame_trigger_mode(crtc);
+	mtk_crtc_wait_frame_done(mtk_crtc, packet, DDP_FIRST_PATH, 0);
+	if (frame_mode) {
+		cmdq_pkt_clear_event(packet, mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+		cmdq_pkt_wfe(packet, mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+		cmdq_pkt_clear_event(packet, mtk_crtc->gce_obj.event[EVENT_STREAM_DIRTY]);
+	}
+	ret = funcs->hbm_set_cmdq(dsi->panel, dsi, mipi_dsi_dcs_write_gce,
+				  packet, enable);
+	if (ret) {
+		/* Nothing was submitted, so the old hardware state still applies. */
+		funcs->hbm_set_state(dsi->panel, active);
+		goto destroy;
+	}
+	if (frame_mode) {
+		cmdq_pkt_set_event(packet, mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+		cmdq_pkt_set_event(packet, mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+	}
+	ret = cmdq_pkt_flush(packet);
+	if (ret && frame_mode) {
+		/* Completion with an error may have skipped the packet's unblock. */
+		cmdq_set_event(client->chan, mtk_crtc->gce_obj.event[EVENT_CABC_EOF]);
+		cmdq_set_event(client->chan, mtk_crtc->gce_obj.event[EVENT_STREAM_BLOCK]);
+	}
+	/* A timed-out packet can have partially enabled HBM. Keep restoration armed. */
+	funcs->hbm_set_state(dsi->panel, ret ? true : enable);
+destroy:
+	cmdq_pkt_destroy(packet);
+unlock:
+	mutex_unlock(&mtk_crtc->lock);
+	mutex_unlock(&priv->commit.lock);
+	return ret;
+}
+
 void mtk_dsi_send_switch_cmd(struct mtk_dsi *dsi,
 			struct cmdq_pkt *handle,
 			struct mtk_drm_crtc *mtk_crtc, unsigned int cur_mode, unsigned int dst_mode);
@@ -8014,7 +8096,15 @@ static int mtk_dsi_io_cmd(struct mtk_ddp_comp *comp, struct cmdq_pkt *handle,
 	{
 		struct mtk_dsi *dsi =
 			container_of(comp, struct mtk_dsi, ddp_comp);
+		bool hbm = false;
+
 		panel_ext = mtk_dsi_get_panel_ext(comp);
+		/* Synchronous optical HBM owns DBV until normal mode is restored. */
+		if (panel_ext && panel_ext->funcs &&
+		    panel_ext->funcs->hbm_set_state && panel_ext->funcs->hbm_get_state)
+			panel_ext->funcs->hbm_get_state(dsi->panel, &hbm);
+		if (hbm)
+			break;
 
 		if (panel_ext && panel_ext->funcs
 			&& panel_ext->funcs->set_backlight_cmdq) {

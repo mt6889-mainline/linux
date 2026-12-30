@@ -33,6 +33,7 @@ struct mtk_dsi;
 struct mipi_dsi_device;
 int mtk_dsi_panel_get_brightness(struct mipi_dsi_device *device);
 int mtk_dsi_panel_set_brightness(struct mipi_dsi_device *device, unsigned int level);
+int mtk_dsi_panel_set_hbm(struct mipi_dsi_device *device, bool enable);
 struct cmdq_pkt;
 struct mtk_panel_para_table {
 	u8 count;
@@ -555,6 +556,8 @@ struct mtk_panel_funcs {
 	int (*hbm_set_cmdq)(struct drm_panel *panel, void *dsi_drv,
 			    dcs_write_gce cb, void *handle, bool en);
 	void (*hbm_get_state)(struct drm_panel *panel, bool *state);
+	/* Optional state repair after a synchronous HBM command fails. */
+	void (*hbm_set_state)(struct drm_panel *panel, bool state);
 	void (*hbm_get_wait_state)(struct drm_panel *panel, bool *wait);
 	bool (*hbm_set_wait_state)(struct drm_panel *panel, bool wait);
 
