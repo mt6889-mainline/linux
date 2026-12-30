@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Project 20255 Goodix G3s, with SPI transactions owned by Trustonic. */
+/ {
+	mobicore {
+		compatible = "trustonic,mobicore";
+		interrupts = <GIC_SPI 504 IRQ_TYPE_EDGE_RISING>;
+	};
+
+	fingerprint {
+		compatible = "goodix,g3s";
+		reset-gpios = <&pio 14 GPIO_ACTIVE_LOW>;
+		interrupt-gpios = <&pio 15 GPIO_ACTIVE_HIGH>;
+		vdd-supply = <&fingerprint_vdd>;
+		clocks = <&infracfg CLK_INFRA_AO_SPI1>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&fingerprint_pins>;
+	};
+};
+
+&mt6360 {
+	regulators {
+		fingerprint_vdd: ldo5 {
+			regulator-name = "vmch";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-enable-ramp-delay = <30000>;
+		};
+	};
+};
+
+&pio {
+	fingerprint_pins: fingerprint-pins {
+		pins-interrupt {
+			pinmux = <(MTK_PIN_NO(15) | 0)>;
+			input-enable;
+			bias-pull-down = <MTK_PUPD_SET_R1R0_01>;
+		};
+
+		pins-output {
+			pinmux = <(MTK_PIN_NO(156) | 1)>,
+				 <(MTK_PIN_NO(157) | 1)>,
+				 <(MTK_PIN_NO(159) | 1)>;
+			drive-strength = <6>;
+			bias-disable;
+		};
+
+		pins-input {
+			pinmux = <(MTK_PIN_NO(158) | 1)>;
+			drive-strength = <8>;
+			input-enable;
+			bias-disable;
+		};
+	};
+};
