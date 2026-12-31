@@ -8867,10 +8867,20 @@ wlanoidSetDisassociate(IN struct ADAPTER *prAdapter,
 	}
 
 	prAisAbortMsg->rMsgHdr.eMsgId = MID_OID_AIS_FSM_JOIN_REQ;
-	if (pvSetBuffer == NULL)
+	if (!pvSetBuffer) {
+		/*
+		 * Userspace can drop its PMKSA while the station is down,
+		 * when nl80211 cannot deliver the deletion. A stale PMKID
+		 * would make the next join skip SAE. Keep the cache for
+		 * roaming and invalidate it only on local disconnect.
+		 */
+		if (prConnSettings->rRsnInfo.au4AuthKeyMgtSuite[0] ==
+		    WLAN_AKM_SUITE_SAE)
+			rsnFlushPmkid(prAdapter, ucBssIndex);
+
 		prAisAbortMsg->ucReasonOfDisconnect =
 			DISCONNECT_REASON_CODE_LOCALLY;
-	else {
+	} else {
 		u4DisconnectReason = *((uint32_t *)pvSetBuffer);
 		prAisAbortMsg->ucReasonOfDisconnect =
 			u4DisconnectReason;
