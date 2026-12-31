@@ -499,6 +499,12 @@
 			status = "disabled";
 		};
 
+		power-management@1031fec0 {
+			compatible = "mediatek,mt6885-mcupm";
+			reg = <0 0x1031fec0 0 0xa0>, <0 0x10300150 0 0x4>;
+			reg-names = "mailbox", "status";
+		};
+
 		i2c13: i2c@11007000 {
 			compatible = "mediatek,mt6885-i2c-fifo";
 			reg = <0 0x11007000 0 0x1000>;
