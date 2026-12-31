@@ -46,6 +46,15 @@ config MTK_CPUHP_MT6885
 	  the target can be brought back online. It is needed for both CPU
 	  hotplug and suspend to RAM.
 
+config MTK_MCUPM_MT6885
+	bool "MediaTek MT6885 CPU subsystem suspend coordination"
+	depends on MTK_CPUHP_MT6885 && SUSPEND && OF
+	help
+	  Coordinate CPU subsystem power-down with the MT6885 power
+	  management microcontroller before entering suspend to RAM.
+	  Without the mailbox handshake the platform can reset instead
+	  of resuming. Suspend to idle does not need this handshake.
+
 config MTK_DVFSRC_MT6885
 	bool "MediaTek MT6885 DRAM frequency scaling"
 	depends on MTK_DVFSRC=y && PM_DEVFREQ && REGULATOR && ARM64

@@ -3,6 +3,7 @@ obj-$(CONFIG_MTK_CMDQ) += mtk-cmdq-helper.o
 obj-$(CONFIG_MTK_DEVAPC) += mtk-devapc.o
 obj-$(CONFIG_MTK_DVFSRC) += mtk-dvfsrc.o
 obj-$(CONFIG_MTK_CPUHP_MT6885) += mtk-mt6885-cpuhp.o
+obj-$(CONFIG_MTK_MCUPM_MT6885) += mtk-mt6885-mcupm.o
 obj-$(CONFIG_MTK_DVFSRC_MT6885) += mtk-dvfsrc-mt6885.o
 obj-$(CONFIG_MTK_INFRACFG) += mtk-infracfg.o
 obj-$(CONFIG_MTK_PMIC_WRAP) += mtk-pmic-wrap.o
