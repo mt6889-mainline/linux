@@ -7,6 +7,7 @@
 #include <media/v4l2-device.h>
 
 #include "mtk_camsv.h"
+#include "../seninf/mtk_seninf_route.h"
 
 static inline struct mtk_cam_dev *to_mtk_cam_dev(struct v4l2_subdev *sd)
 {
@@ -70,6 +71,12 @@ static int mtk_cam_cio_stream_on(struct mtk_cam_dev *cam)
 
 	mutex_lock(&seninf_ctx->streaming_protect);
 	if (seninf_ctx->streaming_counter == 0) {
+		/* Both ends must agree on pixels per clock before SENINF starts. */
+		ret = mtk_seninf_set_pixelmode(cam->seninf_sd, cam->seninf->index,
+					       cam->hw_functions->mtk_cam_get_pixel_mode(cam));
+		if (ret)
+			goto err_unlock;
+
 		/* Start streaming of the whole pipeline now*/
 		ret = media_pipeline_start(cam->subdev.entity.pads,
 					   &cam->pipeline);

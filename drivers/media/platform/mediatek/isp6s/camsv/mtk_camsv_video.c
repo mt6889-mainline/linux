@@ -540,9 +540,10 @@ static int mtk_cam_vidioc_try_fmt(struct file *file, void *fh,
 
 	/* The SENINF muxes pass lines in whole groups of 8 pixels. */
 	pix_mp->width = round_down(clamp_val(pix_mp->width, IMG_MIN_WIDTH,
+					     cam->conf->max_width ?:
 					     IMG_MAX_WIDTH), 8);
 	pix_mp->height = clamp_val(pix_mp->height, IMG_MIN_HEIGHT,
-				   IMG_MAX_HEIGHT);
+				   cam->conf->max_height ?: IMG_MAX_HEIGHT);
 
 	pix_mp->num_planes = cam->conf->enableFH ? 2 : 1;
 
@@ -595,6 +596,7 @@ static int mtk_cam_vidioc_s_fmt(struct file *file, void *fh,
 static int mtk_cam_vidioc_enum_framesizes(struct file *file, void *priv,
 					  struct v4l2_frmsizeenum *sizes)
 {
+	struct mtk_cam_dev *cam = video_drvdata(file);
 	struct mtk_cam_video_device *vdev = file_to_mtk_cam_video_device(file);
 
 	if (sizes->index)
@@ -606,6 +608,10 @@ static int mtk_cam_vidioc_enum_framesizes(struct file *file, void *priv,
 	sizes->type = vdev->desc->frmsizes->type;
 	memcpy(&sizes->stepwise, &vdev->desc->frmsizes->stepwise,
 	       sizeof(sizes->stepwise));
+	if (cam->conf->max_width)
+		sizes->stepwise.max_width = cam->conf->max_width;
+	if (cam->conf->max_height)
+		sizes->stepwise.max_height = cam->conf->max_height;
 
 	return 0;
 }

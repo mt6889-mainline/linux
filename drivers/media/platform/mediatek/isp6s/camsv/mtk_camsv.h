@@ -183,6 +183,9 @@ struct mtk_cam_dev {
 };
 
 struct mtk_cam_conf {
+	u32 max_width;
+	u32 max_height;
+	u32 four_pixel_threshold;
 	u32 tg_sen_mode;
 	u32 module_en;
 	u32 pak;

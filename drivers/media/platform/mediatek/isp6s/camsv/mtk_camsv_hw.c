@@ -58,6 +58,23 @@ static const struct mtk_cam_conf mt6877_camsv_conf = {
 	.larb_ostdl = mt6877_larb_ostdl,
 };
 
+static const struct mtk_cam_conf mt6885_camsv_conf = {
+	.max_width = 9248,
+	.max_height = 6936,
+	.four_pixel_threshold = 5376,
+	.tg_sen_mode = 0x00010002U,
+	.module_en = 0x50000001U,
+	.dma_special_fun = 0x61000000U,
+	.imgo_con = 0x80000080U,
+	.imgo_con2 = 0x00400030U,
+	.imgo_con3 = 0x00200010U,
+	.pak_clk_always = true,
+	.imgo_bus_size_en = true,
+	.larb_port_first = 3,
+	.larb_port_last = 8,
+	.larb_ostdl = mt6877_larb_ostdl,
+};
+
 static void fmt_to_sparams(const struct mtk_cam_format_info *fmtinfo,
 			   struct mtk_cam_sparams *sparams)
 {
@@ -129,6 +146,10 @@ static void mtk_camsv_write(struct mtk_cam_dev *priv, u32 reg, u32 value)
 static unsigned char mtk_camsv_get_pixel_mode(struct mtk_cam_dev *cam_dev)
 {
 	u32 tg_sen_mode = cam_dev->conf->tg_sen_mode;
+	u32 threshold = cam_dev->conf->four_pixel_threshold;
+
+	if (threshold && cam_dev->vdev.format.width > threshold)
+		return 2;
 
 	/*
 	 * CamSV {tg_sen_mode[13], tg_sen_mode[1]}
@@ -221,6 +242,8 @@ static int mtk_camsv_larb_physical(struct mtk_cam_dev *cam_dev)
 static int mtk_camsv_setup(struct mtk_cam_dev *cam_dev, u32 w, u32 h, u32 bpl)
 {
 	const struct mtk_cam_conf *conf = cam_dev->conf;
+	u32 pixel_mode = mtk_camsv_get_pixel_mode(cam_dev);
+	u32 tg_sen_mode = conf->tg_sen_mode;
 	u32 int_en = INT_ST_MASK_CAMSV;
 	struct mtk_cam_sparams sparams = {0};
 	const u32 mask = CAMSV_IMGO_RST_TRIG | CAMSV_IMGO_RST_ST;
@@ -245,7 +268,13 @@ static int mtk_camsv_setup(struct mtk_cam_dev *cam_dev, u32 w, u32 h, u32 bpl)
 
 	spin_lock_irqsave(&cam_dev->irqlock, flags);
 
-	mtk_camsv_write(cam_dev, CAMSV_TG_SEN_MODE, conf->tg_sen_mode);
+	tg_sen_mode &= ~(CAMSV_TG_SEN_MODE_DBL_DATA_BUS |
+			 CAMSV_TG_SEN_MODE_DBL_DATA_BUS1);
+	if (pixel_mode & 1)
+		tg_sen_mode |= CAMSV_TG_SEN_MODE_DBL_DATA_BUS;
+	if (pixel_mode & 2)
+		tg_sen_mode |= CAMSV_TG_SEN_MODE_DBL_DATA_BUS1;
+	mtk_camsv_write(cam_dev, CAMSV_TG_SEN_MODE, tg_sen_mode);
 
 	mtk_camsv_write(cam_dev, CAMSV_TG_TIME_STAMP_CTL, 0x1U);
 
@@ -674,7 +703,7 @@ static const struct of_device_id mtk_camsv_of_ids[] = {
 	},
 	{
 		.compatible = "mediatek,mt6885-camsv",
-		.data = &mt6877_camsv_conf,
+		.data = &mt6885_camsv_conf,
 	},
 	{
 		.compatible = "mediatek,mt6877-camsv",

@@ -528,6 +528,7 @@ int mtk_seninf_set_pixelmode(struct v4l2_subdev *sd,
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(mtk_seninf_set_pixelmode);
 
 int mtk_cam_seninf_set_camtg(struct seninf_ctx *ctx, unsigned int pad_id, unsigned int camtg)
 {
