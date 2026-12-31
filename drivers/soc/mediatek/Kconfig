@@ -37,6 +37,15 @@ config MTK_DVFSRC
 	  software, and performing bandwidth scaling to provide the
 	  best achievable performance-per-watt.
 
+config MTK_CPUHP_MT6885
+	bool "MediaTek MT6885 CPU hotplug power control"
+	depends on ARCH_MEDIATEK && ARM64 && ARM_PSCI_FW && HOTPLUG_CPU
+	help
+	  Ask the MT6885 firmware to finish powering down a CPU after PSCI
+	  reports it offline. The request runs from a surviving CPU before
+	  the target can be brought back online. It is needed for both CPU
+	  hotplug and suspend to RAM.
+
 config MTK_DVFSRC_MT6885
 	bool "MediaTek MT6885 DRAM frequency scaling"
 	depends on MTK_DVFSRC=y && PM_DEVFREQ && REGULATOR && ARM64
