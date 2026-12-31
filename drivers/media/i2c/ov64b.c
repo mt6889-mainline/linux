@@ -45,6 +45,7 @@
 
 #define OV64B_XCLK_FREQ			24000000
 #define OV64B_LINK_FREQ_849M6		849600000LL
+#define OV64B_LINK_FREQ_1500M		1500000000LL
 /*
  * OV64B timing uses 8 pixels per internal clock (pclk = 115.2 MHz, hts = 936
  * for 4624x3468). Scaling both pixel_rate and hts by 8 preserves the exact
@@ -70,6 +71,7 @@ static const char * const ov64b_supply_names[] = {
 
 static const s64 ov64b_link_freqs[] = {
 	OV64B_LINK_FREQ_849M6,
+	OV64B_LINK_FREQ_1500M,
 };
 
 struct ov64b_mode {
@@ -78,6 +80,8 @@ struct ov64b_mode {
 	u32 hts;
 	u32 vts_def;
 	u32 vts_min;
+	u64 pixel_rate;
+	u32 link_freq_index;
 	const struct cci_reg_sequence *regs;
 	unsigned int num_regs;
 };
@@ -1174,11 +1178,102 @@ static const struct cci_reg_sequence ov64b_mode_2304x1296_regs[] = {
 	{ CCI_REG8(0x3046), 0x01 },
 };
 
+/* Full-resolution, on-sensor remosaiced Bayer output, 9248x6936 at 15 fps. */
+static const struct cci_reg_sequence ov64b_mode_9248x6936_regs[] = {
+	{ CCI_REG8(0x0303), 0x03 }, { CCI_REG8(0x0304), 0x02 },
+	{ CCI_REG8(0x0305), 0x71 }, { CCI_REG8(0x0307), 0x00 },
+	{ CCI_REG8(0x0316), 0x7f }, { CCI_REG8(0x0325), 0x80 },
+	{ CCI_REG8(0x0326), 0xc3 }, { CCI_REG8(0x0327), 0x03 },
+	{ CCI_REG8(0x032f), 0xa1 }, { CCI_REG8(0x3501), 0x1d },
+	{ CCI_REG8(0x3502), 0xa2 }, { CCI_REG8(0x3608), 0xaa },
+	{ CCI_REG8(0x360b), 0xc0 }, { CCI_REG8(0x360d), 0x25 },
+	{ CCI_REG8(0x3622), 0x0a }, { CCI_REG8(0x3623), 0x08 },
+	{ CCI_REG8(0x3659), 0x48 }, { CCI_REG8(0x3684), 0x81 },
+	{ CCI_REG8(0x3701), 0x40 }, { CCI_REG8(0x3702), 0x4b },
+	{ CCI_REG8(0x3709), 0xf8 }, { CCI_REG8(0x3712), 0x51 },
+	{ CCI_REG8(0x3714), 0x6f }, { CCI_REG8(0x3723), 0x02 },
+	{ CCI_REG8(0x3724), 0x10 }, { CCI_REG8(0x3770), 0x01 },
+	{ CCI_REG8(0x3774), 0x01 }, { CCI_REG8(0x3791), 0x38 },
+	{ CCI_REG8(0x3797), 0x80 }, { CCI_REG8(0x379c), 0x15 },
+	{ CCI_REG8(0x379d), 0x15 }, { CCI_REG8(0x3800), 0x00 },
+	{ CCI_REG8(0x3801), 0x00 }, { CCI_REG8(0x3802), 0x00 },
+	{ CCI_REG8(0x3803), 0x10 }, { CCI_REG8(0x3804), 0x24 },
+	{ CCI_REG8(0x3805), 0x3f }, { CCI_REG8(0x3806), 0x1b },
+	{ CCI_REG8(0x3807), 0x2f }, { CCI_REG8(0x3808), 0x24 },
+	{ CCI_REG8(0x3809), 0x20 }, { CCI_REG8(0x380a), 0x1b },
+	{ CCI_REG8(0x380b), 0x18 }, { CCI_REG8(0x380c), 0x03 },
+	{ CCI_REG8(0x380d), 0xf0 }, { CCI_REG8(0x380e), 0x1d },
+	{ CCI_REG8(0x380f), 0xc2 }, { CCI_REG8(0x3811), 0x11 },
+	{ CCI_REG8(0x3813), 0x04 }, { CCI_REG8(0x3815), 0x11 },
+	{ CCI_REG8(0x381a), 0x1d }, { CCI_REG8(0x381b), 0xba },
+	{ CCI_REG8(0x381c), 0x01 }, { CCI_REG8(0x381d), 0xf8 },
+	{ CCI_REG8(0x3820), 0x40 }, { CCI_REG8(0x3821), 0x04 },
+	{ CCI_REG8(0x3822), 0x00 }, { CCI_REG8(0x3824), 0x01 },
+	{ CCI_REG8(0x3825), 0xf8 }, { CCI_REG8(0x3826), 0x1d },
+	{ CCI_REG8(0x3827), 0xba }, { CCI_REG8(0x3830), 0x00 },
+	{ CCI_REG8(0x3837), 0x18 }, { CCI_REG8(0x384c), 0x03 },
+	{ CCI_REG8(0x384d), 0xa8 }, { CCI_REG8(0x3889), 0x60 },
+	{ CCI_REG8(0x388b), 0x20 }, { CCI_REG8(0x388c), 0x23 },
+	{ CCI_REG8(0x388d), 0x80 }, { CCI_REG8(0x388e), 0x1a },
+	{ CCI_REG8(0x388f), 0xe0 }, { CCI_REG8(0x3909), 0xc0 },
+	{ CCI_REG8(0x390f), 0x57 }, { CCI_REG8(0x3920), 0x8a },
+	{ CCI_REG8(0x3921), 0x02 }, { CCI_REG8(0x3924), 0xa4 },
+	{ CCI_REG8(0x3925), 0x0f }, { CCI_REG8(0x3926), 0xfe },
+	{ CCI_REG8(0x3973), 0x04 }, { CCI_REG8(0x3978), 0x04 },
+	{ CCI_REG8(0x399b), 0x04 }, { CCI_REG8(0x39af), 0x01 },
+	{ CCI_REG8(0x39b7), 0x01 }, { CCI_REG8(0x39bf), 0x01 },
+	{ CCI_REG8(0x39cd), 0x18 }, { CCI_REG8(0x39ce), 0x48 },
+	{ CCI_REG8(0x39cf), 0x48 }, { CCI_REG8(0x39d0), 0x48 },
+	{ CCI_REG8(0x39d2), 0x1b }, { CCI_REG8(0x39d3), 0x4b },
+	{ CCI_REG8(0x39d4), 0x4b }, { CCI_REG8(0x39d5), 0x4b },
+	{ CCI_REG8(0x39fd), 0x00 }, { CCI_REG8(0x39f5), 0x01 },
+	{ CCI_REG8(0x39f6), 0x04 }, { CCI_REG8(0x39f7), 0x04 },
+	{ CCI_REG8(0x39f8), 0x04 }, { CCI_REG8(0x39f9), 0x04 },
+	{ CCI_REG8(0x39ff), 0x04 }, { CCI_REG8(0x3a01), 0x00 },
+	{ CCI_REG8(0x3a03), 0x07 }, { CCI_REG8(0x3a05), 0x02 },
+	{ CCI_REG8(0x3a2d), 0x20 }, { CCI_REG8(0x3a2e), 0x20 },
+	{ CCI_REG8(0x3a2f), 0x20 }, { CCI_REG8(0x3a30), 0x20 },
+	{ CCI_REG8(0x3a4b), 0x08 }, { CCI_REG8(0x3a4c), 0x08 },
+	{ CCI_REG8(0x3a4d), 0x08 }, { CCI_REG8(0x3a4e), 0x08 },
+	{ CCI_REG8(0x3a4f), 0x08 }, { CCI_REG8(0x3a50), 0x08 },
+	{ CCI_REG8(0x3a51), 0x08 }, { CCI_REG8(0x3a52), 0x08 },
+	{ CCI_REG8(0x3a57), 0x00 }, { CCI_REG8(0x3a58), 0x00 },
+	{ CCI_REG8(0x3a59), 0x00 }, { CCI_REG8(0x3a5a), 0x00 },
+	{ CCI_REG8(0x3a73), 0x14 }, { CCI_REG8(0x3a74), 0x12 },
+	{ CCI_REG8(0x3a75), 0x0f }, { CCI_REG8(0x3a76), 0x08 },
+	{ CCI_REG8(0x3a77), 0x14 }, { CCI_REG8(0x3a78), 0x12 },
+	{ CCI_REG8(0x3a79), 0x0f }, { CCI_REG8(0x3a7a), 0x08 },
+	{ CCI_REG8(0x3a7d), 0xf0 }, { CCI_REG8(0x4016), 0x1f },
+	{ CCI_REG8(0x4018), 0x0f }, { CCI_REG8(0x401f), 0x00 },
+	{ CCI_REG8(0x45c0), 0x20 }, { CCI_REG8(0x45cb), 0x33 },
+	{ CCI_REG8(0x4641), 0x47 }, { CCI_REG8(0x4643), 0x00 },
+	{ CCI_REG8(0x480e), 0x00 }, { CCI_REG8(0x4837), 0x05 },
+	{ CCI_REG8(0x4916), 0x1f }, { CCI_REG8(0x4918), 0x0f },
+	{ CCI_REG8(0x491f), 0x00 }, { CCI_REG8(0x4a16), 0x1f },
+	{ CCI_REG8(0x4a18), 0x0f }, { CCI_REG8(0x4a1f), 0x00 },
+	{ CCI_REG8(0x5000), 0xff }, { CCI_REG8(0x5001), 0x21 },
+	{ CCI_REG8(0x5002), 0x37 }, { CCI_REG8(0x5068), 0x03 },
+	{ CCI_REG8(0x51b0), 0x00 }, { CCI_REG8(0x51d2), 0xff },
+	{ CCI_REG8(0x51d9), 0x10 }, { CCI_REG8(0x51de), 0x02 },
+	{ CCI_REG8(0x51df), 0x06 }, { CCI_REG8(0x51e0), 0x0a },
+	{ CCI_REG8(0x51e1), 0x0e }, { CCI_REG8(0x5202), 0x0d },
+	{ CCI_REG8(0x5203), 0xa0 }, { CCI_REG8(0x5205), 0x10 },
+	{ CCI_REG8(0x5207), 0x10 }, { CCI_REG8(0x5208), 0x12 },
+	{ CCI_REG8(0x5209), 0x00 }, { CCI_REG8(0x520a), 0x0d },
+	{ CCI_REG8(0x520b), 0x80 }, { CCI_REG8(0x520d), 0x08 },
+	{ CCI_REG8(0x5250), 0x14 }, { CCI_REG8(0x5331), 0x0a },
+	{ CCI_REG8(0x5332), 0x43 }, { CCI_REG8(0x5333), 0x45 },
+	{ CCI_REG8(0x54d2), 0xff }, { CCI_REG8(0x5550), 0x64 },
+	{ CCI_REG8(0x57d2), 0xff }, { CCI_REG8(0x5850), 0x64 },
+	{ CCI_REG8(0x382a), 0x80 }, { CCI_REG8(0x3046), 0x01 },
+};
+
 static const struct ov64b_mode ov64b_modes[] = {
 	{
 		.width = 4624,
 		.height = 3468,
 		.hts = 936 * 8,
+		.pixel_rate = OV64B_PIXEL_RATE,
 		.vts_def = 4102,
 		.vts_min = 4102,
 		.regs = ov64b_mode_4624x3468_regs,
@@ -1188,10 +1283,23 @@ static const struct ov64b_mode ov64b_modes[] = {
 		.width = 2304,
 		.height = 1296,
 		.hts = 504 * 8,
+		.pixel_rate = OV64B_PIXEL_RATE,
 		.vts_def = 1904,
 		.vts_min = 1904,
 		.regs = ov64b_mode_2304x1296_regs,
 		.num_regs = ARRAY_SIZE(ov64b_mode_2304x1296_regs),
+	},
+	{
+		.width = 9248,
+		.height = 6936,
+		/* 1008 internal clocks at 115.2 MHz give an 8.75 us line. */
+		.hts = 10500,
+		.pixel_rate = 1200000000,
+		.link_freq_index = 1,
+		.vts_def = 7618,
+		.vts_min = 7618,
+		.regs = ov64b_mode_9248x6936_regs,
+		.num_regs = ARRAY_SIZE(ov64b_mode_9248x6936_regs),
 	},
 };
 
@@ -1206,6 +1314,8 @@ struct ov64b {
 	struct v4l2_subdev sd;
 	struct media_pad pad;
 	struct v4l2_ctrl_handler ctrl_handler;
+	struct v4l2_ctrl *pixel_rate;
+	struct v4l2_ctrl *link_freq;
 	struct v4l2_ctrl *hblank;
 	struct v4l2_ctrl *vblank;
 	struct v4l2_ctrl *exposure;
@@ -1273,6 +1383,9 @@ static int ov64b_set_ctrl(struct v4l2_ctrl *ctrl)
 		if (ret)
 			return ret;
 	}
+
+	if (ctrl->id == V4L2_CID_PIXEL_RATE || ctrl->id == V4L2_CID_LINK_FREQ)
+		return 0;
 
 	if (!pm_runtime_get_if_in_use(ov64b->dev))
 		return 0;
@@ -1352,6 +1465,15 @@ static int ov64b_set_fmt(struct v4l2_subdev *sd,
 
 	if (media_entity_is_streaming(&ov64b->sd.entity))
 		return -EBUSY;
+
+	ret = __v4l2_ctrl_modify_range(ov64b->pixel_rate, mode->pixel_rate,
+				       mode->pixel_rate, 1, mode->pixel_rate);
+	if (ret)
+		return ret;
+
+	ret = __v4l2_ctrl_s_ctrl(ov64b->link_freq, mode->link_freq_index);
+	if (ret)
+		return ret;
 
 	hblank = mode->hts - mode->width;
 	ret = __v4l2_ctrl_modify_range(ov64b->hblank, hblank, hblank, 1, hblank);
@@ -1585,7 +1707,6 @@ static int ov64b_init_controls(struct ov64b *ov64b)
 	const struct ov64b_mode *mode = &ov64b_modes[0];
 	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl_handler *hdl = &ov64b->ctrl_handler;
-	struct v4l2_ctrl *link_freq;
 	s64 hblank = mode->hts - mode->width;
 	int ret;
 
@@ -1596,16 +1717,16 @@ static int ov64b_init_controls(struct ov64b *ov64b)
 	v4l2_ctrl_handler_init(hdl, 8);
 	v4l2_ctrl_new_fwnode_properties(hdl, &ov64b_ctrl_ops, &props);
 
-	link_freq = v4l2_ctrl_new_int_menu(hdl, &ov64b_ctrl_ops,
-					   V4L2_CID_LINK_FREQ,
-					   ARRAY_SIZE(ov64b_link_freqs) - 1,
-					   0, ov64b_link_freqs);
-	if (link_freq)
-		link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+	ov64b->link_freq = v4l2_ctrl_new_int_menu(hdl, &ov64b_ctrl_ops,
+						  V4L2_CID_LINK_FREQ,
+						  ARRAY_SIZE(ov64b_link_freqs) - 1,
+						  0, ov64b_link_freqs);
+	if (ov64b->link_freq)
+		ov64b->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
 
-	v4l2_ctrl_new_std(hdl, &ov64b_ctrl_ops, V4L2_CID_PIXEL_RATE,
-			  OV64B_PIXEL_RATE, OV64B_PIXEL_RATE, 1,
-			  OV64B_PIXEL_RATE);
+	ov64b->pixel_rate = v4l2_ctrl_new_std(hdl, &ov64b_ctrl_ops,
+					      V4L2_CID_PIXEL_RATE, mode->pixel_rate,
+					      mode->pixel_rate, 1, mode->pixel_rate);
 
 	ov64b->hblank = v4l2_ctrl_new_std(hdl, &ov64b_ctrl_ops,
 					  V4L2_CID_HBLANK, hblank, hblank,
