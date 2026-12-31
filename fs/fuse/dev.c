@@ -734,8 +734,9 @@ static void request_wait_answer(struct fuse_req *req)
 		bool removed;
 
 		/* Only fatal signals may interrupt this */
-		err = wait_event_killable(req->waitq,
-					test_bit(FR_FINISHED, &req->flags));
+		err = wait_event_state_exclusive(req->waitq,
+					test_bit(FR_FINISHED, &req->flags),
+					TASK_KILLABLE | TASK_FREEZABLE);
 		if (!err)
 			return;
 
