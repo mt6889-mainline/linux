@@ -75,6 +75,7 @@ static const s64 ov64b_link_freqs[] = {
 };
 
 struct ov64b_mode {
+	u32 code;
 	u32 width;
 	u32 height;
 	u32 hts;
@@ -1181,7 +1182,8 @@ static const struct cci_reg_sequence ov64b_mode_2304x1296_regs[] = {
 /*
  * Full-resolution, on-sensor remosaiced Bayer output, 9248x6936 at 15 fps.
  * Keep the vertical/horizontal flips aligned with the binned modes so that
- * changing resolution preserves the module orientation and Bayer order.
+ * changing resolution preserves the module orientation. Full readout then
+ * starts on red, while the binned modes start on blue.
  */
 static const struct cci_reg_sequence ov64b_mode_9248x6936_regs[] = {
 	{ CCI_REG8(0x0303), 0x03 }, { CCI_REG8(0x0304), 0x02 },
@@ -1274,6 +1276,7 @@ static const struct cci_reg_sequence ov64b_mode_9248x6936_regs[] = {
 
 static const struct ov64b_mode ov64b_modes[] = {
 	{
+		.code = MEDIA_BUS_FMT_SBGGR10_1X10,
 		.width = 4624,
 		.height = 3468,
 		.hts = 936 * 8,
@@ -1284,6 +1287,7 @@ static const struct ov64b_mode ov64b_modes[] = {
 		.num_regs = ARRAY_SIZE(ov64b_mode_4624x3468_regs),
 	},
 	{
+		.code = MEDIA_BUS_FMT_SBGGR10_1X10,
 		.width = 2304,
 		.height = 1296,
 		.hts = 504 * 8,
@@ -1294,6 +1298,7 @@ static const struct ov64b_mode ov64b_modes[] = {
 		.num_regs = ARRAY_SIZE(ov64b_mode_2304x1296_regs),
 	},
 	{
+		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
 		.width = 9248,
 		.height = 6936,
 		/* 1008 internal clocks at 115.2 MHz give an 8.75 us line. */
@@ -1421,9 +1426,14 @@ static int ov64b_enum_mbus_code(struct v4l2_subdev *sd,
 				struct v4l2_subdev_state *state,
 				struct v4l2_subdev_mbus_code_enum *code)
 {
-	if (code->index > 0)
+	static const u32 codes[] = {
+		MEDIA_BUS_FMT_SBGGR10_1X10,
+		MEDIA_BUS_FMT_SRGGB10_1X10,
+	};
+
+	if (code->pad || code->index >= ARRAY_SIZE(codes))
 		return -EINVAL;
-	code->code = MEDIA_BUS_FMT_SBGGR10_1X10;
+	code->code = codes[code->index];
 	return 0;
 }
 
@@ -1431,15 +1441,24 @@ static int ov64b_enum_frame_size(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_state *state,
 				 struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index >= ARRAY_SIZE(ov64b_modes))
+	unsigned int i, index = 0;
+
+	if (fse->pad)
 		return -EINVAL;
-	if (fse->code != MEDIA_BUS_FMT_SBGGR10_1X10)
-		return -EINVAL;
-	fse->min_width = ov64b_modes[fse->index].width;
-	fse->max_width = fse->min_width;
-	fse->min_height = ov64b_modes[fse->index].height;
-	fse->max_height = fse->min_height;
-	return 0;
+
+	for (i = 0; i < ARRAY_SIZE(ov64b_modes); i++) {
+		const struct ov64b_mode *mode = &ov64b_modes[i];
+
+		if (mode->code != fse->code || index++ != fse->index)
+			continue;
+		fse->min_width = mode->width;
+		fse->max_width = mode->width;
+		fse->min_height = mode->height;
+		fse->max_height = mode->height;
+		return 0;
+	}
+
+	return -EINVAL;
 }
 
 static int ov64b_set_fmt(struct v4l2_subdev *sd,
@@ -1458,7 +1477,7 @@ static int ov64b_set_fmt(struct v4l2_subdev *sd,
 
 	fmt->format.width = mode->width;
 	fmt->format.height = mode->height;
-	fmt->format.code = MEDIA_BUS_FMT_SBGGR10_1X10;
+	fmt->format.code = mode->code;
 	fmt->format.field = V4L2_FIELD_NONE;
 	fmt->format.colorspace = V4L2_COLORSPACE_RAW;
 
@@ -1498,7 +1517,7 @@ static int ov64b_init_state(struct v4l2_subdev *sd,
 		.format = {
 			.width = ov64b_modes[0].width,
 			.height = ov64b_modes[0].height,
-			.code = MEDIA_BUS_FMT_SBGGR10_1X10,
+			.code = ov64b_modes[0].code,
 			.field = V4L2_FIELD_NONE,
 			.colorspace = V4L2_COLORSPACE_RAW,
 		},
