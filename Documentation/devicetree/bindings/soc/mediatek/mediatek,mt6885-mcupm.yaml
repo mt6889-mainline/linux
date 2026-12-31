@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6885-mcupm.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 CPU power management firmware interface
+
+maintainers:
+  - MediaTek SoC maintainers <linux-mediatek@lists.infradead.org>
+
+description: |
+  The processor power management microcontroller (MCUPM) coordinates
+  CPU subsystem power transitions with the application processors.
+  Mailbox 3 contains the low-power task settings and readiness flags.
+  Its busy indication is in the shared outbound interrupt status word.
+
+properties:
+  compatible:
+    const: mediatek,mt6885-mcupm
+
+  reg:
+    items:
+      - description: Mailbox 3 shared SRAM
+      - description: Outbound mailbox interrupt status
+
+  reg-names:
+    items:
+      - const: mailbox
+      - const: status
+
+required:
+  - compatible
+  - reg
+  - reg-names
+
+additionalProperties: false
+
+examples:
+  - |
+    power-management@1031fec0 {
+        compatible = "mediatek,mt6885-mcupm";
+        reg = <0x1031fec0 0xa0>, <0x10300150 0x4>;
+        reg-names = "mailbox", "status";
+    };
