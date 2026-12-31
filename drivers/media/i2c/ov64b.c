@@ -1178,7 +1178,11 @@ static const struct cci_reg_sequence ov64b_mode_2304x1296_regs[] = {
 	{ CCI_REG8(0x3046), 0x01 },
 };
 
-/* Full-resolution, on-sensor remosaiced Bayer output, 9248x6936 at 15 fps. */
+/*
+ * Full-resolution, on-sensor remosaiced Bayer output, 9248x6936 at 15 fps.
+ * Keep the vertical/horizontal flips aligned with the binned modes so that
+ * changing resolution preserves the module orientation and Bayer order.
+ */
 static const struct cci_reg_sequence ov64b_mode_9248x6936_regs[] = {
 	{ CCI_REG8(0x0303), 0x03 }, { CCI_REG8(0x0304), 0x02 },
 	{ CCI_REG8(0x0305), 0x71 }, { CCI_REG8(0x0307), 0x00 },
@@ -1207,7 +1211,7 @@ static const struct cci_reg_sequence ov64b_mode_9248x6936_regs[] = {
 	{ CCI_REG8(0x3813), 0x04 }, { CCI_REG8(0x3815), 0x11 },
 	{ CCI_REG8(0x381a), 0x1d }, { CCI_REG8(0x381b), 0xba },
 	{ CCI_REG8(0x381c), 0x01 }, { CCI_REG8(0x381d), 0xf8 },
-	{ CCI_REG8(0x3820), 0x40 }, { CCI_REG8(0x3821), 0x04 },
+	{ CCI_REG8(0x3820), 0x44 }, { CCI_REG8(0x3821), 0x00 },
 	{ CCI_REG8(0x3822), 0x00 }, { CCI_REG8(0x3824), 0x01 },
 	{ CCI_REG8(0x3825), 0xf8 }, { CCI_REG8(0x3826), 0x1d },
 	{ CCI_REG8(0x3827), 0xba }, { CCI_REG8(0x3830), 0x00 },
