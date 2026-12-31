@@ -158,7 +158,7 @@
 	port {
 		ov64b_out: endpoint {
 			data-lanes = <1 2 3 4>;
-			link-frequencies = /bits/ 64 <849600000>;
+			link-frequencies = /bits/ 64 <849600000 1500000000>;
 			remote-endpoint = <&seninf_in>;
 		};
 	};
