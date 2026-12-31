@@ -6861,6 +6861,7 @@ void mtk_drm_crtc_suspend(struct drm_crtc *crtc)
 {
 	struct mtk_drm_crtc *mtk_crtc = to_mtk_crtc(crtc);
 	int index = drm_crtc_index(crtc);
+	unsigned long flags;
 
 	CRTC_MMP_EVENT_START(index, suspend,
 			mtk_crtc->enabled, 0);
@@ -6886,6 +6887,20 @@ void mtk_drm_crtc_suspend(struct drm_crtc *crtc)
 
 	/* release wakelock */
 	mtk_drm_crtc_wk_lock(crtc, 0, __func__, __LINE__);
+
+	/*
+	 * Inactive CRTCs skip atomic_begin, so the disable event is still
+	 * on the state. Scanout has stopped and vblank is off. A modeset
+	 * that re-enables the CRTC needs its event on the first new frame.
+	 */
+	if (!crtc->state->active) {
+		spin_lock_irqsave(&crtc->dev->event_lock, flags);
+		if (crtc->state->event) {
+			drm_crtc_send_vblank_event(crtc, crtc->state->event);
+			crtc->state->event = NULL;
+		}
+		spin_unlock_irqrestore(&crtc->dev->event_lock, flags);
+	}
 
 	CRTC_MMP_EVENT_END(index, suspend,
 			mtk_crtc->enabled, 0);
