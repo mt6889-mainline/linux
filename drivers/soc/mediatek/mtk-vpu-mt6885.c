@@ -513,7 +513,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	};
 	size_t mapped = 0;
 	size_t entry_bytes = mode == 2 ? 79 : mode == 3 ? 64 :
-			     mode == 5 ? 256 : mode == 6 ? 320 : 128;
+			     mode == 5 ? 256 : mode == 6 || mode == 7 ? 320 : 128;
 	dma_addr_t dma;
 	void *buffer;
 	static const u8 call_boot_digest[SHA256_DIGEST_SIZE] = {
@@ -586,7 +586,14 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			0x37, 0x95, 0xc6, 0x9a, 0xd8, 0x61, 0x98, 0x69,
 			0x09, 0x9a, 0x84, 0xec, 0x4e, 0xcf, 0x11, 0x45,
 		};
-		const char *name = mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
+		static const u8 trax_digest[SHA256_DIGEST_SIZE] = {
+			0x68, 0x27, 0x0c, 0xf1, 0x89, 0x5f, 0xdd, 0x42,
+			0x88, 0x4a, 0xc3, 0xad, 0xcb, 0xb2, 0xa4, 0x92,
+			0x34, 0xec, 0x92, 0x8b, 0x14, 0x78, 0x7f, 0x58,
+			0xdc, 0x8b, 0x08, 0x49, 0x51, 0x65, 0xe7, 0x38,
+		};
+		const char *name = mode == 7 ? "mediatek/mt6885/vpu0-trax.elf" :
+					      mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
 					      mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
 					      mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
 					      mode == 3 ? "mediatek/mt6885/vpu0-call.elf" :
@@ -603,7 +610,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		if (memcmp(digest, mode == 2 ? algorithm_digest :
 			   mode == 3 ? call_digest :
 			   mode == 5 ? request_digest :
-			   mode == 6 ? image_digest : vector_digest, sizeof(digest))) {
+			   mode == 6 ? image_digest :
+			   mode == 7 ? trax_digest : vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -734,8 +742,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 				*(__le32 *)(buffer + VPU_BOOT_BYTES + 0x8000 + n * 4) =
 					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
 		}
-		for (int pass = 0; pass < (io ? 1 : mode >= 5 ? 3 : 1); pass++) {
-			if (mode >= 5) {
+		for (int pass = 0; pass < (io ? 1 : mode == 5 || mode == 6 ? 3 : 1); pass++) {
+			if (mode == 5 || mode == 6) {
 				if (mode == 5)
 					mt6885_vpu_request_prepare(buffer, dma, pass);
 				else if (io)
@@ -839,6 +847,21 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 				seq_printf(seq, " compared_bytes=%u cases=3", request_compared);
 			if (mode == 6)
 				seq_printf(seq, " compared_pixels=%u cases=3", image_compared);
+			if (mode == 7) {
+				static const char * const names[] = {
+					"power_control", "power_status", "eri_status", "ocd_id",
+					"lock_status", "auth_status", "config_id0", "config_id1",
+				};
+				const __le32 *trax = buffer + VPU_BOOT_BYTES + 0xb000;
+
+				seq_printf(seq, " trax_context_result=%d",
+					   (s32)le32_to_cpu(trax[0]));
+				for (int n = 0; n < ARRAY_SIZE(names); n++)
+					seq_printf(seq, " %s=%#x", names[n],
+						   le32_to_cpu(trax[1 + n]));
+				seq_printf(seq, " trax_version=%#x trax_ram_bytes=%u",
+					   le32_to_cpu(trax[32]), le32_to_cpu(trax[33]));
+			}
 			seq_putc(seq, '\n');
 		} else if (mode)
 			seq_printf(seq, "version=%#x state=%#x status=%#x interrupts=%u mailbox_ns=%llu loader_ns=%llu boot_ns=%llu compared_bytes=%u\n",
@@ -1001,6 +1024,12 @@ static int mt6885_vpu_image_show(struct seq_file *seq, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_image);
 
+static int mt6885_vpu_trax_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 7);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_trax);
+
 static ssize_t mt6885_vpu_fault_work_read(struct file *file, char __user *user,
 					  size_t bytes, loff_t *position)
 {
@@ -1088,6 +1117,7 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
+	debugfs_create_file("trax_test", 0400, directory, vpu, &mt6885_vpu_trax_fops);
 	debugfs_create_file("image_test", 0400, directory, vpu, &mt6885_vpu_image_fops);
 	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
