@@ -4,8 +4,21 @@
 
 / {
 	soc {
-		apu_data_iommu: iommu@19015000 {
+		apu_south_iommu: iommu@19010000 {
 			compatible = "mediatek,mt6885-iommu-apu";
+			mediatek,infracfg = <&infracfg_mem>;
+			reg = <0 0x19010000 0 0x1000>;
+			interrupts = <GIC_SPI 393 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&topckgen CLK_TOP_DSP7_SEL>;
+			clock-names = "bclk";
+			power-domains = <&apu_rpc MT6885_APU_POWER_CONN>;
+			#iommu-cells = <1>;
+			status = "disabled";
+		};
+
+		apu_north_iommu: iommu@19015000 {
+			compatible = "mediatek,mt6885-iommu-apu";
+			mediatek,infracfg = <&infracfg_mem>;
 			reg = <0 0x19015000 0 0x1000>;
 			interrupts = <GIC_SPI 398 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&topckgen CLK_TOP_DSP7_SEL>;
@@ -62,7 +75,7 @@
 			reg = <0 0x19036000 0 0x1000>;
 			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>;
 			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA0>;
-			iommus = <&apu_data_iommu 1>;
+			iommus = <&apu_south_iommu 1>, <&apu_north_iommu 1>;
 			clocks = <&apu_mdla0_clk CLK_APUM_MDLA_CG0>,
 				 <&apu_mdla0_clk CLK_APUM_MDLA_CG1>,
 				 <&apu_mdla0_clk CLK_APUM_MDLA_CG2>,
