@@ -13,6 +13,7 @@
 #define MT6885_APU_CAP_HW_REVISION	0x00000008
 #define MT6885_APU_CAP_DMA_TEST		0x00000010
 #define MT6885_APU_CAP_SELFTEST		0x00000020
+#define MT6885_APU_CAP_FIXED_MODEL	0x00000040
 
 struct mt6885_apu_info {
 	__u32 abi_version;
@@ -51,6 +52,31 @@ struct mt6885_apu_selftest {
 	__u32 reserved[2];
 };
 
+/* These IDs select complete digest-checked device-owned images. */
+#define MT6885_APU_MODEL_PORTRAIT	1
+#define MT6885_APU_MODEL_LANDSCAPE	2
+#define MT6885_APU_MODEL_INPUT_BYTES	262144
+#define MT6885_APU_MODEL_OUTPUT_BYTES	237600
+
+/*
+ * Synchronous fixed-model execution, requiring CAP_SYS_ADMIN.
+ * Input and output contain raw tensor bytes, with explicit input padding.
+ * flags, elapsed_ns, completed_id, interrupts and reserved must start at zero.
+ * No command buffers, addresses or user DMA mappings are accepted.
+ */
+struct mt6885_apu_model_run {
+	__u32 model_id;
+	__u32 flags;
+	__aligned_u64 input;
+	__aligned_u64 output;
+	__u32 input_bytes;
+	__u32 output_bytes;
+	__aligned_u64 elapsed_ns;
+	__u32 completed_id;
+	__u32 interrupts;
+	__u32 reserved[4];
+};
+
 #define MT6885_APU_GET_INFO \
 	_IOR(0xb7, 0, struct mt6885_apu_info)
 #define MT6885_APU_POWER_TEST \
@@ -64,5 +90,8 @@ struct mt6885_apu_selftest {
 
 #define MT6885_APU_SELFTEST_MAXPOWER \
 	_IOR(0xb7, 4, struct mt6885_apu_selftest)
+
+#define MT6885_APU_RUN_FIXED_MODEL \
+	_IOWR(0xb7, 5, struct mt6885_apu_model_run)
 
 #endif /* _UAPI_MISC_MT6885_APU_H */

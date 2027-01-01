@@ -489,13 +489,14 @@ static const struct mt6885_mdla_model mt6885_mdla_model_landscape = {
 #define MDLA_MODEL_OUTPUT_BYTES 237600
 #define MDLA_MODEL_RELOCATIONS 254
 
-static int mt6885_mdla_model_show(struct seq_file *seq, const struct mt6885_mdla_model *model)
+static int mt6885_mdla_model_execute(struct mt6885_mdla *mdla,
+				     const struct mt6885_mdla_model *model,
+				     struct seq_file *seq, struct mt6885_apu_model_run *request)
 {
-	struct mt6885_mdla *mdla = seq->private;
 	const size_t bytes = MDLA_MODEL_ARENA_BYTES;
 	const struct firmware *firmware;
 	u8 digest[SHA256_DIGEST_SIZE];
-	u8 *buffer, *first, *output;
+	u8 *buffer, *first = NULL, *output;
 	dma_addr_t dma;
 	u32 different = 0;
 	int ret, put_ret;
@@ -521,10 +522,12 @@ static int mt6885_mdla_model_show(struct seq_file *seq, const struct mt6885_mdla
 		ret = -EINVAL;
 		goto release;
 	}
-	first = kvmalloc(MDLA_MODEL_OUTPUT_BYTES, GFP_KERNEL);
-	if (!first) {
-		ret = -ENOMEM;
-		goto release;
+	if (!request) {
+		first = kvmalloc(MDLA_MODEL_OUTPUT_BYTES, GFP_KERNEL);
+		if (!first) {
+			ret = -ENOMEM;
+			goto release;
+		}
 	}
 	ret = pm_runtime_resume_and_get(mdla->dev);
 	if (ret < 0)
@@ -542,12 +545,18 @@ static int mt6885_mdla_model_show(struct seq_file *seq, const struct mt6885_mdla
 		goto free;
 	}
 	output = buffer + MDLA_MODEL_OUTPUT_OFFSET;
-	for (u32 pass = 0; pass < 3; pass++) {
+	for (u32 pass = 0; pass < (request ? 1 : 3); pass++) {
 		struct mt6885_apu_selftest result = {};
 
 		memcpy(buffer, firmware->data + MDLA_MODEL_HEADER_BYTES, bytes);
 		/* The two identical inputs use different initial output sentinels. */
 		memset(output, pass == 0 ? 0xcd : 0xa5, MDLA_MODEL_OUTPUT_BYTES);
+		if (request && copy_from_user(buffer + MDLA_MODEL_INPUT_OFFSET,
+					      u64_to_user_ptr(request->input),
+					      MDLA_MODEL_INPUT_BYTES)) {
+			ret = -EFAULT;
+			goto free;
+		}
 		if (pass == 1) {
 			u8 *input = buffer + MDLA_MODEL_INPUT_OFFSET;
 
@@ -577,14 +586,25 @@ static int mt6885_mdla_model_show(struct seq_file *seq, const struct mt6885_mdla
 		if (ret)
 			goto free;
 		dma_rmb();
-		sha256(output, MDLA_MODEL_OUTPUT_BYTES, digest);
-		seq_printf(seq, "pass=%u commands=%u interrupts=%u elapsed_ns=%llu sha256=%*phN\n",
-			   pass, result.completed_id, result.interrupts, result.elapsed_ns,
-			   SHA256_DIGEST_SIZE, digest);
 		if (result.interrupts != 1) {
 			ret = -EIO;
 			goto free;
 		}
+		if (request) {
+			if (copy_to_user(u64_to_user_ptr(request->output), output,
+					 MDLA_MODEL_OUTPUT_BYTES)) {
+				ret = -EFAULT;
+				goto free;
+			}
+			request->elapsed_ns = result.elapsed_ns;
+			request->completed_id = result.completed_id;
+			request->interrupts = result.interrupts;
+			goto free;
+		}
+		sha256(output, MDLA_MODEL_OUTPUT_BYTES, digest);
+		seq_printf(seq, "pass=%u commands=%u interrupts=%u elapsed_ns=%llu sha256=%*phN\n",
+			   pass, result.completed_id, result.interrupts, result.elapsed_ns,
+			   SHA256_DIGEST_SIZE, digest);
 		if (pass == 0) {
 			memcpy(first, output, MDLA_MODEL_OUTPUT_BYTES);
 		} else if (pass == 1) {
@@ -616,13 +636,13 @@ release:
 
 static int mt6885_mdla_portrait_show(struct seq_file *seq, void *unused)
 {
-	return mt6885_mdla_model_show(seq, &mt6885_mdla_model_portrait);
+	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_portrait, seq, NULL);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_portrait);
 
 static int mt6885_mdla_landscape_show(struct seq_file *seq, void *unused)
 {
-	return mt6885_mdla_model_show(seq, &mt6885_mdla_model_landscape);
+	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_landscape, seq, NULL);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_landscape);
 
@@ -688,12 +708,46 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			return -ENODEV;
 		info.mdla_mask = BIT(mdla->core_id);
 		if (device_iommu_mapped(mdla->dev))
-			info.capabilities |= MT6885_APU_CAP_DMA_TEST | MT6885_APU_CAP_SELFTEST;
+			info.capabilities |= MT6885_APU_CAP_DMA_TEST | MT6885_APU_CAP_SELFTEST |
+					     MT6885_APU_CAP_FIXED_MODEL;
 		if (mdla->revision_valid) {
 			info.hw_revision = mdla->hw_revision;
 			info.capabilities |= MT6885_APU_CAP_HW_REVISION;
 		}
 		return copy_to_user(user, &info, sizeof(info)) ? -EFAULT : 0;
+	}
+	case MT6885_APU_RUN_FIXED_MODEL: {
+		struct mt6885_apu_model_run request;
+		const struct mt6885_mdla_model *model;
+
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		if (copy_from_user(&request, user, sizeof(request)))
+			return -EFAULT;
+		if (request.flags || request.elapsed_ns || request.completed_id ||
+		    request.interrupts ||
+		    memchr_inv(request.reserved, 0, sizeof(request.reserved)) ||
+		    request.input_bytes != MT6885_APU_MODEL_INPUT_BYTES ||
+		    request.output_bytes != MT6885_APU_MODEL_OUTPUT_BYTES)
+			return -EINVAL;
+		switch (request.model_id) {
+		case MT6885_APU_MODEL_PORTRAIT:
+			model = &mt6885_mdla_model_portrait;
+			break;
+		case MT6885_APU_MODEL_LANDSCAPE:
+			model = &mt6885_mdla_model_landscape;
+			break;
+		default:
+			return -EINVAL;
+		}
+		if (!request.input || !request.output ||
+		    !access_ok(u64_to_user_ptr(request.input), request.input_bytes) ||
+		    !access_ok(u64_to_user_ptr(request.output), request.output_bytes))
+			return -EFAULT;
+		ret = mt6885_mdla_model_execute(mdla, model, NULL, &request);
+		if (ret)
+			return ret;
+		return copy_to_user(user, &request, sizeof(request)) ? -EFAULT : 0;
 	}
 	case MT6885_APU_POWER_TEST:
 		if (!capable(CAP_SYS_ADMIN))
