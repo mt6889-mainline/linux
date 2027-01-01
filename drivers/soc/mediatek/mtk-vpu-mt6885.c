@@ -66,6 +66,7 @@ struct mt6885_vpu {
 	u32 state;
 	u32 status;
 	u32 interrupts;
+	u32 context_interrupts;
 	bool faulted;
 	void *retained_buffer;
 };
@@ -85,6 +86,10 @@ static irqreturn_t mt6885_vpu_interrupt(int irq, void *data)
 	regmap_write(vpu->config, VPU_INFO(17), 0);
 	regmap_write(vpu->config, VPU_INTERRUPT, 1);
 	vpu->interrupts++;
+	/* D2D may unlock the XOS context before its final completion. */
+	if (vpu->expected_state == BIT(19) && state == (BIT(21) | VPU_CHECK_STATE) &&
+	    (status & 0xff) == 1)
+		vpu->context_interrupts++;
 	vpu->state = state;
 	vpu->status = status;
 	if ((state & 0xffff) == VPU_CHECK_STATE &&
@@ -233,6 +238,7 @@ static int mt6885_vpu_command(struct mt6885_vpu *vpu, u32 command, u32 expected,
 	vpu->state = 0;
 	vpu->status = 0;
 	vpu->interrupts = 0;
+	vpu->context_interrupts = 0;
 	enable_irq(vpu->irq);
 	dma_wmb();
 	start = ktime_get_ns();
@@ -246,7 +252,8 @@ static int mt6885_vpu_command(struct mt6885_vpu *vpu, u32 command, u32 expected,
 	if (ret)
 		return ret;
 	value = vpu->status & 0xff;
-	if (vpu->interrupts != 1 || (value != 1 && value != 2))
+	if (vpu->context_interrupts > 1 ||
+	    vpu->interrupts != 1 + vpu->context_interrupts || (value != 1 && value != 2))
 		return -EIO;
 	return 0;
 }
@@ -266,7 +273,14 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	size_t mapped = 0;
 	dma_addr_t dma;
 	void *buffer;
+	static const u8 call_boot_digest[SHA256_DIGEST_SIZE] = {
+		0x89, 0x92, 0xff, 0x70, 0xaa, 0x02, 0xd8, 0x73,
+		0x65, 0x94, 0x31, 0x48, 0x17, 0x4a, 0x5d, 0x0b,
+		0x25, 0xb0, 0x65, 0x12, 0x9a, 0xee, 0x83, 0xde,
+		0xd5, 0x61, 0x26, 0x58, 0x89, 0x2a, 0xf3, 0x9e,
+	};
 	u64 start, elapsed, command_elapsed = 0, loader_elapsed = 0, call_elapsed = 0;
+	u64 trace_elapsed = 0;
 	u32 call_args[7] = {}, call_result = 0;
 	u32 value, version = 0;
 	int ret, put_ret;
@@ -281,7 +295,9 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		return -ENODEV;
 	if (!mt6885_vpu_code_reserved(vpu->dev))
 		return -EINVAL;
-	ret = request_firmware_direct(&firmware, "mediatek/mt6885/vpu0-boot.bin", vpu->dev);
+	ret = request_firmware_direct(&firmware, mode == 3 ?
+				      "mediatek/mt6885/vpu0-call-boot.bin" :
+				      "mediatek/mt6885/vpu0-boot.bin", vpu->dev);
 	if (ret)
 		return ret;
 	if (firmware->size != VPU_FIRMWARE_BYTES) {
@@ -289,7 +305,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		goto release;
 	}
 	sha256(firmware->data, firmware->size, digest);
-	if (memcmp(digest, expected, sizeof(digest))) {
+	if (memcmp(digest, mode == 3 ? call_boot_digest : expected, sizeof(digest))) {
 		ret = -EINVAL;
 		goto release;
 	}
@@ -302,10 +318,10 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		};
 
 		static const u8 call_digest[SHA256_DIGEST_SIZE] = {
-			0x6f, 0x62, 0x0b, 0x01, 0xce, 0x4d, 0x91, 0xf9,
-			0x0a, 0x04, 0x1b, 0xfc, 0x18, 0x55, 0x38, 0xac,
-			0x7d, 0x9d, 0xa7, 0x89, 0xdf, 0x50, 0x91, 0x5e,
-			0x62, 0x69, 0xfd, 0x59, 0xae, 0x22, 0xc4, 0xbf,
+			0x44, 0x42, 0x39, 0xc6, 0xa0, 0x2c, 0xd5, 0x8f,
+			0xd9, 0x93, 0x7c, 0x3f, 0x35, 0xa3, 0x59, 0xdf,
+			0x51, 0x32, 0xfb, 0x49, 0xa0, 0x42, 0xb3, 0xa2,
+			0xa9, 0x7b, 0x57, 0x0b, 0x2e, 0xb5, 0x7f, 0x4e,
 		};
 		const char *name = mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
 					      "mediatek/mt6885/vpu0-call.elf";
@@ -360,6 +376,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	vpu->state = 0;
 	vpu->status = 0;
 	vpu->interrupts = 0;
+	vpu->context_interrupts = 0;
 	enable_irq(vpu->irq);
 	dma_wmb();
 	start = ktime_get_ns();
@@ -395,6 +412,22 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			goto retain;
 		}
 	}
+	if (mode == 3) {
+		const struct reg_sequence trace_settings[] = {
+			{ VPU_INFO(5), 0 },
+			{ VPU_INFO(6), 0 },
+			{ VPU_INFO(18), 0 },
+		};
+
+		/* Complete the vendor startup exchange with profiling disabled. */
+		ret = regmap_multi_reg_write(vpu->config, trace_settings,
+					     ARRAY_SIZE(trace_settings));
+		if (ret)
+			goto retain;
+		ret = mt6885_vpu_command(vpu, 0x42, BIT(23), &trace_elapsed);
+		if (ret)
+			goto retain;
+	}
 	if (mode >= 2) {
 		ret = regmap_write(vpu->config, VPU_INFO(12),
 				   lower_32_bits(dma + VPU_ALGORITHM_OFFSET));
@@ -415,7 +448,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		/* Compare the complete immutable entry function at its ELF address. */
 		if (memcmp(buffer + VPU_BOOT_BYTES + 0x790,
 			   algorithm->data + 0xb30,
-			   mode == 2 ? 79 : 48)) {
+			   mode == 2 ? 79 : 64)) {
 			ret = -EIO;
 			goto retain;
 		}
@@ -433,15 +466,19 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 				goto retain;
 		}
 		ret = mt6885_vpu_command(vpu, 0x22, BIT(19), &call_elapsed);
-		if (ret)
-			goto retain;
-		ret = regmap_read(vpu->config, VPU_INFO(2), &call_result);
-		if (ret)
-			goto retain;
 		dma_rmb();
 		for (int n = 0; n < ARRAY_SIZE(call_args); n++)
 			call_args[n] = le32_to_cpu(*(__le32 *)(buffer + VPU_BOOT_BYTES +
 							     0x38c0 + n * 4));
+		if (ret) {
+			dev_info(vpu->dev, "VPU probe args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
+				 call_args[0], call_args[1], call_args[2], call_args[3],
+				 call_args[4], call_args[5], call_args[6]);
+			goto retain;
+		}
+		ret = regmap_read(vpu->config, VPU_INFO(2), &call_result);
+		if (ret)
+			goto retain;
 		if (call_args[6] != 0x5a || call_result) {
 			dev_err(vpu->dev, "VPU call marker=%#x result=%#x\n",
 				call_args[6], call_result);
@@ -460,8 +497,9 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	if (ret < 0)
 		goto retain;
 	if (mode == 3)
-		seq_printf(seq, "state=%#x status=%#x interrupts=%u call_ns=%llu result=%#x args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
-			   vpu->state, vpu->status, vpu->interrupts, call_elapsed, call_result,
+		seq_printf(seq, "state=%#x status=%#x interrupts=%u context_interrupts=%u trace_ns=%llu call_ns=%llu result=%#x args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
+			   vpu->state, vpu->status, vpu->interrupts, vpu->context_interrupts,
+			   trace_elapsed, call_elapsed, call_result,
 			   call_args[0], call_args[1], call_args[2], call_args[3],
 			   call_args[4], call_args[5], call_args[6]);
 	else if (mode)
