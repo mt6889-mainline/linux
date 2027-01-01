@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6885-apu-vpu.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 APU Xtensa VPU
+
+maintainers:
+  - miyoubiix <dayesofficial@gmail.com>
+
+description:
+  The APU VPU is an Xtensa processor with local data and instruction memory.
+  Its control registers share a syscon with the functional clock gates.
+  The first implementation supports firmware boot on VPU0.
+
+properties:
+  compatible:
+    const: mediatek,mt6885-apu-vpu
+
+  reg:
+    items:
+      - description: Local data memory.
+      - description: Local instruction memory.
+
+  mediatek,config:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: VPU control and clock-gate syscon.
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    minItems: 3
+    maxItems: 3
+    description: Functional, AXI and debug clock gates.
+
+  power-domains:
+    maxItems: 1
+
+  iommus:
+    minItems: 2
+    maxItems: 2
+    description:
+      South and north APU IOMMUs using the general-data allocation class.
+      Both units translate interleaved traffic from the same engine.
+
+required:
+  - compatible
+  - reg
+  - mediatek,config
+  - interrupts
+  - clocks
+  - power-domains
+  - iommus
+
+additionalProperties: false
