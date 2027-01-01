@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6885-mdla.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 MDLA 2.1 accelerator
+
+maintainers:
+  - miyoubiix <dayesofficial@gmail.com>
+
+properties:
+  compatible:
+    const: mediatek,mt6885-mdla
+
+  reg:
+    maxItems: 1
+    description: MDLA command register bank.
+
+  interrupts:
+    maxItems: 1
+
+  power-domains:
+    maxItems: 1
+
+  clocks:
+    minItems: 15
+    maxItems: 15
+    description: MDLA functional gates, APB and AXI clocks.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - power-domains
+  - clocks
+
+additionalProperties: false

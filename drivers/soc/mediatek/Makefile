@@ -14,3 +14,4 @@ obj-$(CONFIG_MTK_RENO5PRO_LK) += mtk-lk-log.o
 obj-$(CONFIG_MTK_RENO5PRO_LK) += mtk-lk-test.o
 obj-$(CONFIG_MTK_SVS) += mtk-svs.o
 obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
+obj-$(CONFIG_MTK_MDLA_MT6885) += mtk-mdla-mt6885.o
