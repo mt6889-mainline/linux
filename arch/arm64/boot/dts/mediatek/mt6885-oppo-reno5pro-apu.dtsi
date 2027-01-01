@@ -72,6 +72,7 @@
 
 		mdla0: accelerator@19036000 {
 			compatible = "mediatek,mt6885-mdla";
+			mediatek,config = <&apu_mdla0_clk>;
 			reg = <0 0x19036000 0 0x1000>;
 			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>;
 			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA0>;
@@ -104,6 +105,7 @@
 
 		mdla1: accelerator@1903a000 {
 			compatible = "mediatek,mt6885-mdla";
+			mediatek,config = <&apu_mdla1_clk>;
 			reg = <0 0x1903a000 0 0x1000>;
 			interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>;
 			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA1>;

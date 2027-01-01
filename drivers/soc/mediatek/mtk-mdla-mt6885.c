@@ -1,28 +1,118 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6885 MDLA register access for staged APU hardware bring-up. */
 
+#include <crypto/sha2.h>
+#include <linux/arm-smccc.h>
 #include <linux/capability.h>
 #include <linux/clk.h>
 #include <linux/compat.h>
+#include <linux/completion.h>
 #include <linux/debugfs.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
+#include <linux/firmware.h>
+#include <linux/interrupt.h>
 #include <linux/io.h>
 #include <linux/iommu.h>
 #include <linux/kref.h>
+#include <linux/ktime.h>
+#include <linux/mfd/syscon.h>
 #include <linux/miscdevice.h>
 #include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
+#include <linux/unaligned.h>
 #include <uapi/misc/mt6885-apu.h>
 
 #define MDLA_REVISION	0x500
+#define MDLA_INTP0	0x504
+#define MDLA_INTP2	0x50c
+#define MDLA_CDMA1	0x514
+#define MDLA_CDMA2	0x518
+#define MDLA_CDMA3	0x51c
+#define MDLA_CDMA4	0x520
+#define MDLA_FIN0	0x534
+#define MDLA_FIN3	0x584
+#define MDLA_DONE	BIT(2)
+#define MDLA_PMU_IRQ	BIT(9)
+#define MDLA_IRQ_MASK	GENMASK(20, 0)
+#define MDLA_CONFIG_AXI	0x120
+#define MDLA_CONFIG_AXI1 0x124
+#define MDLA_AXI_MMU	(BIT(1) | BIT(10))
+#define MT6885_APU_SMC	0xc200051e
+#define REVISER_BOUNDARY 0
+#define REVISER_READ	2
+#define REVISER_CONTEXT 5
+#define REVISER_INIT_IP 7
+#define MDLA_COMMAND_SIZE 448
+#define MDLA_DONE_ID 1
+#define MDLA_SWCMD_ID 0x150
+#define MDLA_SWCMD_INTERRUPT 0x154
+#define MDLA_SWCMD_CONTROL 0x15c
+#define MDLA_SWCMD_INTERRUPT_ENABLE BIT(24)
+#define MDLA_SWCMD_FLOW_MASK (BIT(15) | BIT(16))
+#define MDLA_CLOCK_CLEAR 0x8
+#define MDLA_ENG0 0x550
+#define MDLA_ENG1 0x554
+#define MDLA_ENG2 0x558
+#define MDLA_ENG11 0x57c
+
+struct mt6885_mdla_vector {
+	const char *name;
+	u32 file_bytes;
+	u32 header_bytes;
+	u32 input_bytes;
+	u32 weight_bytes;
+	u32 quant_bytes;
+	u32 output_bytes;
+	u8 digest[SHA256_DIGEST_SIZE];
+};
+
+static const struct mt6885_mdla_vector mt6885_mdla_depthwise = {
+	.name = "mediatek/mt6885/mdla-depthwise.vec",
+	.file_bytes = 593824,
+	.header_bytes = 32,
+	.input_bytes = 528192,
+	.weight_bytes = 1536,
+	.quant_bytes = 128,
+	.output_bytes = 31744,
+	.digest = {
+		0x80, 0xf3, 0x37, 0x5c, 0xbe, 0x2e, 0x88, 0x98,
+		0x02, 0x7c, 0xe1, 0x0f, 0xfa, 0x4c, 0xc1, 0x25,
+		0xbb, 0x2a, 0x04, 0xfa, 0xeb, 0x6d, 0x46, 0x81,
+		0x38, 0x0f, 0xb6, 0x5c, 0xaf, 0xd3, 0x97, 0x5d,
+	},
+};
+
+static const struct mt6885_mdla_vector mt6885_mdla_maxpower = {
+	.name = "mediatek/mt6885/mdla-maxpower.vec",
+	.file_bytes = 5065828,
+	.header_bytes = 36,
+	.input_bytes = 574592,
+	.weight_bytes = 294912,
+	.quant_bytes = 1536,
+	.output_bytes = 2097152,
+	.digest = {
+		0xdb, 0x11, 0xdf, 0xea, 0x55, 0x97, 0x2f, 0xce,
+		0xbf, 0x89, 0x0b, 0xbf, 0xea, 0x6b, 0x7c, 0x04,
+		0xbb, 0x6c, 0x75, 0x39, 0x62, 0x23, 0x60, 0x04,
+		0x4b, 0xca, 0x11, 0xc9, 0x6f, 0xa5, 0xa8, 0xd3,
+	},
+};
 
 struct mt6885_mdla {
 	struct device *dev;
 	void __iomem *base;
+	struct regmap *config;
+	struct completion done;
+	u32 completed_id;
+	u32 interrupt_count;
+	int irq;
+	bool faulted;
 	struct clk_bulk_data *clocks;
 	int num_clocks;
 	struct miscdevice misc;
@@ -43,6 +133,8 @@ static int mt6885_mdla_revision_get(void *data, u64 *value)
 	guard(mutex)(&mdla->lock);
 	if (mdla->removed)
 		return -ENODEV;
+	if (mdla->faulted)
+		return -EIO;
 
 	ret = pm_runtime_resume_and_get(mdla->dev);
 	if (ret < 0)
@@ -73,6 +165,8 @@ static int mt6885_mdla_dma_test(struct mt6885_mdla *mdla,
 	guard(mutex)(&mdla->lock);
 	if (mdla->removed)
 		return -ENODEV;
+	if (mdla->faulted)
+		return -EIO;
 	domain = iommu_get_domain_for_dev(mdla->dev);
 	if (!domain || !(domain->type & __IOMMU_DOMAIN_PAGING))
 		return -ENODEV;
@@ -114,6 +208,197 @@ suspend:
 	return ret ? ret : min(put_ret, 0);
 }
 
+static irqreturn_t mt6885_mdla_interrupt(int irq, void *data)
+{
+	struct mt6885_mdla *mdla = data;
+	u32 status = readl(mdla->base + MDLA_INTP0);
+
+	if (!(status & (MDLA_DONE | MDLA_PMU_IRQ)))
+		return IRQ_NONE;
+	if (status & MDLA_DONE) {
+		/* FIN0 latches the completed command identifier. */
+		readl(mdla->base + MDLA_FIN0);
+		mdla->completed_id = readl(mdla->base + MDLA_FIN3);
+		mdla->interrupt_count++;
+	}
+	writel(status & (MDLA_DONE | MDLA_PMU_IRQ), mdla->base + MDLA_INTP0);
+	if (status & MDLA_DONE)
+		complete(&mdla->done);
+	return IRQ_HANDLED;
+}
+
+static int mt6885_mdla_context(struct mt6885_mdla *mdla)
+{
+	struct arm_smccc_res res;
+	u32 shift = mdla->core_id * 4;
+	u32 boundary = (U32_MAX & ~(0xf << shift)) | (3 << shift);
+	u32 offset = 0x308 + mdla->core_id * 4;
+
+	/* Initialize the protected address-routing IP before selecting a context. */
+	arm_smccc_smc(MT6885_APU_SMC, REVISER_INIT_IP, 0, 0, 0, 0, 0, 0, &res);
+	if (res.a0)
+		return -EIO;
+	/* Use the stock firmware service for the protected REVISER registers. */
+	arm_smccc_smc(MT6885_APU_SMC, REVISER_BOUNDARY, boundary, U32_MAX,
+		      U32_MAX, 0, 0, 0, &res);
+	if (res.a0)
+		return -EIO;
+	arm_smccc_smc(MT6885_APU_SMC, REVISER_CONTEXT, offset, 0, 0, 0, 0, 0, &res);
+	if (res.a0)
+		return -EIO;
+	arm_smccc_smc(MT6885_APU_SMC, REVISER_READ, offset, 0, 0, 0, 0, 0, &res);
+	if (res.a0 || (res.a1 & (GENMASK(25, 21) | GENMASK(1, 0))) != 3)
+		return -EIO;
+	return 0;
+}
+
+static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
+				struct mt6885_apu_selftest *result,
+				const struct mt6885_mdla_vector *vector)
+{
+	const struct firmware *firmware;
+	const u8 *input, *weights, *quant, *golden, *mask;
+	size_t input_offset = SZ_4K;
+	size_t weight_offset = input_offset + PAGE_ALIGN(vector->input_bytes);
+	size_t quant_offset = weight_offset + PAGE_ALIGN(vector->weight_bytes);
+	size_t output_offset = quant_offset + PAGE_ALIGN(vector->quant_bytes);
+	size_t buffer_bytes = output_offset + PAGE_ALIGN(vector->output_bytes);
+	u8 digest[SHA256_DIGEST_SIZE];
+	dma_addr_t dma;
+	u8 *buffer, *output;
+	u64 start;
+	int ret, put_ret;
+
+	guard(mutex)(&mdla->lock);
+	if (mdla->removed)
+		return -ENODEV;
+	if (mdla->faulted)
+		return -EIO;
+	if (!device_iommu_mapped(mdla->dev))
+		return -ENODEV;
+	ret = request_firmware_direct(&firmware, vector->name, mdla->dev);
+	if (ret)
+		return ret;
+	/* Accept only the device-owned functional vectors, never arbitrary commands. */
+	if (firmware->size != vector->file_bytes) {
+		ret = -EINVAL;
+		goto release;
+	}
+	sha256(firmware->data, firmware->size, digest);
+	if (memcmp(digest, vector->digest, sizeof(digest))) {
+		ret = -EINVAL;
+		goto release;
+	}
+	ret = pm_runtime_resume_and_get(mdla->dev);
+	if (ret < 0)
+		goto release;
+	ret = mt6885_mdla_context(mdla);
+	if (ret)
+		goto suspend;
+	buffer = dma_alloc_coherent(mdla->dev, buffer_bytes, &dma, GFP_KERNEL);
+	if (!buffer) {
+		ret = -ENOMEM;
+		goto suspend;
+	}
+	if (upper_32_bits(dma) != 3 || upper_32_bits(dma + buffer_bytes - 1) != 3) {
+		ret = -ERANGE;
+		goto free;
+	}
+	input = firmware->data + vector->header_bytes + MDLA_COMMAND_SIZE;
+	weights = input + vector->input_bytes;
+	quant = weights + vector->weight_bytes;
+	golden = quant + vector->quant_bytes;
+	mask = golden + vector->output_bytes;
+	output = buffer + output_offset;
+	memset(buffer, 0, buffer_bytes);
+	memcpy(buffer, firmware->data + vector->header_bytes, MDLA_COMMAND_SIZE);
+	memcpy(buffer + input_offset, input, vector->input_bytes);
+	memcpy(buffer + weight_offset, weights, vector->weight_bytes);
+	memcpy(buffer + quant_offset, quant, vector->quant_bytes);
+	memset(output, 0xcd, vector->output_bytes);
+	put_unaligned_le32(lower_32_bits(dma + input_offset), buffer);
+	put_unaligned_le32(lower_32_bits(dma + weight_offset), buffer + 4);
+	put_unaligned_le32(lower_32_bits(dma + output_offset), buffer + 8);
+	if (vector == &mt6885_mdla_depthwise) {
+		put_unaligned_le32(lower_32_bits(dma + quant_offset), buffer + 0x54);
+	} else {
+		put_unaligned_le32(lower_32_bits(dma + quant_offset), buffer + 0xd8);
+		put_unaligned_le32(lower_32_bits(dma + quant_offset + 1024), buffer + 0xd4);
+	}
+	put_unaligned_le32(MDLA_DONE_ID, buffer + MDLA_SWCMD_ID);
+	put_unaligned_le32(get_unaligned_le32(buffer + MDLA_SWCMD_INTERRUPT) |
+			   MDLA_SWCMD_INTERRUPT_ENABLE, buffer + MDLA_SWCMD_INTERRUPT);
+	put_unaligned_le32(get_unaligned_le32(buffer + MDLA_SWCMD_CONTROL) &
+			   ~MDLA_SWCMD_FLOW_MASK, buffer + MDLA_SWCMD_CONTROL);
+
+	ret = regmap_write(mdla->config, MDLA_CLOCK_CLEAR, U32_MAX);
+	if (!ret)
+		ret = regmap_update_bits(mdla->config, MDLA_CONFIG_AXI,
+					 MDLA_AXI_MMU, MDLA_AXI_MMU);
+	if (!ret)
+		ret = regmap_update_bits(mdla->config, MDLA_CONFIG_AXI1,
+					 MDLA_AXI_MMU, MDLA_AXI_MMU);
+	if (ret)
+		goto free;
+	writel(0, mdla->base + MDLA_ENG0);
+	writel(0, mdla->base + MDLA_ENG1);
+	writel(0, mdla->base + MDLA_ENG2);
+	writel(0x600, mdla->base + MDLA_ENG11);
+	writel(MDLA_DONE | MDLA_PMU_IRQ, mdla->base + MDLA_INTP0);
+	reinit_completion(&mdla->done);
+	mdla->interrupt_count = 0;
+	mdla->completed_id = 0;
+	writel(MDLA_IRQ_MASK & ~MDLA_DONE, mdla->base + MDLA_INTP2);
+	enable_irq(mdla->irq);
+	dma_wmb();
+	start = ktime_get_ns();
+	writel(lower_32_bits(dma), mdla->base + MDLA_CDMA1);
+	writel(1, mdla->base + MDLA_CDMA2);
+	writel(MDLA_DONE_ID, mdla->base + MDLA_CDMA3);
+	if (!wait_for_completion_timeout(&mdla->done, msecs_to_jiffies(2000))) {
+		ret = -ETIMEDOUT;
+		goto fault;
+	}
+	result->elapsed_ns = ktime_get_ns() - start;
+	disable_irq(mdla->irq);
+	writel(MDLA_IRQ_MASK, mdla->base + MDLA_INTP2);
+	if (mdla->completed_id != MDLA_DONE_ID ||
+	    readl(mdla->base + MDLA_CDMA4) != MDLA_DONE_ID) {
+		ret = -EIO;
+		goto retain;
+	}
+	dma_rmb();
+	result->completed_id = mdla->completed_id;
+	result->interrupts = mdla->interrupt_count;
+	for (u32 i = 0; i < vector->output_bytes; i++) {
+		if (!mask[i])
+			continue;
+		result->compared_bytes++;
+		if ((output[i] & mask[i]) != (golden[i] & mask[i]))
+			result->mismatched_bytes++;
+	}
+	ret = 0;
+free:
+	dma_free_coherent(mdla->dev, buffer_bytes, buffer, dma);
+suspend:
+	put_ret = pm_runtime_put_sync_suspend(mdla->dev);
+	if (!ret && put_ret < 0)
+		ret = put_ret;
+release:
+	release_firmware(firmware);
+	return ret;
+fault:
+	writel(MDLA_IRQ_MASK, mdla->base + MDLA_INTP2);
+	disable_irq(mdla->irq);
+retain:
+	/* Keep backing pages and power valid while DMA state is uncertain. */
+	mdla->faulted = true;
+	dev_err(mdla->dev, "MDLA completion invalid, int=%#x fin=%#x cdma=%#x, reboot required\n",
+		readl(mdla->base + MDLA_INTP0), readl(mdla->base + MDLA_FIN3),
+		readl(mdla->base + MDLA_CDMA4));
+	goto release;
+}
+
 static void mt6885_mdla_free(struct kref *ref)
 {
 	struct mt6885_mdla *mdla = container_of(ref, struct mt6885_mdla, ref);
@@ -136,6 +421,8 @@ static int mt6885_mdla_open(struct inode *inode, struct file *file)
 	guard(mutex)(&mdla->lock);
 	if (mdla->removed)
 		return -ENODEV;
+	if (mdla->faulted)
+		return -EIO;
 	kref_get(&mdla->ref);
 	file->private_data = mdla;
 	return nonseekable_open(inode, file);
@@ -154,10 +441,11 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 	void __user *user = (void __user *)arg;
 	struct mt6885_apu_power_test test = {};
 	struct mt6885_apu_dma_test dma_test = {};
+	struct mt6885_apu_selftest selftest = {};
 	struct mt6885_apu_info info = {
 		.abi_version = MT6885_APU_ABI_VERSION,
 		.soc_id = 6885,
-		.mdla_version = 0x0201,
+		.mdla_version = 0x0105,
 		.mdla_cores = 2,
 		.vpu_cores = 3,
 		.command_bytes = 0x1c0,
@@ -173,7 +461,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			return -ENODEV;
 		info.mdla_mask = BIT(mdla->core_id);
 		if (device_iommu_mapped(mdla->dev))
-			info.capabilities |= MT6885_APU_CAP_DMA_TEST;
+			info.capabilities |= MT6885_APU_CAP_DMA_TEST | MT6885_APU_CAP_SELFTEST;
 		if (mdla->revision_valid) {
 			info.hw_revision = mdla->hw_revision;
 			info.capabilities |= MT6885_APU_CAP_HW_REVISION;
@@ -195,6 +483,16 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		if (ret)
 			return ret;
 		return copy_to_user(user, &dma_test, sizeof(dma_test)) ? -EFAULT : 0;
+	case MT6885_APU_SELFTEST:
+	case MT6885_APU_SELFTEST_MAXPOWER:
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		ret = mt6885_mdla_selftest(mdla, &selftest,
+					   cmd == MT6885_APU_SELFTEST ?
+					   &mt6885_mdla_depthwise : &mt6885_mdla_maxpower);
+		if (ret)
+			return ret;
+		return copy_to_user(user, &selftest, sizeof(selftest)) ? -EFAULT : 0;
 	default:
 		return -ENOTTY;
 	}
@@ -252,6 +550,7 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	kref_init(&mdla->ref);
 	mutex_init(&mdla->lock);
+	init_completion(&mdla->done);
 	ret = devm_add_action_or_reset(dev, mt6885_mdla_put, mdla);
 	if (ret)
 		return ret;
@@ -264,6 +563,9 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		mdla->core_id = 1;
 	else
 		return -EINVAL;
+	mdla->config = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,config");
+	if (IS_ERR(mdla->config))
+		return PTR_ERR(mdla->config);
 	mdla->dev = dev;
 	mdla->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(mdla->base))
@@ -273,6 +575,14 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, mdla->num_clocks, "Cannot get MDLA clocks\n");
 	if (!mdla->num_clocks)
 		return -EINVAL;
+	ret = platform_get_irq(pdev, 0);
+	if (ret < 0)
+		return ret;
+	mdla->irq = ret;
+	ret = devm_request_irq(dev, ret, mt6885_mdla_interrupt, IRQF_NO_AUTOEN,
+			       dev_name(dev), mdla);
+	if (ret)
+		return ret;
 	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
 	if (ret)
 		return ret;
@@ -320,6 +630,7 @@ static struct platform_driver mt6885_mdla_driver = {
 		.name = "mt6885-mdla",
 		.of_match_table = mt6885_mdla_of_match,
 		.pm = pm_ptr(&mt6885_mdla_pm_ops),
+		.suppress_bind_attrs = true,
 	},
 };
 module_platform_driver(mt6885_mdla_driver);

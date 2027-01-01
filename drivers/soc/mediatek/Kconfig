@@ -109,16 +109,15 @@ config MTK_SVS
 	  driver could apply SVS bank voltage to PMIC/Buck.
 
 config MTK_MDLA_MT6885
-	bool "MediaTek MT6885 MDLA register diagnostics"
-	depends on MT6885_APU_PM_DOMAINS && DEBUG_FS
+	bool "MediaTek MT6885 APU diagnostics"
+	depends on MT6885_APU_PM_DOMAINS && DEBUG_FS && FW_LOADER
+	select CRYPTO_LIB_SHA256
 	help
-	  Enable runtime-managed register diagnostics for MT6885 and MT6889
-	  MDLA 2.1 engines. A root-only /dev/apusys interface reports source
-	  specifications and exercises power and clock transitions without
-	  submitting accelerator commands. A debugfs revision file is also
-	  available. The ioctl interface is native Linux and does not accept
-	  vendor Android APUSYS commands.
-	  Model execution and DMA support are not implemented yet.
+	  Enable native Linux diagnostics for the MT6885 and MT6889 APU.
+	  A root-only /dev/apusys interface reports source specifications,
+	  exercises power transitions and checks IOMMU mappings. Two fixed,
+	  device-owned MDLA workloads test interrupts and exact output.
+	  General model execution and vendor Android ioctls are unavailable.
 
 config MTK_SOCINFO
 	tristate "MediaTek SoC Information"
