@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include <dt-bindings/clock/mediatek,mt6885-apu.h>
+#include <dt-bindings/power/mediatek,mt6885-apu-power.h>
+
+/ {
+	soc {
+		apu_conn_config: syscon@19020000 {
+			compatible = "mediatek,mt6885-apu-conn-config", "syscon";
+			reg = <0 0x19020000 0 0x1000>;
+		};
+
+		apu_vcore_config: syscon@19029000 {
+			compatible = "mediatek,mt6885-apu-vcore-config", "syscon";
+			reg = <0 0x19029000 0 0x1000>;
+		};
+
+		apu0_clk: clock-controller@19030000 {
+			compatible = "mediatek,mt6885-apu0", "syscon";
+			reg = <0 0x19030000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_VPU0>;
+			status = "disabled";
+		};
+
+		apu1_clk: clock-controller@19031000 {
+			compatible = "mediatek,mt6885-apu1", "syscon";
+			reg = <0 0x19031000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_VPU1>;
+			status = "disabled";
+		};
+
+		apu2_clk: clock-controller@19032000 {
+			compatible = "mediatek,mt6885-apu2", "syscon";
+			reg = <0 0x19032000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_VPU2>;
+			status = "disabled";
+		};
+
+		apu_mdla0_clk: clock-controller@19034000 {
+			compatible = "mediatek,mt6885-apu-mdla0", "syscon";
+			reg = <0 0x19034000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA0>;
+			status = "disabled";
+		};
+
+		mdla0: accelerator@19036000 {
+			compatible = "mediatek,mt6885-mdla";
+			reg = <0 0x19036000 0 0x1000>;
+			interrupts = <GIC_SPI 413 IRQ_TYPE_LEVEL_HIGH>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA0>;
+			clocks = <&apu_mdla0_clk CLK_APUM_MDLA_CG0>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG1>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG2>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG3>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG4>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG5>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG6>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG7>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG8>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG9>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG10>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG11>,
+				 <&apu_mdla0_clk CLK_APUM_MDLA_CG12>,
+				 <&apu_mdla0_clk CLK_APUM_APB>,
+				 <&apu_mdla0_clk CLK_APUM_AXI_M>;
+			status = "disabled";
+		};
+
+		apu_mdla1_clk: clock-controller@19038000 {
+			compatible = "mediatek,mt6885-apu-mdla1", "syscon";
+			reg = <0 0x19038000 0 0x1000>;
+			#clock-cells = <1>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA1>;
+			status = "disabled";
+		};
+
+		mdla1: accelerator@1903a000 {
+			compatible = "mediatek,mt6885-mdla";
+			reg = <0 0x1903a000 0 0x1000>;
+			interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA1>;
+			clocks = <&apu_mdla1_clk CLK_APUM_MDLA_CG0>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG1>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG2>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG3>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG4>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG5>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG6>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG7>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG8>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG9>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG10>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG11>,
+				 <&apu_mdla1_clk CLK_APUM_MDLA_CG12>,
+				 <&apu_mdla1_clk CLK_APUM_APB>,
+				 <&apu_mdla1_clk CLK_APUM_AXI_M>;
+			status = "disabled";
+		};
+
+		apu_rpc: power-controller@190f0000 {
+			compatible = "mediatek,mt6885-apu-power-controller";
+			reg = <0 0x190f0000 0 0x1000>;
+			#power-domain-cells = <1>;
+			mediatek,spm = <&spm_syscon>;
+			mediatek,apu-conn = <&apu_conn_config>;
+			mediatek,apu-vcore = <&apu_vcore_config>;
+			mediatek,apu-engines = <&apu0_clk>, <&apu1_clk>, <&apu2_clk>,
+					       <&apu_mdla0_clk>, <&apu_mdla1_clk>;
+			vsram-supply = <&mt6359_vsram_md_ldo_reg>;
+			vvpu-supply = <&mt6359_vproc1_buck_reg>;
+			vmdla-supply = <&mt6359_vproc2_buck_reg>;
+			vcore-supply = <&mt6359_vgpu11_buck_reg>;
+			clocks = <&topckgen CLK_TOP_IPU_IF_SEL>,
+				 <&topckgen CLK_TOP_DSP_SEL>,
+				 <&topckgen CLK_TOP_DSP7_SEL>,
+				 <&topckgen CLK_TOP_DSP1_SEL>,
+				 <&topckgen CLK_TOP_DSP2_SEL>,
+				 <&topckgen CLK_TOP_DSP3_SEL>,
+				 <&topckgen CLK_TOP_DSP6_SEL>;
+			clock-names = "vcore", "conn", "iommu", "vpu0",
+				      "vpu1", "vpu2", "mdla";
+			assigned-clocks = <&topckgen CLK_TOP_IPU_IF_SEL>,
+					  <&topckgen CLK_TOP_DSP_SEL>,
+					  <&topckgen CLK_TOP_DSP7_SEL>,
+					  <&topckgen CLK_TOP_DSP1_SEL>,
+					  <&topckgen CLK_TOP_DSP2_SEL>,
+					  <&topckgen CLK_TOP_DSP3_SEL>,
+					  <&topckgen CLK_TOP_DSP6_SEL>;
+			assigned-clock-parents = <&clk26m>, <&clk26m>, <&clk26m>,
+						 <&clk26m>, <&clk26m>, <&clk26m>,
+						 <&clk26m>;
+			status = "disabled";
+		};
+	};
+};

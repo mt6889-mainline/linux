@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6885-oppo-reno5pro-peripherals.dts"
+#include "mt6885-oppo-reno5pro-apu.dtsi"
+
+&apu_rpc {
+	status = "okay";
+};
+
+&apu_mdla0_clk {
+	status = "okay";
+};
+
+&mdla0 {
+	status = "okay";
+};

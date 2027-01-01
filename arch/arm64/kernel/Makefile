@@ -89,6 +89,9 @@ AFLAGS_head.o += -DVMLINUX_PATH="\"$(abspath vmlinux)\""
 endif
 
 obj-$(CONFIG_MTK_RENO5PRO_LK) += reno5pro.o reno5pro-board.dtb.o
+ifeq ($(CONFIG_MTK_MDLA_MT6885),y)
+$(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_MTK_MDLA_MT6885
+endif
 ifeq ($(CONFIG_TEE_FP),y)
 $(obj)/reno5pro-board.dtb: dtc_cpp_flags += -DCONFIG_TEE_FP
 endif

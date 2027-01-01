@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#if defined(CONFIG_MTK_COMBO) && defined(CONFIG_VIDEO_MEDIATEK_JPEG)
+#if defined(CONFIG_MTK_MDLA_MT6885)
+#include "../boot/dts/mediatek/mt6885-oppo-reno5pro-apu.dts"
+#elif defined(CONFIG_MTK_COMBO) && defined(CONFIG_VIDEO_MEDIATEK_JPEG)
 #include "../boot/dts/mediatek/mt6885-oppo-reno5pro-multimedia.dts"
 #elif defined(CONFIG_MTK_COMBO) && defined(CONFIG_USB_MTU3_DUAL_ROLE) && \
 	defined(CONFIG_TEE_FP) && defined(CONFIG_MTK_GPS_SUPPORT)
