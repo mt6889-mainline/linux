@@ -733,14 +733,40 @@ static void mtk_iommu_domain_free(struct iommu_domain *domain)
 	kfree(to_mtk_domain(domain));
 }
 
+static bool mtk_iommu_is_mt6885_apu(const struct mtk_iommu_data *data)
+{
+	return data->plat_data->m4u_plat == M4U_MT6885 &&
+		MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_APU);
+}
+
+static int mtk_iommu_attach_bank(struct mtk_iommu_data *data,
+				 struct mtk_iommu_domain *dom, unsigned int bankid)
+{
+	struct mtk_iommu_bank_data *bank = &data->bank[bankid];
+	int ret;
+
+	guard(mutex)(&data->mutex);
+	if (bank->m4u_dom)
+		return 0;
+	ret = pm_runtime_resume_and_get(data->dev);
+	if (ret < 0)
+		return ret;
+	ret = mtk_iommu_hw_init(data, bankid);
+	if (!ret) {
+		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
+		WRITE_ONCE(bank->m4u_dom, dom);
+	}
+	pm_runtime_put(data->dev);
+	return ret;
+}
+
 static int mtk_iommu_attach_device(struct iommu_domain *domain,
 				   struct device *dev, struct iommu_domain *old)
 {
-	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata;
+	struct mtk_iommu_data *data = dev_iommu_priv_get(dev), *frstdata, *peer;
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 	struct list_head *hw_list = data->hw_list;
 	struct device *m4udev = data->dev;
-	struct mtk_iommu_bank_data *bank;
 	unsigned int bankid;
 	int ret, region_id;
 
@@ -765,26 +791,18 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	}
 	mutex_unlock(&dom->mutex);
 
-	mutex_lock(&data->mutex);
-	bank = &data->bank[bankid];
-	if (!bank->m4u_dom) { /* Initialize the M4U HW for each a BANK */
-		ret = pm_runtime_resume_and_get(m4udev);
-		if (ret < 0) {
-			dev_err(m4udev, "pm get fail(%d) in attach.\n", ret);
-			goto err_unlock;
+	if (mtk_iommu_is_mt6885_apu(data)) {
+		/* Both EMI paths must translate every mapping through the same table. */
+		for_each_m4u(peer, hw_list) {
+			ret = mtk_iommu_attach_bank(peer, dom, bankid);
+			if (ret)
+				return ret;
 		}
-
-		ret = mtk_iommu_hw_init(data, bankid);
-		if (ret) {
-			pm_runtime_put(m4udev);
-			goto err_unlock;
-		}
-		writel(dom->cfg.arm_v7s_cfg.ttbr, bank->base + REG_MMU_PT_BASE_ADDR);
-		WRITE_ONCE(bank->m4u_dom, dom);
-
-		pm_runtime_put(m4udev);
+	} else {
+		ret = mtk_iommu_attach_bank(data, dom, bankid);
+		if (ret)
+			return ret;
 	}
-	mutex_unlock(&data->mutex);
 
 	if (region_id > 0) {
 		ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
@@ -795,10 +813,6 @@ static int mtk_iommu_attach_device(struct iommu_domain *domain,
 	}
 
 	return mtk_iommu_config(data, dev, true, region_id);
-
-err_unlock:
-	mutex_unlock(&data->mutex);
-	return ret;
 }
 
 static int mtk_iommu_identity_attach(struct iommu_domain *identity_domain,
@@ -851,8 +865,21 @@ static void mtk_iommu_flush_iotlb_all(struct iommu_domain *domain)
 {
 	struct mtk_iommu_domain *dom = to_mtk_domain(domain);
 
-	if (dom->bank)
-		mtk_iommu_tlb_flush_all(dom->bank->parent_data);
+	if (dom->bank) {
+		struct mtk_iommu_data *data = dom->bank->parent_data;
+		struct mtk_iommu_data *peer;
+
+		if (!mtk_iommu_is_mt6885_apu(data)) {
+			mtk_iommu_tlb_flush_all(data);
+			return;
+		}
+		for_each_m4u(peer, data->hw_list) {
+			if (pm_runtime_get_if_in_use(peer->dev) <= 0)
+				continue;
+			mtk_iommu_tlb_flush_all(peer);
+			pm_runtime_put(peer->dev);
+		}
+	}
 }
 
 static void mtk_iommu_iotlb_sync(struct iommu_domain *domain,
@@ -897,8 +924,31 @@ static struct iommu_device *mtk_iommu_probe_device(struct device *dev)
 	unsigned long larbid_msk = 0;
 	unsigned int larbid, larbidx, i;
 
+	if (mtk_iommu_is_mt6885_apu(data)) {
+		struct mtk_iommu_data *peer;
+		unsigned int count = 0;
+
+		for_each_m4u(peer, data->hw_list)
+			count++;
+		if (count != 2 || fwspec->num_ids != 2 || fwspec->ids[0] != fwspec->ids[1])
+			return ERR_PTR(-EINVAL);
+		for_each_m4u(peer, data->hw_list) {
+			if (!device_link_add(dev, peer->dev,
+					     DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS)) {
+				struct mtk_iommu_data *linked;
+
+				for_each_m4u(linked, data->hw_list) {
+					if (linked == peer)
+						break;
+					device_link_remove(dev, linked->dev);
+				}
+				return ERR_PTR(-ENODEV);
+			}
+		}
+		return &data->iommu;
+	}
 	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
-		/* APU engines need the data M4U restored before any DMA access. */
+		/* Keep the supplier restored before DMA access. */
 		if (data->plat_data->m4u_plat == M4U_MT6885 &&
 		    !device_link_add(dev, data->dev, DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS))
 			return ERR_PTR(-ENODEV);
@@ -967,6 +1017,13 @@ static void mtk_iommu_release_device(struct device *dev)
 	unsigned long larbid_msk = 0;
 
 	data = dev_iommu_priv_get(dev);
+	if (mtk_iommu_is_mt6885_apu(data)) {
+		struct mtk_iommu_data *peer;
+
+		for_each_m4u(peer, data->hw_list)
+			device_link_remove(dev, peer->dev);
+		return;
+	}
 	if (data->plat_data->m4u_plat == M4U_MT6885)
 		device_link_remove(dev, data->dev);
 
@@ -1320,6 +1377,48 @@ err_larbdev_put:
 	return ret;
 }
 
+static int mt6885_apu_protect_alloc(struct platform_device *pdev,
+				    struct mtk_iommu_data *data)
+{
+	struct resource *resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	struct regmap *infra;
+	phys_addr_t aligned;
+	u32 value, mask;
+	void *protect;
+	int ret;
+	bool south;
+
+	if (!resource)
+		return -EINVAL;
+	if (resource->start != 0x19010000 && resource->start != 0x19015000)
+		return -EINVAL;
+	south = resource->start == 0x19010000;
+	infra = syscon_regmap_lookup_by_phandle(pdev->dev.of_node, "mediatek,infracfg");
+	if (IS_ERR(infra))
+		return PTR_ERR(infra);
+	/* This syscon covers the memory configuration block at 0x10002000. */
+	ret = regmap_read(infra, 0x50, &value);
+	if (ret)
+		return ret;
+	if (!(value & BIT(8)) && (value & GENMASK(23, 16)))
+		mask = FIELD_GET(GENMASK(23, 20), value);
+	else
+		mask = FIELD_GET(GENMASK(7, 4), value);
+
+	protect = devm_kzalloc(&pdev->dev, 2 * SZ_4K, GFP_KERNEL);
+	if (!protect)
+		return -ENOMEM;
+	aligned = ALIGN(virt_to_phys(protect), SZ_4K);
+	/* Translation-fault writes must stay on the unit's own EMI path. */
+	for (u32 slice = 0; slice < 16; slice++) {
+		if (mask && ((hweight32(slice & mask) & 1) != south))
+			continue;
+		data->protect_base = aligned + slice * MTK_PROTECT_PA_ALIGN;
+		return 0;
+	}
+	return -EINVAL;
+}
+
 static int mtk_iommu_probe(struct platform_device *pdev)
 {
 	struct mtk_iommu_data   *data;
@@ -1341,11 +1440,17 @@ static int mtk_iommu_probe(struct platform_device *pdev)
 	data->dev = dev;
 	data->plat_data = of_device_get_match_data(dev);
 
-	/* Protect memory. HW will access here while translation fault.*/
-	protect = devm_kcalloc(dev, 2, MTK_PROTECT_PA_ALIGN, GFP_KERNEL);
-	if (!protect)
-		return -ENOMEM;
-	data->protect_base = ALIGN(virt_to_phys(protect), MTK_PROTECT_PA_ALIGN);
+	/* Protect memory. HW will access here while translation fault. */
+	if (mtk_iommu_is_mt6885_apu(data)) {
+		ret = mt6885_apu_protect_alloc(pdev, data);
+		if (ret)
+			return dev_err_probe(dev, ret, "Cannot allocate APU fault protection\n");
+	} else {
+		protect = devm_kcalloc(dev, 2, MTK_PROTECT_PA_ALIGN, GFP_KERNEL);
+		if (!protect)
+			return -ENOMEM;
+		data->protect_base = ALIGN(virt_to_phys(protect), MTK_PROTECT_PA_ALIGN);
+	}
 
 	if (MTK_IOMMU_HAS_FLAG(data->plat_data, HAS_4GB_MODE)) {
 		infracfg = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,infracfg");
@@ -1858,7 +1963,8 @@ static const u32 mt6885_apu_region_msk[][MTK_LARB_NR_MAX] = {
 static const struct mtk_iommu_plat_data mt6885_data_apu = {
 	.m4u_plat = M4U_MT6885,
 	.flags = HAS_BCLK | IOVA_34_EN | DCM_DISABLE | WR_THROT_EN |
-		 MTK_IOMMU_TYPE_APU | PGTABLE_PA_35_EN,
+		 MTK_IOMMU_TYPE_APU | PGTABLE_PA_35_EN | STD_AXI_MODE | SHARE_PGTABLE,
+	.hw_list = &apulist,
 	.inv_sel_reg = REG_MMU_INV_SEL_GEN2,
 	.banks_num = 1,
 	.banks_enable = {true},
