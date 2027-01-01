@@ -13,3 +13,7 @@
 &mdla0 {
 	status = "okay";
 };
+
+&apu_data_iommu {
+	status = "okay";
+};
