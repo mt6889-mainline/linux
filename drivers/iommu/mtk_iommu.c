@@ -50,6 +50,7 @@
 #define F_INVLD_EN1				BIT(1)
 
 #define REG_MMU_MISC_CTRL			0x048
+#define F_MMU_COHERENCE_EN_MASK			(BIT(0) | BIT(16))
 #define F_MMU_IN_ORDER_WR_EN_MASK		(BIT(1) | BIT(17))
 #define F_MMU_STANDARD_AXI_MODE_MASK		(BIT(3) | BIT(19))
 
@@ -355,6 +356,14 @@ static const struct mtk_iommu_iova_region single_domain[] = {
 
 #define MT8192_MULTI_REGION_NR	(IS_ENABLED(CONFIG_ARCH_DMA_ADDR_T_64BIT) ? \
 				 MT8192_MULTI_REGION_NR_MAX : 1)
+
+/* MT6885 uses boundary 3 for all APU transactions. */
+static const struct mtk_iommu_iova_region mt6885_multi_dom_apu[] = {
+	{ .iova_base = 0x300000000ULL, .size = SZ_4G },
+	{ .iova_base = 0x370000000ULL, .size = 0x12600000 },
+	{ .iova_base = 0x304000000ULL, .size = SZ_64M },
+	{ .iova_base = 0x310000000ULL, .size = SZ_256M },
+};
 
 static const struct mtk_iommu_iova_region mt8189_multi_dom_apu[] = {
 	{ .iova_base = 0x200000ULL,	.size = SZ_512M},	/* APU SECURE */
@@ -888,8 +897,13 @@ static struct iommu_device *mtk_iommu_probe_device(struct device *dev)
 	unsigned long larbid_msk = 0;
 	unsigned int larbid, larbidx, i;
 
-	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM))
+	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM)) {
+		/* APU engines need the data M4U restored before any DMA access. */
+		if (data->plat_data->m4u_plat == M4U_MT6885 &&
+		    !device_link_add(dev, data->dev, DL_FLAG_PM_RUNTIME | DL_FLAG_STATELESS))
+			return ERR_PTR(-ENODEV);
 		return &data->iommu;
+	}
 
 	/*
 	 * Link the consumer device with the smi-larb device(supplier).
@@ -953,11 +967,11 @@ static void mtk_iommu_release_device(struct device *dev)
 	unsigned long larbid_msk = 0;
 
 	data = dev_iommu_priv_get(dev);
-	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM))
-		return;
-
 	if (data->plat_data->m4u_plat == M4U_MT6885)
 		device_link_remove(dev, data->dev);
+
+	if (!MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_MM))
+		return;
 
 	for (i = 0; i < fwspec->num_ids; i++) {
 		larbid = MTK_M4U_TO_LARB(fwspec->ids[i]);
@@ -1139,6 +1153,9 @@ static int mtk_iommu_hw_init(const struct mtk_iommu_data *data, unsigned int ban
 		if (MTK_IOMMU_HAS_FLAG(data->plat_data, OUT_ORDER_WR_EN))
 			regval &= ~F_MMU_IN_ORDER_WR_EN_MASK;
 	}
+	if (data->plat_data->m4u_plat == M4U_MT6885 &&
+	    MTK_IOMMU_IS_TYPE(data->plat_data, MTK_IOMMU_TYPE_APU))
+		regval |= F_MMU_COHERENCE_EN_MASK | F_MMU_IN_ORDER_WR_EN_MASK;
 	writel_relaxed(regval, bank0->base + REG_MMU_MISC_CTRL);
 
 	/* Independent settings for each bank */
@@ -1831,6 +1848,25 @@ static const struct mtk_iommu_plat_data mt8188_data_vpp = {
 			   27, 28 /* ccu0 */, MTK_INVALID_LARBID}, {4, 6}},
 };
 
+static const u32 mt6885_apu_region_msk[][MTK_LARB_NR_MAX] = {
+	[0] = {[0] = BIT(1)}, /* General data, excluding reserved subregions. */
+	[1] = {[0] = BIT(0)}, /* VPU code. */
+	[2] = {[0] = BIT(2)}, /* VLM backing. */
+	[3] = {[0] = BIT(3)}, /* Reserved data pool. */
+};
+
+static const struct mtk_iommu_plat_data mt6885_data_apu = {
+	.m4u_plat = M4U_MT6885,
+	.flags = HAS_BCLK | IOVA_34_EN | DCM_DISABLE | WR_THROT_EN |
+		 MTK_IOMMU_TYPE_APU | PGTABLE_PA_35_EN,
+	.inv_sel_reg = REG_MMU_INV_SEL_GEN2,
+	.banks_num = 1,
+	.banks_enable = {true},
+	.iova_region = mt6885_multi_dom_apu,
+	.iova_region_nr = ARRAY_SIZE(mt6885_multi_dom_apu),
+	.iova_region_larb_msk = mt6885_apu_region_msk,
+};
+
 static const unsigned int mt8189_apu_region_msk[][MTK_LARB_NR_MAX] = {
 	[0] = {[0] = BIT(2)},	/* Region0: fake larb 0 APU_SECURE */
 	[1] = {[0] = BIT(1)},	/* Region1: fake larb 0 APU_CODE */
@@ -1981,6 +2017,7 @@ static const struct mtk_iommu_plat_data mt8365_data = {
 };
 
 static const struct of_device_id mtk_iommu_of_ids[] = {
+	{ .compatible = "mediatek,mt6885-iommu-apu", .data = &mt6885_data_apu },
 	{ .compatible = "mediatek,mt2712-m4u", .data = &mt2712_data},
 	{ .compatible = "mediatek,mt6779-m4u", .data = &mt6779_data},
 	{ .compatible = "mediatek,mt6795-m4u", .data = &mt6795_data},
