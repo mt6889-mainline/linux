@@ -94,4 +94,31 @@ struct mt6885_apu_model_run {
 #define MT6885_APU_RUN_FIXED_MODEL \
 	_IOWR(0xb7, 5, struct mt6885_apu_model_run)
 
+/*
+ * /dev/apuvpu synchronous Y8 2-by-2 averaging/downsampling, CAP_SYS_ADMIN.
+ * Input width and height must be even, in [2, 64]. Strides are in bytes.
+ * Each buffer is bounded to 4096 bytes and its length must equal stride*rows.
+ * Output dimensions are width/2 and height/2. Output padding is zero-filled.
+ * flags, elapsed_ns, compared_pixels and reserved must start at zero.
+ * The fixed firmware is supplied through the Linux firmware loader.
+ */
+struct mt6885_vpu_image {
+	__u32 abi_version;
+	__u32 flags;
+	__aligned_u64 input;
+	__aligned_u64 output;
+	__aligned_u64 elapsed_ns;
+	__u32 width;
+	__u32 height;
+	__u32 input_stride;
+	__u32 output_stride;
+	__u32 input_bytes;
+	__u32 output_bytes;
+	__u32 compared_pixels;
+	__u32 reserved;
+};
+
+#define MT6885_VPU_DOWNSAMPLE_Y8 \
+	_IOWR(0xb7, 6, struct mt6885_vpu_image)
+
 #endif /* _UAPI_MISC_MT6885_APU_H */
