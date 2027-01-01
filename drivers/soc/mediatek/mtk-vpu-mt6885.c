@@ -43,7 +43,8 @@
 #define VPU_WORK_BYTES 0x12000
 #define VPU_WORK_OFFSET (VPU_PROGRAM_BYTES + VPU_LOCAL_BYTES)
 #define VPU_ALGORITHM_OFFSET (VPU_WORK_OFFSET + VPU_WORK_BYTES)
-#define VPU_ALLOCATION (VPU_ALGORITHM_OFFSET + SZ_256K)
+#define VPU_IO_OFFSET (VPU_ALGORITHM_OFFSET + SZ_256K)
+#define VPU_ALLOCATION (VPU_IO_OFFSET + SZ_16K)
 #define VPU_FIRMWARE_BYTES (VPU_BOOT_BYTES + VPU_LOCAL_BYTES)
 #define VPU_ALGORITHM_BYTES 169411
 #define VPU_HOST_VERSION 0x18070300
@@ -258,6 +259,100 @@ static int mt6885_vpu_command(struct mt6885_vpu *vpu, u32 command, u32 expected,
 	return 0;
 }
 
+struct mt6885_vpu_plane {
+	__le32 stride;
+	__le32 bytes;
+	__le64 address;
+};
+
+struct mt6885_vpu_buffer {
+	u8 port;
+	u8 format;
+	u8 planes;
+	u8 reserved;
+	__le32 width;
+	__le32 height;
+	__le32 padding;
+	struct mt6885_vpu_plane plane[3];
+};
+
+static const struct {
+	u32 words;
+	u32 pattern;
+	u32 key;
+} mt6885_vpu_requests[] = {
+	{ 1, 0xa5c36d28, 0x5a96c3a5 },
+	{ 257, 0x3ac5f097, 0 },
+	{ 1024, 0x1144ccaa, 0xffffffff },
+};
+
+static size_t mt6885_vpu_request_input(unsigned int pass)
+{
+	return VPU_IO_OFFSET + 64 + pass * 128;
+}
+
+static size_t mt6885_vpu_request_output(unsigned int pass)
+{
+	return mt6885_vpu_request_input(pass) + SZ_8K;
+}
+
+static void mt6885_vpu_request_prepare(void *buffer, dma_addr_t dma, unsigned int pass)
+{
+	struct mt6885_vpu_buffer *descriptors = buffer + VPU_ALGORITHM_OFFSET + SZ_4K;
+	__le32 *settings = buffer + VPU_ALGORITHM_OFFSET + SZ_4K + 0x200;
+	u32 words = mt6885_vpu_requests[pass].words;
+	__le32 *input = buffer + mt6885_vpu_request_input(pass);
+
+	static_assert(sizeof(*descriptors) == 64);
+	memset(descriptors, 0, sizeof(*descriptors) * 2);
+	for (int n = 0; n < 2; n++) {
+		descriptors[n].port = n;
+		descriptors[n].planes = 1;
+		descriptors[n].width = cpu_to_le32(words);
+		descriptors[n].height = cpu_to_le32(1);
+		descriptors[n].plane[0].stride = cpu_to_le32(words * sizeof(u32));
+		descriptors[n].plane[0].bytes = cpu_to_le32(words * sizeof(u32));
+	}
+	descriptors[0].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_input(pass));
+	descriptors[1].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_output(pass));
+	settings[0] = cpu_to_le32(mt6885_vpu_requests[pass].key);
+	settings[1] = cpu_to_le32(words);
+	memset(buffer + mt6885_vpu_request_input(pass) - 64, 0xa5, SZ_4K + 128);
+	memset(buffer + mt6885_vpu_request_output(pass) - 64, 0xa5, SZ_4K + 128);
+	for (int n = 0; n < words; n++)
+		input[n] = cpu_to_le32((u32)n * 0x9e3779b9U ^ mt6885_vpu_requests[pass].pattern);
+}
+
+static int mt6885_vpu_request_verify(void *buffer, dma_addr_t dma, unsigned int pass)
+{
+	const __le32 *request = buffer + VPU_BOOT_BYTES + 0xb000;
+	const __le32 *input = buffer + mt6885_vpu_request_input(pass);
+	const __le32 *output = buffer + mt6885_vpu_request_output(pass);
+	u32 words = mt6885_vpu_requests[pass].words;
+
+	/* Callback request fields observed with the fixed bootstrap on VPU0. */
+	if (le32_to_cpu(request[12]) != lower_32_bits(dma + VPU_ALGORITHM_OFFSET + SZ_4K) ||
+	    le32_to_cpu(request[13]) != lower_32_bits(dma + VPU_ALGORITHM_OFFSET + SZ_4K + 0x200) ||
+	    le32_to_cpu(request[14]) != 32)
+		return -EIO;
+	for (int n = 0; n < words; n++) {
+		u32 expected = (u32)n * 0x9e3779b9U ^ mt6885_vpu_requests[pass].pattern;
+
+		if (le32_to_cpu(input[n]) != expected ||
+		    le32_to_cpu(output[n]) != (expected ^ mt6885_vpu_requests[pass].key))
+			return -EIO;
+	}
+	/* Include unused output capacity, both ends and the complete input guard. */
+	for (int n = 0; n < 64; n++)
+		if (((u8 *)input)[n - 64] != 0xa5 || ((u8 *)input)[SZ_4K + n] != 0xa5 ||
+		    ((u8 *)output)[n - 64] != 0xa5)
+			return -EIO;
+	for (int n = words * sizeof(u32); n < SZ_4K + 64; n++)
+		if (((u8 *)output)[n] != 0xa5)
+			return -EIO;
+	return 0;
+}
+
 static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 {
 	struct mt6885_vpu *vpu = seq->private;
@@ -283,6 +378,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	u64 trace_elapsed = 0;
 	u32 call_args[7] = {}, call_result = 0;
 	u32 vector_compared = 0;
+	u32 request_compared = 0;
 	u32 value, version = 0;
 	int ret, put_ret;
 
@@ -330,7 +426,14 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			0x72, 0xa5, 0x89, 0x1c, 0xfd, 0x45, 0x20, 0x5d,
 			0x71, 0x2b, 0x06, 0xff, 0xe2, 0xcd, 0x3c, 0x0b,
 		};
-		const char *name = mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
+		static const u8 request_digest[SHA256_DIGEST_SIZE] = {
+			0x54, 0xf4, 0xac, 0x4d, 0xf0, 0x3b, 0xd0, 0xf6,
+			0xab, 0x19, 0x89, 0xee, 0x20, 0x54, 0xd8, 0x19,
+			0xb0, 0x9a, 0xcd, 0x42, 0x58, 0x3d, 0x80, 0x72,
+			0xe8, 0xda, 0xa4, 0x5e, 0x58, 0x14, 0xa4, 0x3b,
+		};
+		const char *name = mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
+					      mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
 					      mode == 3 ? "mediatek/mt6885/vpu0-call.elf" :
 					      "mediatek/mt6885/vpu0-vector.elf";
 
@@ -343,7 +446,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		}
 		sha256(algorithm->data, algorithm->size, digest);
 		if (memcmp(digest, mode == 2 ? algorithm_digest :
-			   mode == 3 ? call_digest : vector_digest, sizeof(digest))) {
+			   mode == 3 ? call_digest :
+			   mode == 5 ? request_digest : vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -457,7 +561,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		/* Compare the complete immutable entry function at its ELF address. */
 		if (memcmp(buffer + VPU_BOOT_BYTES + 0x790,
 			   algorithm->data + 0xb30,
-			   mode == 2 ? 79 : mode == 3 ? 64 : 128)) {
+			   mode == 2 ? 79 : mode == 3 ? 64 : mode == 5 ? 256 : 128)) {
 			ret = -EIO;
 			goto retain;
 		}
@@ -475,31 +579,43 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 				*(__le32 *)(buffer + VPU_BOOT_BYTES + 0x8000 + n * 4) =
 					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
 		}
-		memset(buffer + VPU_BOOT_BYTES + 0x38c0, 0, sizeof(call_args));
-		for (int n = 0; n < ARRAY_SIZE(parameters); n++) {
-			ret = regmap_write(vpu->config, VPU_INFO(11 + n), parameters[n]);
+		for (int pass = 0; pass < (mode == 5 ? 3 : 1); pass++) {
+			if (mode == 5) {
+				mt6885_vpu_request_prepare(buffer, dma, pass);
+				parameters[1] = 2;
+			}
+			memset(buffer + VPU_BOOT_BYTES + 0x38c0, 0, sizeof(call_args));
+			for (int n = 0; n < ARRAY_SIZE(parameters); n++) {
+				ret = regmap_write(vpu->config, VPU_INFO(11 + n), parameters[n]);
+				if (ret)
+					goto retain;
+			}
+			ret = mt6885_vpu_command(vpu, 0x22, BIT(19), &call_elapsed);
+			dma_rmb();
+			for (int n = 0; n < ARRAY_SIZE(call_args); n++)
+				call_args[n] = le32_to_cpu(*(__le32 *)(buffer + VPU_BOOT_BYTES +
+								     0x38c0 + n * 4));
+			if (ret) {
+				dev_info(vpu->dev, "VPU probe args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
+					 call_args[0], call_args[1], call_args[2], call_args[3],
+					 call_args[4], call_args[5], call_args[6]);
+				goto retain;
+			}
+			ret = regmap_read(vpu->config, VPU_INFO(2), &call_result);
 			if (ret)
 				goto retain;
-		}
-		ret = mt6885_vpu_command(vpu, 0x22, BIT(19), &call_elapsed);
-		dma_rmb();
-		for (int n = 0; n < ARRAY_SIZE(call_args); n++)
-			call_args[n] = le32_to_cpu(*(__le32 *)(buffer + VPU_BOOT_BYTES +
-							     0x38c0 + n * 4));
-		if (ret) {
-			dev_info(vpu->dev, "VPU probe args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
-				 call_args[0], call_args[1], call_args[2], call_args[3],
-				 call_args[4], call_args[5], call_args[6]);
-			goto retain;
-		}
-		ret = regmap_read(vpu->config, VPU_INFO(2), &call_result);
-		if (ret)
-			goto retain;
-		if (call_args[6] != 0x5a || call_result) {
-			dev_err(vpu->dev, "VPU call marker=%#x result=%#x\n",
-				call_args[6], call_result);
-			ret = -EIO;
-			goto retain;
+			if (call_args[6] != 0x5a || call_result) {
+				dev_err(vpu->dev, "VPU call marker=%#x result=%#x\n",
+					call_args[6], call_result);
+				ret = -EIO;
+				goto retain;
+			}
+			if (mode == 5) {
+				ret = mt6885_vpu_request_verify(buffer, dma, pass);
+				if (ret)
+					goto retain;
+				request_compared += mt6885_vpu_requests[pass].words * sizeof(u32);
+			}
 		}
 	}
 	if (mode == 4) {
@@ -545,6 +661,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			   call_args[4], call_args[5], call_args[6]);
 		if (mode == 4)
 			seq_printf(seq, " compared_bytes=%u", vector_compared);
+		if (mode == 5)
+			seq_printf(seq, " compared_bytes=%u cases=3", request_compared);
 		seq_putc(seq, '\n');
 	} else if (mode)
 		seq_printf(seq, "version=%#x state=%#x status=%#x interrupts=%u mailbox_ns=%llu loader_ns=%llu boot_ns=%llu compared_bytes=%u\n",
@@ -620,6 +738,12 @@ static int mt6885_vpu_vector_show(struct seq_file *seq, void *unused)
 	return mt6885_vpu_test_show(seq, 4);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_vector);
+
+static int mt6885_vpu_request_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 5);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_request);
 
 static ssize_t mt6885_vpu_fault_work_read(struct file *file, char __user *user,
 					  size_t bytes, loff_t *position)
@@ -708,6 +832,7 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
+	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
 	return 0;
