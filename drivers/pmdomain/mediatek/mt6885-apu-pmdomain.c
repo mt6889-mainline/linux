@@ -13,6 +13,7 @@
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
 #include <linux/regmap.h>
@@ -51,6 +52,7 @@ struct mt6885_apu_domain {
 	struct generic_pm_domain genpd;
 	struct mt6885_apu *apu;
 	struct clk *clk;
+	struct regmap *gates;
 	u8 bit;
 };
 
@@ -127,6 +129,12 @@ static int mt6885_apu_core_off(struct generic_pm_domain *genpd)
 	if (apu->faulted)
 		return -EIO;
 
+	/* RPC shutdown needs the engine clocks, including after driver suspend. */
+	ret = regmap_write(pd->gates, pd->bit < 6 ? 0x108 : APU_CG_CLEAR,
+			   pd->bit < 6 ? GENMASK(2, 0) : GENMASK(14, 0));
+	if (ret)
+		return ret;
+
 	ret = readl_poll_timeout(apu->rpc + APU_RPC_TOP_CON, value,
 				 !(value & APU_RPC_FIFO_FULL),
 				 APU_POLL_US, APU_TIMEOUT_US);
@@ -137,8 +145,9 @@ static int mt6885_apu_core_off(struct generic_pm_domain *genpd)
 	ret = mt6885_apu_wait(apu, BIT(pd->bit), false);
 	if (ret) {
 		apu->faulted = true;
-		dev_err(apu->dev, "%s power-off timed out, reboot required\n",
-			genpd->name);
+		dev_err(apu->dev, "%s power-off timed out, ready=%#x control=%#x, reboot required\n",
+			genpd->name, readl(apu->rpc + APU_RPC_PWR_READY),
+			readl(apu->rpc + APU_RPC_TOP_CON));
 		return ret;
 	}
 
@@ -336,6 +345,19 @@ static int mt6885_apu_probe(struct platform_device *pdev)
 		pd->genpd.power_on = i ? mt6885_apu_core_on : mt6885_apu_top_on;
 		pd->genpd.power_off = i ? mt6885_apu_core_off : mt6885_apu_top_off;
 		if (i) {
+			struct device_node *node;
+
+			node = of_parse_phandle(dev->of_node, "mediatek,apu-engines", i - 1);
+			if (!node) {
+				ret = -ENOENT;
+				goto remove_domains;
+			}
+			pd->gates = syscon_node_to_regmap(node);
+			of_node_put(node);
+			if (IS_ERR(pd->gates)) {
+				ret = PTR_ERR(pd->gates);
+				goto remove_domains;
+			}
 			pd->clk = devm_clk_get(dev, mt6885_apu_domains[i].clock);
 			if (IS_ERR(pd->clk)) {
 				ret = PTR_ERR(pd->clk);

@@ -38,6 +38,21 @@ properties:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: APU vcore configuration syscon.
 
+  mediatek,apu-engines:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    items:
+      - description: VPU0 configuration syscon.
+        maxItems: 1
+      - description: VPU1 configuration syscon.
+        maxItems: 1
+      - description: VPU2 configuration syscon.
+        maxItems: 1
+      - description: MDLA0 configuration syscon.
+        maxItems: 1
+      - description: MDLA1 configuration syscon.
+        maxItems: 1
+    description: Engine gate banks used during the RPC shutdown handshake.
+
   clocks:
     maxItems: 7
 
@@ -63,6 +78,7 @@ required:
   - mediatek,spm
   - mediatek,apu-conn
   - mediatek,apu-vcore
+  - mediatek,apu-engines
   - clocks
   - clock-names
   - vsram-supply
@@ -83,6 +99,8 @@ examples:
         mediatek,spm = <&spm_syscon>;
         mediatek,apu-conn = <&apu_conn>;
         mediatek,apu-vcore = <&apu_vcore>;
+        mediatek,apu-engines = <&apu0>, <&apu1>, <&apu2>,
+                               <&apu_mdla0>, <&apu_mdla1>;
         clocks = <&topckgen CLK_TOP_IPU_IF_SEL>,
                  <&topckgen CLK_TOP_DSP_SEL>,
                  <&topckgen CLK_TOP_DSP7_SEL>,
