@@ -113,8 +113,11 @@ config MTK_MDLA_MT6885
 	depends on MT6885_APU_PM_DOMAINS && DEBUG_FS
 	help
 	  Enable runtime-managed register diagnostics for MT6885 and MT6889
-	  MDLA 2.1 engines. A root-only debugfs revision file exercises power
-	  and clock transitions without submitting accelerator commands.
+	  MDLA 2.1 engines. A root-only /dev/apusys interface reports source
+	  specifications and exercises power and clock transitions without
+	  submitting accelerator commands. A debugfs revision file is also
+	  available. The ioctl interface is native Linux and does not accept
+	  vendor Android APUSYS commands.
 	  Model execution and DMA support are not implemented yet.
 
 config MTK_SOCINFO

@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* MT6885 MDLA register access for staged APU hardware bring-up. */
 
+#include <linux/capability.h>
 #include <linux/clk.h>
+#include <linux/compat.h>
 #include <linux/debugfs.h>
 #include <linux/io.h>
+#include <linux/kref.h>
+#include <linux/miscdevice.h>
+#include <linux/mutex.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/uaccess.h>
+#include <uapi/misc/mt6885-apu.h>
 
 #define MDLA_REVISION	0x500
 
@@ -15,6 +22,14 @@ struct mt6885_mdla {
 	void __iomem *base;
 	struct clk_bulk_data *clocks;
 	int num_clocks;
+	struct miscdevice misc;
+	struct kref ref;
+	/* Serialize register tests, cached identification and device removal. */
+	struct mutex lock;
+	u32 hw_revision;
+	u8 core_id;
+	bool revision_valid;
+	bool removed;
 };
 
 static int mt6885_mdla_revision_get(void *data, u64 *value)
@@ -22,16 +37,121 @@ static int mt6885_mdla_revision_get(void *data, u64 *value)
 	struct mt6885_mdla *mdla = data;
 	int ret;
 
+	guard(mutex)(&mdla->lock);
+	if (mdla->removed)
+		return -ENODEV;
+
 	ret = pm_runtime_resume_and_get(mdla->dev);
 	if (ret < 0)
 		return ret;
 
 	*value = readl(mdla->base + MDLA_REVISION);
 	ret = pm_runtime_put_sync_suspend(mdla->dev);
-	return ret < 0 ? ret : 0;
+	if (ret < 0)
+		return ret;
+	if (*value == U32_MAX)
+		return -EIO;
+	mdla->hw_revision = *value;
+	mdla->revision_valid = true;
+	return 0;
 }
 DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_revision_fops, mt6885_mdla_revision_get,
 			 NULL, "0x%08llx\n");
+
+static void mt6885_mdla_free(struct kref *ref)
+{
+	struct mt6885_mdla *mdla = container_of(ref, struct mt6885_mdla, ref);
+
+	kfree(mdla);
+}
+
+static void mt6885_mdla_put(void *data)
+{
+	struct mt6885_mdla *mdla = data;
+
+	kref_put(&mdla->ref, mt6885_mdla_free);
+}
+
+static int mt6885_mdla_open(struct inode *inode, struct file *file)
+{
+	struct mt6885_mdla *mdla =
+		container_of(file->private_data, struct mt6885_mdla, misc);
+
+	guard(mutex)(&mdla->lock);
+	if (mdla->removed)
+		return -ENODEV;
+	kref_get(&mdla->ref);
+	file->private_data = mdla;
+	return nonseekable_open(inode, file);
+}
+
+static int mt6885_mdla_release(struct inode *inode, struct file *file)
+{
+	mt6885_mdla_put(file->private_data);
+	return 0;
+}
+
+static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
+			      unsigned long arg)
+{
+	struct mt6885_mdla *mdla = file->private_data;
+	void __user *user = (void __user *)arg;
+	struct mt6885_apu_power_test test = {};
+	struct mt6885_apu_info info = {
+		.abi_version = MT6885_APU_ABI_VERSION,
+		.soc_id = 6885,
+		.mdla_version = 0x0201,
+		.mdla_cores = 2,
+		.vpu_cores = 3,
+		.command_bytes = 0x1c0,
+		.capabilities = MT6885_APU_CAP_INFO | MT6885_APU_CAP_POWER_TEST,
+	};
+	u64 revision;
+	int ret;
+
+	switch (cmd) {
+	case MT6885_APU_GET_INFO: {
+		guard(mutex)(&mdla->lock);
+		if (mdla->removed)
+			return -ENODEV;
+		info.mdla_mask = BIT(mdla->core_id);
+		if (mdla->revision_valid) {
+			info.hw_revision = mdla->hw_revision;
+			info.capabilities |= MT6885_APU_CAP_HW_REVISION;
+		}
+		return copy_to_user(user, &info, sizeof(info)) ? -EFAULT : 0;
+	}
+	case MT6885_APU_POWER_TEST:
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		ret = mt6885_mdla_revision_get(mdla, &revision);
+		if (ret)
+			return ret;
+		test.hw_revision = revision;
+		return copy_to_user(user, &test, sizeof(test)) ? -EFAULT : 0;
+	default:
+		return -ENOTTY;
+	}
+}
+
+static const struct file_operations mt6885_mdla_fops = {
+	.owner = THIS_MODULE,
+	.open = mt6885_mdla_open,
+	.release = mt6885_mdla_release,
+	.unlocked_ioctl = mt6885_mdla_ioctl,
+	.compat_ioctl = compat_ptr_ioctl,
+};
+
+static void mt6885_mdla_deregister(void *data)
+{
+	struct mt6885_mdla *mdla = data;
+
+	/* Existing file descriptors retain the object but cannot access hardware. */
+	mutex_lock(&mdla->lock);
+	mdla->removed = true;
+	mutex_unlock(&mdla->lock);
+	misc_deregister(&mdla->misc);
+}
 
 static void mt6885_mdla_debugfs_remove(void *data)
 {
@@ -58,11 +178,26 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct mt6885_mdla *mdla;
 	struct dentry *directory;
+	struct resource *resource;
 	int ret;
 
-	mdla = devm_kzalloc_obj(dev, *mdla);
+	mdla = kzalloc_obj(*mdla);
 	if (!mdla)
 		return -ENOMEM;
+	kref_init(&mdla->ref);
+	mutex_init(&mdla->lock);
+	ret = devm_add_action_or_reset(dev, mt6885_mdla_put, mdla);
+	if (ret)
+		return ret;
+	resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!resource)
+		return -EINVAL;
+	if (resource->start == 0x19036000)
+		mdla->core_id = 0;
+	else if (resource->start == 0x1903a000)
+		mdla->core_id = 1;
+	else
+		return -EINVAL;
 	mdla->dev = dev;
 	mdla->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(mdla->base))
@@ -85,6 +220,18 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		return ret;
 	debugfs_create_file("revision", 0400, directory, mdla,
 			    &mt6885_mdla_revision_fops);
+
+	mdla->misc.minor = MISC_DYNAMIC_MINOR;
+	mdla->misc.name = mdla->core_id ? "apusys-mdla1" : "apusys";
+	mdla->misc.fops = &mt6885_mdla_fops;
+	mdla->misc.parent = dev;
+	mdla->misc.mode = 0600;
+	ret = misc_register(&mdla->misc);
+	if (ret)
+		return ret;
+	ret = devm_add_action_or_reset(dev, mt6885_mdla_deregister, mdla);
+	if (ret)
+		return ret;
 
 	return 0;
 }
