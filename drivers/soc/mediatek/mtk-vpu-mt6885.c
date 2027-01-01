@@ -49,6 +49,10 @@
 #define VPU_HOST_VERSION 0x18070300
 #define VPU_REVISER_SMC 0xc200051e
 
+static bool verbose;
+module_param(verbose, bool, 0600);
+MODULE_PARM_DESC(verbose, "Enable bounded VPU firmware control, context, info and debug logs");
+
 struct mt6885_vpu {
 	struct device *dev;
 	struct regmap *config;
@@ -332,7 +336,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	memcpy(buffer, firmware->data, VPU_BOOT_BYTES);
 	memcpy(buffer + VPU_PROGRAM_BYTES, firmware->data + VPU_BOOT_BYTES, VPU_LOCAL_BYTES);
 	/* Enable control-level firmware messages in the bounded work area. */
-	*(__le32 *)(buffer + VPU_WORK_OFFSET + 0x20) = cpu_to_le32(BIT(1));
+	*(__le32 *)(buffer + VPU_WORK_OFFSET + 0x20) =
+		cpu_to_le32(READ_ONCE(verbose) ? GENMASK(4, 1) : BIT(1));
 	if (algorithm)
 		memcpy(buffer + VPU_ALGORITHM_OFFSET, algorithm->data, algorithm->size);
 	ret = mt6885_vpu_alias(domain, dma, &mapped);
