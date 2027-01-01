@@ -5,7 +5,9 @@
 #include <linux/clk.h>
 #include <linux/compat.h>
 #include <linux/debugfs.h>
+#include <linux/dma-mapping.h>
 #include <linux/io.h>
+#include <linux/iommu.h>
 #include <linux/kref.h>
 #include <linux/miscdevice.h>
 #include <linux/mutex.h>
@@ -13,6 +15,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 #include <uapi/misc/mt6885-apu.h>
 
 #define MDLA_REVISION	0x500
@@ -58,6 +61,59 @@ static int mt6885_mdla_revision_get(void *data, u64 *value)
 DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_revision_fops, mt6885_mdla_revision_get,
 			 NULL, "0x%08llx\n");
 
+static int mt6885_mdla_dma_test(struct mt6885_mdla *mdla,
+				struct mt6885_apu_dma_test *test)
+{
+	const size_t bytes = SZ_64K;
+	struct iommu_domain *domain;
+	dma_addr_t dma;
+	void *buffer;
+	int ret, put_ret;
+
+	guard(mutex)(&mdla->lock);
+	if (mdla->removed)
+		return -ENODEV;
+	domain = iommu_get_domain_for_dev(mdla->dev);
+	if (!domain || !(domain->type & __IOMMU_DOMAIN_PAGING))
+		return -ENODEV;
+
+	ret = pm_runtime_resume_and_get(mdla->dev);
+	if (ret < 0)
+		return ret;
+	buffer = dma_alloc_coherent(mdla->dev, bytes, &dma, GFP_KERNEL);
+	if (!buffer) {
+		ret = -ENOMEM;
+		goto suspend;
+	}
+	if (upper_32_bits(dma) != 3 || upper_32_bits(dma + bytes - 1) != 3) {
+		ret = -ERANGE;
+		goto free;
+	}
+	memset(buffer, 0x5a, bytes);
+	for (size_t offset = 0; offset < bytes; offset += PAGE_SIZE) {
+		void *address = buffer + offset;
+		phys_addr_t expected;
+
+		if (is_vmalloc_addr(address))
+			expected = page_to_phys(vmalloc_to_page(address));
+		else
+			expected = virt_to_phys(address);
+		if (iommu_iova_to_phys(domain, dma + offset) != expected) {
+			ret = -EIO;
+			goto free;
+		}
+	}
+	test->iova = dma;
+	test->bytes = bytes;
+	test->pages = bytes / PAGE_SIZE;
+	ret = 0;
+free:
+	dma_free_coherent(mdla->dev, bytes, buffer, dma);
+suspend:
+	put_ret = pm_runtime_put_sync_suspend(mdla->dev);
+	return ret ? ret : min(put_ret, 0);
+}
+
 static void mt6885_mdla_free(struct kref *ref)
 {
 	struct mt6885_mdla *mdla = container_of(ref, struct mt6885_mdla, ref);
@@ -97,6 +153,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 	struct mt6885_mdla *mdla = file->private_data;
 	void __user *user = (void __user *)arg;
 	struct mt6885_apu_power_test test = {};
+	struct mt6885_apu_dma_test dma_test = {};
 	struct mt6885_apu_info info = {
 		.abi_version = MT6885_APU_ABI_VERSION,
 		.soc_id = 6885,
@@ -115,6 +172,8 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		if (mdla->removed)
 			return -ENODEV;
 		info.mdla_mask = BIT(mdla->core_id);
+		if (device_iommu_mapped(mdla->dev))
+			info.capabilities |= MT6885_APU_CAP_DMA_TEST;
 		if (mdla->revision_valid) {
 			info.hw_revision = mdla->hw_revision;
 			info.capabilities |= MT6885_APU_CAP_HW_REVISION;
@@ -129,6 +188,13 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			return ret;
 		test.hw_revision = revision;
 		return copy_to_user(user, &test, sizeof(test)) ? -EFAULT : 0;
+	case MT6885_APU_DMA_TEST:
+		if (!capable(CAP_SYS_ADMIN))
+			return -EPERM;
+		ret = mt6885_mdla_dma_test(mdla, &dma_test);
+		if (ret)
+			return ret;
+		return copy_to_user(user, &dma_test, sizeof(dma_test)) ? -EFAULT : 0;
 	default:
 		return -ENOTTY;
 	}
@@ -207,6 +273,9 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, mdla->num_clocks, "Cannot get MDLA clocks\n");
 	if (!mdla->num_clocks)
 		return -EINVAL;
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(34));
+	if (ret)
+		return ret;
 	platform_set_drvdata(pdev, mdla);
 	ret = devm_pm_runtime_enable(dev);
 	if (ret)
