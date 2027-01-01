@@ -26,6 +26,7 @@
 #define VPU_CLOCK_CLEAR 0x108
 #define VPU_RESET 0x10c
 #define VPU_INTERRUPT 0x200
+#define VPU_HOST_INTERRUPT 0x204
 #define VPU_INFO(_n) (0x250 + (_n) * 4)
 #define VPU_RESET_VECTOR 0x2f8
 #define VPU_CONTROL 0x910
@@ -36,11 +37,16 @@
 #define VPU_READY BIT(16)
 #define VPU_CHECK_STATE 0x100
 #define VPU_ADDRESS 0x37da00000ULL
-#define VPU_PROGRAM_BYTES SZ_4M
+#define VPU_BOOT_BYTES SZ_4M
+#define VPU_PROGRAM_BYTES (VPU_BOOT_BYTES + SZ_64K)
 #define VPU_LOCAL_BYTES SZ_4K
 #define VPU_WORK_BYTES 0x12000
-#define VPU_ALLOCATION (VPU_PROGRAM_BYTES + VPU_LOCAL_BYTES + VPU_WORK_BYTES)
-#define VPU_FIRMWARE_BYTES (VPU_PROGRAM_BYTES + VPU_LOCAL_BYTES)
+#define VPU_WORK_OFFSET (VPU_PROGRAM_BYTES + VPU_LOCAL_BYTES)
+#define VPU_ALGORITHM_OFFSET (VPU_WORK_OFFSET + VPU_WORK_BYTES)
+#define VPU_ALLOCATION (VPU_ALGORITHM_OFFSET + SZ_256K)
+#define VPU_FIRMWARE_BYTES (VPU_BOOT_BYTES + VPU_LOCAL_BYTES)
+#define VPU_ALGORITHM_BYTES 169411
+#define VPU_HOST_VERSION 0x18070300
 #define VPU_REVISER_SMC 0xc200051e
 
 struct mt6885_vpu {
@@ -52,10 +58,12 @@ struct mt6885_vpu {
 	struct completion ready;
 	/* Serialize boot tests, mappings and their runtime power references. */
 	struct mutex lock;
+	u32 expected_state;
 	u32 state;
 	u32 status;
 	u32 interrupts;
 	bool faulted;
+	void *retained_buffer;
 };
 
 static irqreturn_t mt6885_vpu_interrupt(int irq, void *data)
@@ -73,11 +81,11 @@ static irqreturn_t mt6885_vpu_interrupt(int irq, void *data)
 	regmap_write(vpu->config, VPU_INFO(17), 0);
 	regmap_write(vpu->config, VPU_INTERRUPT, 1);
 	vpu->interrupts++;
-	if ((state & 0xffff) == VPU_CHECK_STATE && (state & VPU_READY)) {
-		vpu->state = state;
-		vpu->status = status;
+	vpu->state = state;
+	vpu->status = status;
+	if ((state & 0xffff) == VPU_CHECK_STATE &&
+	    ((state & vpu->expected_state) || (status & 0xff) == 8))
 		complete(&vpu->ready);
-	}
 	return IRQ_HANDLED;
 }
 
@@ -180,7 +188,7 @@ static int mt6885_vpu_configure(struct mt6885_vpu *vpu, dma_addr_t dma)
 	if (ret)
 		return ret;
 	ret = regmap_write(map, VPU_INFO(21),
-			   lower_32_bits(dma + VPU_FIRMWARE_BYTES));
+			   lower_32_bits(dma + VPU_WORK_OFFSET));
 	if (ret)
 		return ret;
 	ret = regmap_write(map, VPU_INFO(22), VPU_WORK_BYTES);
@@ -195,23 +203,67 @@ static int mt6885_vpu_configure(struct mt6885_vpu *vpu, dma_addr_t dma)
 	return regmap_write(map, VPU_INFO(1), 0);
 }
 
-static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
+/* Enter with the IRQ disabled. Every return leaves it disabled. */
+static int mt6885_vpu_command(struct mt6885_vpu *vpu, u32 command, u32 expected,
+			      u64 *elapsed)
+{
+	struct regmap *map = vpu->config;
+	u64 start;
+	u32 value;
+	int ret;
+
+	ret = regmap_read_poll_timeout(map, 0x90c, value, value & BIT(7), 10, 10000);
+	if (ret)
+		return ret;
+	ret = regmap_write(map, VPU_INFO(17), 0);
+	if (ret)
+		return ret;
+	ret = regmap_write(map, VPU_INTERRUPT, 1);
+	if (ret)
+		return ret;
+	ret = regmap_write(map, VPU_INFO(1), command);
+	if (ret)
+		return ret;
+	reinit_completion(&vpu->ready);
+	vpu->expected_state = expected;
+	vpu->state = 0;
+	vpu->status = 0;
+	vpu->interrupts = 0;
+	enable_irq(vpu->irq);
+	dma_wmb();
+	start = ktime_get_ns();
+	ret = regmap_clear_bits(map, VPU_CONTROL, VPU_STALL);
+	if (!ret)
+		ret = regmap_set_bits(map, VPU_HOST_INTERRUPT, 1);
+	if (!ret && !wait_for_completion_timeout(&vpu->ready, msecs_to_jiffies(2000)))
+		ret = -ETIMEDOUT;
+	*elapsed = ktime_get_ns() - start;
+	disable_irq(vpu->irq);
+	if (ret)
+		return ret;
+	value = vpu->status & 0xff;
+	if (vpu->interrupts != 1 || (value != 1 && value != 2))
+		return -EIO;
+	return 0;
+}
+
+static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 {
 	struct mt6885_vpu *vpu = seq->private;
-	const struct firmware *firmware;
+	const struct firmware *firmware, *algorithm = NULL;
 	struct iommu_domain *domain;
 	u8 digest[SHA256_DIGEST_SIZE];
 	static const u8 expected[SHA256_DIGEST_SIZE] = {
-		0x8b, 0xb6, 0xae, 0x5f, 0x64, 0xe2, 0xd3, 0x71,
-		0xbb, 0x6b, 0xc8, 0x48, 0x35, 0x74, 0x21, 0x9b,
-		0xe7, 0xea, 0x1b, 0xa3, 0xdd, 0x09, 0x0e, 0x65,
-		0x24, 0xab, 0x9d, 0x75, 0x60, 0xd0, 0xaa, 0x01,
+		0xb8, 0x0c, 0xea, 0xe7, 0x46, 0xa8, 0x36, 0x24,
+		0x8c, 0xd9, 0xf3, 0x43, 0x65, 0x81, 0x03, 0x19,
+		0x47, 0x03, 0xc3, 0xd2, 0xe0, 0x2c, 0x48, 0x8e,
+		0xca, 0xd6, 0xb3, 0xfe, 0x59, 0xc3, 0x88, 0xe6,
 	};
 	size_t mapped = 0;
 	dma_addr_t dma;
 	void *buffer;
-	u64 start, elapsed;
-	u32 value;
+	u64 start, elapsed, command_elapsed = 0, loader_elapsed = 0;
+	u32 value, version = 0;
 	int ret, put_ret;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -236,6 +288,28 @@ static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
 		ret = -EINVAL;
 		goto release;
 	}
+	if (mode == 2) {
+		static const u8 algorithm_digest[SHA256_DIGEST_SIZE] = {
+			0x12, 0xc5, 0x1f, 0x32, 0x2f, 0xe1, 0x98, 0x0d,
+			0x26, 0x80, 0x23, 0xf1, 0x6c, 0x6c, 0x8a, 0xe1,
+			0x92, 0xe2, 0xda, 0x10, 0xbd, 0xf0, 0xe2, 0x20,
+			0xe9, 0xe0, 0x14, 0x7a, 0xc6, 0x94, 0x47, 0xca,
+		};
+
+		ret = request_firmware_direct(&algorithm, "mediatek/mt6885/vpu0-unpack.elf",
+					      vpu->dev);
+		if (ret)
+			goto release;
+		if (algorithm->size != VPU_ALGORITHM_BYTES) {
+			ret = -EINVAL;
+			goto release;
+		}
+		sha256(algorithm->data, algorithm->size, digest);
+		if (memcmp(digest, algorithm_digest, sizeof(digest))) {
+			ret = -EINVAL;
+			goto release;
+		}
+	}
 	ret = pm_runtime_resume_and_get(vpu->dev);
 	if (ret < 0)
 		goto release;
@@ -255,7 +329,12 @@ static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
 		goto free;
 	}
 	memset(buffer, 0, VPU_ALLOCATION);
-	memcpy(buffer, firmware->data, firmware->size);
+	memcpy(buffer, firmware->data, VPU_BOOT_BYTES);
+	memcpy(buffer + VPU_PROGRAM_BYTES, firmware->data + VPU_BOOT_BYTES, VPU_LOCAL_BYTES);
+	/* Enable control-level firmware messages in the bounded work area. */
+	*(__le32 *)(buffer + VPU_WORK_OFFSET + 0x20) = cpu_to_le32(BIT(1));
+	if (algorithm)
+		memcpy(buffer + VPU_ALGORITHM_OFFSET, algorithm->data, algorithm->size);
 	ret = mt6885_vpu_alias(domain, dma, &mapped);
 	if (ret)
 		goto unmap;
@@ -263,6 +342,7 @@ static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
 	if (ret)
 		goto unmap;
 	reinit_completion(&vpu->ready);
+	vpu->expected_state = VPU_READY;
 	vpu->state = 0;
 	vpu->status = 0;
 	vpu->interrupts = 0;
@@ -278,9 +358,51 @@ static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
 	}
 	elapsed = ktime_get_ns() - start;
 	disable_irq(vpu->irq);
-	if ((vpu->status & 0xff) != 1) {
+	if ((vpu->status & 0xff) != 1 || vpu->interrupts != 1) {
 		ret = -EIO;
 		goto retain;
+	}
+	if (mode) {
+		ret = regmap_write(vpu->config, VPU_INFO(23),
+				   lower_32_bits(ktime_get_real_ns() / NSEC_PER_USEC));
+		if (ret)
+			goto retain;
+		ret = regmap_write(vpu->config, VPU_INFO(29), VPU_HOST_VERSION);
+		if (ret)
+			goto retain;
+		ret = mt6885_vpu_command(vpu, 0x40, BIT(17), &command_elapsed);
+		if (ret)
+			goto retain;
+		ret = regmap_read(vpu->config, VPU_INFO(20), &version);
+		if (ret)
+			goto retain;
+		if (version < VPU_HOST_VERSION) {
+			ret = -EIO;
+			goto retain;
+		}
+	}
+	if (mode == 2) {
+		ret = regmap_write(vpu->config, VPU_INFO(12),
+				   lower_32_bits(dma + VPU_ALGORITHM_OFFSET));
+		if (ret)
+			goto retain;
+		ret = regmap_write(vpu->config, VPU_INFO(13), VPU_ALGORITHM_BYTES);
+		if (ret)
+			goto retain;
+		for (int n = 14; n <= 16; n++) {
+			ret = regmap_write(vpu->config, VPU_INFO(n), 0);
+			if (ret)
+				goto retain;
+		}
+		ret = mt6885_vpu_command(vpu, 1, BIT(18), &loader_elapsed);
+		if (ret)
+			goto retain;
+		dma_rmb();
+		/* Compare the complete immutable entry function at its ELF address. */
+		if (memcmp(buffer + VPU_BOOT_BYTES + 0x790, algorithm->data + 0xb30, 79)) {
+			ret = -EIO;
+			goto retain;
+		}
 	}
 	ret = regmap_read_poll_timeout(vpu->config, 0x90c, value, value & BIT(7), 10, 10000);
 	if (ret)
@@ -292,8 +414,13 @@ static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
 	ret = pm_runtime_put_sync_suspend(vpu->dev);
 	if (ret < 0)
 		goto retain;
-	seq_printf(seq, "state=%#x status=%#x interrupts=%u elapsed_ns=%llu\n",
-		   vpu->state, vpu->status, vpu->interrupts, elapsed);
+	if (mode)
+		seq_printf(seq, "version=%#x state=%#x status=%#x interrupts=%u mailbox_ns=%llu loader_ns=%llu boot_ns=%llu compared_bytes=%u\n",
+			   version, vpu->state, vpu->status, vpu->interrupts,
+			   command_elapsed, loader_elapsed, elapsed, mode == 2 ? 79 : 0);
+	else
+		seq_printf(seq, "state=%#x status=%#x interrupts=%u elapsed_ns=%llu\n",
+			   vpu->state, vpu->status, vpu->interrupts, elapsed);
 	if (iommu_unmap(domain, VPU_ADDRESS, mapped) != mapped) {
 		vpu->faulted = true;
 		ret = -EIO;
@@ -317,19 +444,60 @@ suspend:
 	if (!ret && put_ret < 0)
 		ret = put_ret;
 release:
+	release_firmware(algorithm);
 	release_firmware(firmware);
 	return ret;
 fault:
 	disable_irq(vpu->irq);
 retain:
 	/* Preserve backing, translations and power after uncertain completion. */
+	vpu->retained_buffer = buffer;
 	vpu->faulted = true;
 	regmap_set_bits(vpu->config, VPU_CONTROL, VPU_STALL);
-	dev_err(vpu->dev, "VPU boot failed %d, state=%#x status=%#x, reboot required\n",
-		ret, vpu->state, vpu->status);
+	dev_err(vpu->dev, "VPU diagnostic failed %d, expected=%#x state=%#x status=%#x interrupts=%u, reboot required\n",
+		ret, vpu->expected_state, vpu->state, vpu->status, vpu->interrupts);
 	goto release;
 }
+
+static int mt6885_vpu_boot_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 0);
+}
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_boot);
+
+static int mt6885_vpu_mailbox_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 1);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_mailbox);
+
+static int mt6885_vpu_loader_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 2);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_loader);
+
+static ssize_t mt6885_vpu_fault_work_read(struct file *file, char __user *user,
+					  size_t bytes, loff_t *position)
+{
+	struct mt6885_vpu *vpu = file->private_data;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	guard(mutex)(&vpu->lock);
+	if (!vpu->faulted || !vpu->retained_buffer)
+		return -ENODATA;
+	dma_rmb();
+	return simple_read_from_buffer(user, bytes, position,
+				       vpu->retained_buffer + VPU_WORK_OFFSET, VPU_WORK_BYTES);
+}
+
+static const struct file_operations mt6885_vpu_fault_work_fops = {
+	.owner = THIS_MODULE,
+	.open = simple_open,
+	.read = mt6885_vpu_fault_work_read,
+	.llseek = default_llseek,
+};
 
 static int mt6885_vpu_resume(struct device *dev)
 {
@@ -393,6 +561,9 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	debugfs_create_file("boot_test", 0400, directory, vpu, &mt6885_vpu_boot_fops);
+	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
+	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
+	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
 	return 0;
 }
 

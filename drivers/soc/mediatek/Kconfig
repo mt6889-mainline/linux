@@ -119,7 +119,8 @@ config MTK_MDLA_MT6885
 	  device-owned MDLA workloads test interrupts and exact output.
 	  Two digest-checked model images support native tensor input/output.
 	  Separate debugfs entries test fixed-buffer EDMA copies and VPU0
-	  firmware boot, including completion and runtime power transitions.
+	  firmware boot, mailbox exchange and fixed algorithm loading, including
+	  completion and runtime power transitions.
 	  General model execution and vendor Android ioctls are unavailable.
 
 config MTK_SOCINFO
