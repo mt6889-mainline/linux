@@ -16,3 +16,4 @@ obj-$(CONFIG_MTK_SVS) += mtk-svs.o
 obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
 obj-$(CONFIG_MTK_MDLA_MT6885) += mtk-mdla-mt6885.o
 obj-$(CONFIG_MTK_MDLA_MT6885) += mtk-edma-mt6885.o
+obj-$(CONFIG_MTK_MDLA_MT6885) += mtk-vpu-mt6885.o
