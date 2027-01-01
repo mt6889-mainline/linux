@@ -117,6 +117,7 @@ config MTK_MDLA_MT6885
 	  A root-only /dev/apusys interface reports source specifications,
 	  exercises power transitions and checks IOMMU mappings. Two fixed,
 	  device-owned MDLA workloads test interrupts and exact output.
+	  A separate debugfs entry tests fixed-buffer EDMA copies.
 	  General model execution and vendor Android ioctls are unavailable.
 
 config MTK_SOCINFO
