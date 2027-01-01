@@ -24,6 +24,8 @@
 #include <linux/regmap.h>
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
+#include <linux/slab.h>
+#include <linux/string.h>
 #include <linux/uaccess.h>
 #include <uapi/misc/mt6885-apu.h>
 
@@ -500,7 +502,8 @@ static int mt6885_vpu_image_verify_io(void *buffer, struct mt6885_vpu_image_io *
 }
 
 static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
-			      unsigned int mode, struct mt6885_vpu_image_io *io)
+			      unsigned int mode, struct mt6885_vpu_image_io *io,
+			      unsigned int io_count)
 {
 	const struct firmware *firmware, *algorithm = NULL;
 	struct iommu_domain *domain;
@@ -742,12 +745,15 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 				*(__le32 *)(buffer + VPU_BOOT_BYTES + 0x8000 + n * 4) =
 					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
 		}
-		for (int pass = 0; pass < (io ? 1 : mode == 5 || mode == 6 ? 3 : 1); pass++) {
+		for (unsigned int pass = 0;
+		     pass < (io ? io_count : mode == 5 || mode == 6 ? 3 : 1); pass++) {
+			struct mt6885_vpu_image_io *current_io = io ? &io[pass] : NULL;
+
 			if (mode == 5 || mode == 6) {
 				if (mode == 5)
 					mt6885_vpu_request_prepare(buffer, dma, pass);
-				else if (io)
-					mt6885_vpu_image_prepare_io(buffer, dma, io);
+				else if (current_io)
+					mt6885_vpu_image_prepare_io(buffer, dma, current_io);
 				else
 					mt6885_vpu_image_prepare(buffer, dma, pass);
 				parameters[1] = 2;
@@ -785,12 +791,20 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 				request_compared += mt6885_vpu_requests[pass].words * sizeof(u32);
 			}
 			if (mode == 6) {
-				ret = io ? mt6885_vpu_image_verify_io(buffer, io) :
+				ret = current_io ? mt6885_vpu_image_verify_io(buffer, current_io) :
 					   mt6885_vpu_image_verify(buffer, pass);
 				if (ret)
 					goto retain;
-				image_compared += mt6885_vpu_images[pass].width *
-						  mt6885_vpu_images[pass].height;
+				if (current_io) {
+					struct mt6885_vpu_image *request = &current_io->request;
+
+					request->elapsed_ns = call_elapsed;
+					request->compared_pixels =
+						request->width * request->height / 4;
+				} else {
+					image_compared += mt6885_vpu_images[pass].width *
+							  mt6885_vpu_images[pass].height;
+				}
 			}
 		}
 	}
@@ -829,10 +843,6 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	ret = pm_runtime_put_sync_suspend(vpu->dev);
 	if (ret < 0)
 		goto retain;
-	if (io) {
-		io->request.elapsed_ns = call_elapsed;
-		io->request.compared_pixels = io->request.width * io->request.height / 4;
-	}
 	if (seq) {
 		if (mode >= 3) {
 			seq_printf(seq, "state=%#x status=%#x interrupts=%u context_interrupts=%u trace_ns=%llu call_ns=%llu result=%#x args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x",
@@ -911,7 +921,7 @@ retain:
 
 static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 {
-	return mt6885_vpu_execute(seq->private, seq, mode, NULL);
+	return mt6885_vpu_execute(seq->private, seq, mode, NULL, 0);
 }
 
 static int mt6885_vpu_image_validate(const struct mt6885_vpu_image *request)
@@ -931,6 +941,69 @@ static int mt6885_vpu_image_validate(const struct mt6885_vpu_image *request)
 	return 0;
 }
 
+static long mt6885_vpu_batch_ioctl(struct mt6885_vpu *vpu, void __user *user)
+{
+	struct mt6885_vpu_image_batch batch;
+	struct mt6885_vpu_image *requests;
+	struct mt6885_vpu_image_io *io;
+	int ret;
+
+	if (copy_from_user(&batch, user, sizeof(batch)))
+		return -EFAULT;
+	if (batch.abi_version != MT6885_APU_ABI_VERSION ||
+	    !batch.count || batch.count > MT6885_VPU_MAX_BATCH ||
+	    batch.elapsed_ns || batch.compared_pixels || batch.flags ||
+	    memchr_inv(batch.reserved, 0, sizeof(batch.reserved)))
+		return -EINVAL;
+	if (!batch.images)
+		return -EFAULT;
+	requests = memdup_array_user(u64_to_user_ptr(batch.images), batch.count,
+				     sizeof(*requests));
+	if (IS_ERR(requests))
+		return PTR_ERR(requests);
+	io = kvcalloc(batch.count, sizeof(*io), GFP_KERNEL);
+	if (!io) {
+		ret = -ENOMEM;
+		goto free_requests;
+	}
+	/* Snapshot and validate every input before the first power transition. */
+	for (unsigned int n = 0; n < batch.count; n++) {
+		io[n].request = requests[n];
+		ret = mt6885_vpu_image_validate(&io[n].request);
+		if (ret)
+			goto free_io;
+		if (!requests[n].input || !requests[n].output ||
+		    !access_ok(u64_to_user_ptr(requests[n].output), requests[n].output_bytes) ||
+		    copy_from_user(io[n].input, u64_to_user_ptr(requests[n].input),
+				   requests[n].input_bytes)) {
+			ret = -EFAULT;
+			goto free_io;
+		}
+	}
+	ret = mt6885_vpu_execute(vpu, NULL, 6, io, batch.count);
+	if (ret)
+		goto free_io;
+	for (unsigned int n = 0; n < batch.count; n++) {
+		requests[n] = io[n].request;
+		batch.elapsed_ns += requests[n].elapsed_ns;
+		batch.compared_pixels += requests[n].compared_pixels;
+		if (copy_to_user(u64_to_user_ptr(requests[n].output), io[n].output,
+				 requests[n].output_bytes)) {
+			ret = -EFAULT;
+			goto free_io;
+		}
+	}
+	if (copy_to_user(u64_to_user_ptr(batch.images), requests,
+			 batch.count * sizeof(*requests)) ||
+	    copy_to_user(user, &batch, sizeof(batch)))
+		ret = -EFAULT;
+free_io:
+	kvfree(io);
+free_requests:
+	kfree(requests);
+	return ret;
+}
+
 static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned long argument)
 {
 	struct mt6885_vpu *vpu = container_of(file->private_data, struct mt6885_vpu, misc);
@@ -940,6 +1013,8 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+	if (command == MT6885_VPU_DOWNSAMPLE_Y8_BATCH)
+		return mt6885_vpu_batch_ioctl(vpu, user);
 	if (command != MT6885_VPU_DOWNSAMPLE_Y8)
 		return -ENOTTY;
 	io = kzalloc_obj(*io);
@@ -959,7 +1034,7 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 		ret = -EFAULT;
 		goto free;
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, 6, io);
+	ret = mt6885_vpu_execute(vpu, NULL, 6, io, 1);
 	if (ret)
 		goto free;
 	if (copy_to_user(u64_to_user_ptr(io->request.output), io->output,

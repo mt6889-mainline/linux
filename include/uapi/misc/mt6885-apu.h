@@ -121,4 +121,28 @@ struct mt6885_vpu_image {
 #define MT6885_VPU_DOWNSAMPLE_Y8 \
 	_IOWR(0xb7, 6, struct mt6885_vpu_image)
 
+#define MT6885_VPU_MAX_BATCH 16
+
+/*
+ * Run 1..MT6885_VPU_MAX_BATCH images in one firmware/power session.
+ * images points to count mt6885_vpu_image records, each validated as above.
+ * All inputs are staged before hardware starts. Output records and buffers
+ * are copied back only after every operation and runtime suspend succeed.
+ * A copy_to_user failure can leave partial output and returns EFAULT.
+ * elapsed_ns is the sum of processing callback times, excluding startup.
+ * elapsed_ns, compared_pixels, flags and reserved must start at zero.
+ */
+struct mt6885_vpu_image_batch {
+	__u32 abi_version;
+	__u32 count;
+	__aligned_u64 images;
+	__aligned_u64 elapsed_ns;
+	__u32 compared_pixels;
+	__u32 flags;
+	__u32 reserved[8];
+};
+
+#define MT6885_VPU_DOWNSAMPLE_Y8_BATCH \
+	_IOWR(0xb7, 7, struct mt6885_vpu_image_batch)
+
 #endif /* _UAPI_MISC_MT6885_APU_H */
