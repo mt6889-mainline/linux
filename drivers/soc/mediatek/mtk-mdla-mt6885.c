@@ -50,6 +50,7 @@
 #define REVISER_INIT_IP 7
 #define MDLA_COMMAND_SIZE 448
 #define MDLA_DONE_ID 1
+#define MDLA_CHAIN_COMMANDS 73
 #define MDLA_SWCMD_ID 0x150
 #define MDLA_SWCMD_INTERRUPT 0x154
 #define MDLA_SWCMD_CONTROL 0x15c
@@ -254,18 +255,20 @@ static int mt6885_mdla_context(struct mt6885_mdla *mdla)
 
 static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 				struct mt6885_apu_selftest *result,
-				const struct mt6885_mdla_vector *vector)
+				const struct mt6885_mdla_vector *vector, bool chain)
 {
 	const struct firmware *firmware;
 	const u8 *input, *weights, *quant, *golden, *mask;
-	size_t input_offset = SZ_4K;
+	u32 commands = chain ? MDLA_CHAIN_COMMANDS : 1;
+	size_t input_offset = PAGE_ALIGN(commands * MDLA_COMMAND_SIZE);
 	size_t weight_offset = input_offset + PAGE_ALIGN(vector->input_bytes);
 	size_t quant_offset = weight_offset + PAGE_ALIGN(vector->weight_bytes);
 	size_t output_offset = quant_offset + PAGE_ALIGN(vector->quant_bytes);
-	size_t buffer_bytes = output_offset + PAGE_ALIGN(vector->output_bytes);
+	size_t output_stride = PAGE_ALIGN(vector->output_bytes);
+	size_t buffer_bytes = output_offset + commands * output_stride;
 	u8 digest[SHA256_DIGEST_SIZE];
 	dma_addr_t dma;
-	u8 *buffer, *output;
+	u8 *buffer;
 	u64 start;
 	int ret, put_ret;
 
@@ -309,27 +312,36 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	quant = weights + vector->weight_bytes;
 	golden = quant + vector->quant_bytes;
 	mask = golden + vector->output_bytes;
-	output = buffer + output_offset;
 	memset(buffer, 0, buffer_bytes);
-	memcpy(buffer, firmware->data + vector->header_bytes, MDLA_COMMAND_SIZE);
 	memcpy(buffer + input_offset, input, vector->input_bytes);
 	memcpy(buffer + weight_offset, weights, vector->weight_bytes);
 	memcpy(buffer + quant_offset, quant, vector->quant_bytes);
-	memset(output, 0xcd, vector->output_bytes);
-	put_unaligned_le32(lower_32_bits(dma + input_offset), buffer);
-	put_unaligned_le32(lower_32_bits(dma + weight_offset), buffer + 4);
-	put_unaligned_le32(lower_32_bits(dma + output_offset), buffer + 8);
-	if (vector == &mt6885_mdla_depthwise) {
-		put_unaligned_le32(lower_32_bits(dma + quant_offset), buffer + 0x54);
-	} else {
-		put_unaligned_le32(lower_32_bits(dma + quant_offset), buffer + 0xd8);
-		put_unaligned_le32(lower_32_bits(dma + quant_offset + 1024), buffer + 0xd4);
+	for (u32 i = 0; i < commands; i++) {
+		u8 *command = buffer + i * MDLA_COMMAND_SIZE;
+		size_t offset = output_offset + i * output_stride;
+		u32 interrupt;
+
+		memcpy(command, firmware->data + vector->header_bytes, MDLA_COMMAND_SIZE);
+		memset(buffer + offset, 0xcd, vector->output_bytes);
+		put_unaligned_le32(lower_32_bits(dma + input_offset), command);
+		put_unaligned_le32(lower_32_bits(dma + weight_offset), command + 4);
+		put_unaligned_le32(lower_32_bits(dma + offset), command + 8);
+		if (vector == &mt6885_mdla_depthwise) {
+			put_unaligned_le32(lower_32_bits(dma + quant_offset), command + 0x54);
+		} else {
+			put_unaligned_le32(lower_32_bits(dma + quant_offset), command + 0xd8);
+			put_unaligned_le32(lower_32_bits(dma + quant_offset + 1024),
+					   command + 0xd4);
+		}
+		put_unaligned_le32(i + 1, command + MDLA_SWCMD_ID);
+		interrupt = get_unaligned_le32(command + MDLA_SWCMD_INTERRUPT);
+		interrupt &= ~MDLA_SWCMD_INTERRUPT_ENABLE;
+		if (i + 1 == commands)
+			interrupt |= MDLA_SWCMD_INTERRUPT_ENABLE;
+		put_unaligned_le32(interrupt, command + MDLA_SWCMD_INTERRUPT);
+		put_unaligned_le32(get_unaligned_le32(command + MDLA_SWCMD_CONTROL) &
+				   ~MDLA_SWCMD_FLOW_MASK, command + MDLA_SWCMD_CONTROL);
 	}
-	put_unaligned_le32(MDLA_DONE_ID, buffer + MDLA_SWCMD_ID);
-	put_unaligned_le32(get_unaligned_le32(buffer + MDLA_SWCMD_INTERRUPT) |
-			   MDLA_SWCMD_INTERRUPT_ENABLE, buffer + MDLA_SWCMD_INTERRUPT);
-	put_unaligned_le32(get_unaligned_le32(buffer + MDLA_SWCMD_CONTROL) &
-			   ~MDLA_SWCMD_FLOW_MASK, buffer + MDLA_SWCMD_CONTROL);
 
 	ret = regmap_write(mdla->config, MDLA_CLOCK_CLEAR, U32_MAX);
 	if (!ret)
@@ -353,7 +365,7 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	dma_wmb();
 	start = ktime_get_ns();
 	writel(lower_32_bits(dma), mdla->base + MDLA_CDMA1);
-	writel(1, mdla->base + MDLA_CDMA2);
+	writel(commands, mdla->base + MDLA_CDMA2);
 	writel(MDLA_DONE_ID, mdla->base + MDLA_CDMA3);
 	if (!wait_for_completion_timeout(&mdla->done, msecs_to_jiffies(2000))) {
 		ret = -ETIMEDOUT;
@@ -362,7 +374,7 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	result->elapsed_ns = ktime_get_ns() - start;
 	disable_irq(mdla->irq);
 	writel(MDLA_IRQ_MASK, mdla->base + MDLA_INTP2);
-	if (mdla->completed_id != MDLA_DONE_ID ||
+	if (mdla->completed_id != commands ||
 	    readl(mdla->base + MDLA_CDMA4) != MDLA_DONE_ID) {
 		ret = -EIO;
 		goto retain;
@@ -370,13 +382,18 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	dma_rmb();
 	result->completed_id = mdla->completed_id;
 	result->interrupts = mdla->interrupt_count;
-	for (u32 i = 0; i < vector->output_bytes; i++) {
-		if (!mask[i])
-			continue;
-		result->compared_bytes++;
-		if ((output[i] & mask[i]) != (golden[i] & mask[i]))
-			result->mismatched_bytes++;
+	for (u32 command = 0; command < commands; command++) {
+		u8 *output = buffer + output_offset + command * output_stride;
+
+		for (u32 i = 0; i < vector->output_bytes; i++) {
+			if (!mask[i])
+				continue;
+			result->compared_bytes++;
+			if ((output[i] & mask[i]) != (golden[i] & mask[i]))
+				result->mismatched_bytes++;
+		}
 	}
+
 	ret = 0;
 free:
 	dma_free_coherent(mdla->dev, buffer_bytes, buffer, dma);
@@ -398,6 +415,26 @@ retain:
 		readl(mdla->base + MDLA_CDMA4));
 	goto release;
 }
+
+static int mt6885_mdla_chain_test_get(void *data, u64 *value)
+{
+	struct mt6885_apu_selftest result = {};
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	ret = mt6885_mdla_selftest(data, &result, &mt6885_mdla_depthwise,
+				   true);
+	if (ret)
+		return ret;
+	if (result.compared_bytes != MDLA_CHAIN_COMMANDS * mt6885_mdla_depthwise.output_bytes ||
+	    result.mismatched_bytes || result.interrupts != 1)
+		return -EIO;
+	*value = result.compared_bytes;
+	return 0;
+}
+DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_chain_test_fops, mt6885_mdla_chain_test_get,
+			 NULL, "%llu\n");
 
 static void mt6885_mdla_free(struct kref *ref)
 {
@@ -489,7 +526,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			return -EPERM;
 		ret = mt6885_mdla_selftest(mdla, &selftest,
 					   cmd == MT6885_APU_SELFTEST ?
-					   &mt6885_mdla_depthwise : &mt6885_mdla_maxpower);
+					   &mt6885_mdla_depthwise : &mt6885_mdla_maxpower, false);
 		if (ret)
 			return ret;
 		return copy_to_user(user, &selftest, sizeof(selftest)) ? -EFAULT : 0;
@@ -599,6 +636,8 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 		return ret;
 	debugfs_create_file("revision", 0400, directory, mdla,
 			    &mt6885_mdla_revision_fops);
+	debugfs_create_file("chain_test", 0400, directory, mdla,
+			    &mt6885_mdla_chain_test_fops);
 
 	mdla->misc.minor = MISC_DYNAMIC_MINOR;
 	mdla->misc.name = mdla->core_id ? "apusys-mdla1" : "apusys";
