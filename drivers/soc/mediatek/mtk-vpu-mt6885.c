@@ -282,6 +282,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	u64 start, elapsed, command_elapsed = 0, loader_elapsed = 0, call_elapsed = 0;
 	u64 trace_elapsed = 0;
 	u32 call_args[7] = {}, call_result = 0;
+	u32 vector_compared = 0;
 	u32 value, version = 0;
 	int ret, put_ret;
 
@@ -295,7 +296,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		return -ENODEV;
 	if (!mt6885_vpu_code_reserved(vpu->dev))
 		return -EINVAL;
-	ret = request_firmware_direct(&firmware, mode == 3 ?
+	ret = request_firmware_direct(&firmware, mode >= 3 ?
 				      "mediatek/mt6885/vpu0-call-boot.bin" :
 				      "mediatek/mt6885/vpu0-boot.bin", vpu->dev);
 	if (ret)
@@ -305,7 +306,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		goto release;
 	}
 	sha256(firmware->data, firmware->size, digest);
-	if (memcmp(digest, mode == 3 ? call_boot_digest : expected, sizeof(digest))) {
+	if (memcmp(digest, mode >= 3 ? call_boot_digest : expected, sizeof(digest))) {
 		ret = -EINVAL;
 		goto release;
 	}
@@ -323,8 +324,15 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			0x51, 0x32, 0xfb, 0x49, 0xa0, 0x42, 0xb3, 0xa2,
 			0xa9, 0x7b, 0x57, 0x0b, 0x2e, 0xb5, 0x7f, 0x4e,
 		};
+		static const u8 vector_digest[SHA256_DIGEST_SIZE] = {
+			0x16, 0xc5, 0x53, 0xc9, 0xb4, 0x34, 0x82, 0x84,
+			0x91, 0x62, 0xe4, 0x5e, 0x50, 0xee, 0x8a, 0xb1,
+			0x72, 0xa5, 0x89, 0x1c, 0xfd, 0x45, 0x20, 0x5d,
+			0x71, 0x2b, 0x06, 0xff, 0xe2, 0xcd, 0x3c, 0x0b,
+		};
 		const char *name = mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
-					      "mediatek/mt6885/vpu0-call.elf";
+					      mode == 3 ? "mediatek/mt6885/vpu0-call.elf" :
+					      "mediatek/mt6885/vpu0-vector.elf";
 
 		ret = request_firmware_direct(&algorithm, name, vpu->dev);
 		if (ret)
@@ -334,7 +342,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			goto release;
 		}
 		sha256(algorithm->data, algorithm->size, digest);
-		if (memcmp(digest, mode == 2 ? algorithm_digest : call_digest, sizeof(digest))) {
+		if (memcmp(digest, mode == 2 ? algorithm_digest :
+			   mode == 3 ? call_digest : vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -412,7 +421,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			goto retain;
 		}
 	}
-	if (mode == 3) {
+	if (mode >= 3) {
 		const struct reg_sequence trace_settings[] = {
 			{ VPU_INFO(5), 0 },
 			{ VPU_INFO(6), 0 },
@@ -448,17 +457,24 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		/* Compare the complete immutable entry function at its ELF address. */
 		if (memcmp(buffer + VPU_BOOT_BYTES + 0x790,
 			   algorithm->data + 0xb30,
-			   mode == 2 ? 79 : 64)) {
+			   mode == 2 ? 79 : mode == 3 ? 64 : 128)) {
 			ret = -EIO;
 			goto retain;
 		}
 	}
-	if (mode == 3) {
+	if (mode >= 3) {
 		u32 parameters[] = {
 			0, 0, lower_32_bits(dma + VPU_ALGORITHM_OFFSET + SZ_4K),
 			lower_32_bits(dma + VPU_ALGORITHM_OFFSET + SZ_4K + 0x200), 32,
 		};
 
+		if (mode == 4) {
+			memset(buffer + VPU_BOOT_BYTES + 0x8000 - 64, 0xa5, SZ_4K + 128);
+			memset(buffer + VPU_BOOT_BYTES + 0xa000 - 64, 0xa5, SZ_4K + 128);
+			for (int n = 0; n < SZ_4K / sizeof(u32); n++)
+				*(__le32 *)(buffer + VPU_BOOT_BYTES + 0x8000 + n * 4) =
+					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
+		}
 		memset(buffer + VPU_BOOT_BYTES + 0x38c0, 0, sizeof(call_args));
 		for (int n = 0; n < ARRAY_SIZE(parameters); n++) {
 			ret = regmap_write(vpu->config, VPU_INFO(11 + n), parameters[n]);
@@ -486,6 +502,31 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			goto retain;
 		}
 	}
+	if (mode == 4) {
+		for (int n = 0; n < SZ_4K / sizeof(u32); n++) {
+			u32 expected = (u32)n * 0x9e3779b9U ^ 0xa5c36d28U;
+			u32 input = le32_to_cpu(*(__le32 *)(buffer + VPU_BOOT_BYTES +
+							  0x8000 + n * 4));
+			u32 output = le32_to_cpu(*(__le32 *)(buffer + VPU_BOOT_BYTES +
+							   0xa000 + n * 4));
+
+			if (input != expected || output != (expected ^ 0x5a96c3a5U)) {
+				ret = -EIO;
+				goto retain;
+			}
+		}
+		for (int n = 0; n < 64; n++) {
+			u8 *input = buffer + VPU_BOOT_BYTES + 0x8000;
+			u8 *output = buffer + VPU_BOOT_BYTES + 0xa000;
+
+			if (input[n - 64] != 0xa5 || input[SZ_4K + n] != 0xa5 ||
+			    output[n - 64] != 0xa5 || output[SZ_4K + n] != 0xa5) {
+				ret = -EIO;
+				goto retain;
+			}
+		}
+		vector_compared = SZ_4K;
+	}
 	ret = regmap_read_poll_timeout(vpu->config, 0x90c, value, value & BIT(7), 10, 10000);
 	if (ret)
 		goto retain;
@@ -496,13 +537,16 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	ret = pm_runtime_put_sync_suspend(vpu->dev);
 	if (ret < 0)
 		goto retain;
-	if (mode == 3)
-		seq_printf(seq, "state=%#x status=%#x interrupts=%u context_interrupts=%u trace_ns=%llu call_ns=%llu result=%#x args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x\n",
+	if (mode >= 3) {
+		seq_printf(seq, "state=%#x status=%#x interrupts=%u context_interrupts=%u trace_ns=%llu call_ns=%llu result=%#x args=%#x,%#x,%#x,%#x,%#x,%#x marker=%#x",
 			   vpu->state, vpu->status, vpu->interrupts, vpu->context_interrupts,
 			   trace_elapsed, call_elapsed, call_result,
 			   call_args[0], call_args[1], call_args[2], call_args[3],
 			   call_args[4], call_args[5], call_args[6]);
-	else if (mode)
+		if (mode == 4)
+			seq_printf(seq, " compared_bytes=%u", vector_compared);
+		seq_putc(seq, '\n');
+	} else if (mode)
 		seq_printf(seq, "version=%#x state=%#x status=%#x interrupts=%u mailbox_ns=%llu loader_ns=%llu boot_ns=%llu compared_bytes=%u\n",
 			   version, vpu->state, vpu->status, vpu->interrupts,
 			   command_elapsed, loader_elapsed, elapsed, mode == 2 ? 79 : 0);
@@ -570,6 +614,12 @@ static int mt6885_vpu_call_show(struct seq_file *seq, void *unused)
 	return mt6885_vpu_test_show(seq, 3);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_call);
+
+static int mt6885_vpu_vector_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 4);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_vector);
 
 static ssize_t mt6885_vpu_fault_work_read(struct file *file, char __user *user,
 					  size_t bytes, loff_t *position)
@@ -657,6 +707,7 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("boot_test", 0400, directory, vpu, &mt6885_vpu_boot_fops);
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
+	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
 	return 0;
