@@ -353,6 +353,83 @@ static int mt6885_vpu_request_verify(void *buffer, dma_addr_t dma, unsigned int 
 	return 0;
 }
 
+static const struct {
+	u32 width;
+	u32 height;
+	u32 input_stride;
+	u32 output_stride;
+} mt6885_vpu_images[] = {
+	{ 1, 1, 8, 4 },
+	{ 17, 9, 40, 24 },
+	{ 32, 32, 64, 32 },
+};
+
+static u8 mt6885_vpu_image_input_byte(unsigned int index, unsigned int pass)
+{
+	if (pass < 2)
+		return pass ? 255 : 0;
+	return ((index * 37) ^ (index >> 3) ^ 0xa7) & 0xff;
+}
+
+static void mt6885_vpu_image_prepare(void *buffer, dma_addr_t dma, unsigned int pass)
+{
+	struct mt6885_vpu_buffer *descriptors = buffer + VPU_ALGORITHM_OFFSET + SZ_4K;
+	u8 *input = buffer + mt6885_vpu_request_input(pass);
+
+	memset(descriptors, 0, sizeof(*descriptors) * 2);
+	for (int n = 0; n < 2; n++) {
+		u32 width = mt6885_vpu_images[pass].width * (n ? 1 : 2);
+		u32 height = mt6885_vpu_images[pass].height * (n ? 1 : 2);
+		u32 stride = n ? mt6885_vpu_images[pass].output_stride :
+				 mt6885_vpu_images[pass].input_stride;
+
+		descriptors[n].port = n;
+		descriptors[n].format = 1; /* Vendor Y8 buffer format. */
+		descriptors[n].planes = 1;
+		descriptors[n].width = cpu_to_le32(width);
+		descriptors[n].height = cpu_to_le32(height);
+		descriptors[n].plane[0].stride = cpu_to_le32(stride);
+		descriptors[n].plane[0].bytes = cpu_to_le32(stride * height);
+	}
+	descriptors[0].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_input(pass));
+	descriptors[1].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_output(pass));
+	memset(input - 64, 0xa5, SZ_4K + 128);
+	memset(buffer + mt6885_vpu_request_output(pass) - 64, 0xa5, SZ_4K + 128);
+	for (int n = 0; n < SZ_4K; n++)
+		input[n] = mt6885_vpu_image_input_byte(n, pass);
+}
+
+static int mt6885_vpu_image_verify(void *buffer, unsigned int pass)
+{
+	const u8 *input = buffer + mt6885_vpu_request_input(pass);
+	const u8 *output = buffer + mt6885_vpu_request_output(pass);
+	u32 width = mt6885_vpu_images[pass].width;
+	u32 height = mt6885_vpu_images[pass].height;
+	u32 input_stride = mt6885_vpu_images[pass].input_stride;
+	u32 output_stride = mt6885_vpu_images[pass].output_stride;
+
+	for (int n = 0; n < SZ_4K; n++) {
+		u32 x = n % output_stride, y = n / output_stride;
+		u32 expected = 0xa5;
+
+		if (input[n] != mt6885_vpu_image_input_byte(n, pass))
+			return -EIO;
+		if (x < width && y < height) {
+			const u8 *pixel = input + y * 2 * input_stride + x * 2;
+
+			expected = (pixel[0] + pixel[1] + pixel[input_stride] +
+				    pixel[input_stride + 1]) / 4;
+		}
+		if (output[n] != expected)
+			return -EIO;
+	}
+	for (int n = 0; n < 64; n++)
+		if (input[n - 64] != 0xa5 || input[SZ_4K + n] != 0xa5 ||
+		    output[n - 64] != 0xa5 || output[SZ_4K + n] != 0xa5)
+			return -EIO;
+	return 0;
+}
+
 static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 {
 	struct mt6885_vpu *vpu = seq->private;
@@ -366,6 +443,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		0xca, 0xd6, 0xb3, 0xfe, 0x59, 0xc3, 0x88, 0xe6,
 	};
 	size_t mapped = 0;
+	size_t entry_bytes = mode == 2 ? 79 : mode == 3 ? 64 :
+			     mode == 5 ? 256 : mode == 6 ? 320 : 128;
 	dma_addr_t dma;
 	void *buffer;
 	static const u8 call_boot_digest[SHA256_DIGEST_SIZE] = {
@@ -378,7 +457,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	u64 trace_elapsed = 0;
 	u32 call_args[7] = {}, call_result = 0;
 	u32 vector_compared = 0;
-	u32 request_compared = 0;
+	u32 request_compared = 0, image_compared = 0;
 	u32 value, version = 0;
 	int ret, put_ret;
 
@@ -432,7 +511,14 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			0xb0, 0x9a, 0xcd, 0x42, 0x58, 0x3d, 0x80, 0x72,
 			0xe8, 0xda, 0xa4, 0x5e, 0x58, 0x14, 0xa4, 0x3b,
 		};
-		const char *name = mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
+		static const u8 image_digest[SHA256_DIGEST_SIZE] = {
+			0xe5, 0xc5, 0x27, 0x64, 0x28, 0x68, 0x52, 0xd9,
+			0x6c, 0x68, 0x84, 0x42, 0xeb, 0x50, 0xa5, 0x12,
+			0x37, 0x95, 0xc6, 0x9a, 0xd8, 0x61, 0x98, 0x69,
+			0x09, 0x9a, 0x84, 0xec, 0x4e, 0xcf, 0x11, 0x45,
+		};
+		const char *name = mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
+					      mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
 					      mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
 					      mode == 3 ? "mediatek/mt6885/vpu0-call.elf" :
 					      "mediatek/mt6885/vpu0-vector.elf";
@@ -447,7 +533,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		sha256(algorithm->data, algorithm->size, digest);
 		if (memcmp(digest, mode == 2 ? algorithm_digest :
 			   mode == 3 ? call_digest :
-			   mode == 5 ? request_digest : vector_digest, sizeof(digest))) {
+			   mode == 5 ? request_digest :
+			   mode == 6 ? image_digest : vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -560,8 +647,7 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 		dma_rmb();
 		/* Compare the complete immutable entry function at its ELF address. */
 		if (memcmp(buffer + VPU_BOOT_BYTES + 0x790,
-			   algorithm->data + 0xb30,
-			   mode == 2 ? 79 : mode == 3 ? 64 : mode == 5 ? 256 : 128)) {
+			   algorithm->data + 0xb30, entry_bytes)) {
 			ret = -EIO;
 			goto retain;
 		}
@@ -579,9 +665,12 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 				*(__le32 *)(buffer + VPU_BOOT_BYTES + 0x8000 + n * 4) =
 					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
 		}
-		for (int pass = 0; pass < (mode == 5 ? 3 : 1); pass++) {
-			if (mode == 5) {
-				mt6885_vpu_request_prepare(buffer, dma, pass);
+		for (int pass = 0; pass < (mode >= 5 ? 3 : 1); pass++) {
+			if (mode >= 5) {
+				if (mode == 5)
+					mt6885_vpu_request_prepare(buffer, dma, pass);
+				else
+					mt6885_vpu_image_prepare(buffer, dma, pass);
 				parameters[1] = 2;
 			}
 			memset(buffer + VPU_BOOT_BYTES + 0x38c0, 0, sizeof(call_args));
@@ -615,6 +704,13 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 				if (ret)
 					goto retain;
 				request_compared += mt6885_vpu_requests[pass].words * sizeof(u32);
+			}
+			if (mode == 6) {
+				ret = mt6885_vpu_image_verify(buffer, pass);
+				if (ret)
+					goto retain;
+				image_compared += mt6885_vpu_images[pass].width *
+						  mt6885_vpu_images[pass].height;
 			}
 		}
 	}
@@ -663,6 +759,8 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 			seq_printf(seq, " compared_bytes=%u", vector_compared);
 		if (mode == 5)
 			seq_printf(seq, " compared_bytes=%u cases=3", request_compared);
+		if (mode == 6)
+			seq_printf(seq, " compared_pixels=%u cases=3", image_compared);
 		seq_putc(seq, '\n');
 	} else if (mode)
 		seq_printf(seq, "version=%#x state=%#x status=%#x interrupts=%u mailbox_ns=%llu loader_ns=%llu boot_ns=%llu compared_bytes=%u\n",
@@ -744,6 +842,12 @@ static int mt6885_vpu_request_show(struct seq_file *seq, void *unused)
 	return mt6885_vpu_test_show(seq, 5);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_request);
+
+static int mt6885_vpu_image_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 6);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_image);
 
 static ssize_t mt6885_vpu_fault_work_read(struct file *file, char __user *user,
 					  size_t bytes, loff_t *position)
@@ -832,6 +936,7 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
+	debugfs_create_file("image_test", 0400, directory, vpu, &mt6885_vpu_image_fops);
 	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
