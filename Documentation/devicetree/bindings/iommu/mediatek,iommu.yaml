@@ -163,6 +163,20 @@ allOf:
       properties:
         compatible:
           contains:
+            const: mediatek,mt6885-iommu-apu
+    then:
+      required:
+        - mediatek,infracfg
+      properties:
+        mediatek,infracfg:
+          description:
+            Memory configuration syscon at 0x10002000, containing the EMI
+            address-interleave rule used to route fault-protection buffers.
+
+  - if:
+      properties:
+        compatible:
+          contains:
             const: mediatek,mt8195-iommu-infra
     then:
       properties:
