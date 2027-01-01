@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/power/mediatek,mt6885-apu-power.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 APU RPC power controller
+
+maintainers:
+  - miyoubiix <dayesofficial@gmail.com>
+
+description: |
+  The RPC controls a connection domain and five engine domains. VPU0,
+  VPU1, VPU2, MDLA0 and MDLA1 depend on the connection domain. Initial
+  bring-up uses 26 MHz source clocks and the existing supply voltages.
+  The controller owns the connection and vcore bus gates during power
+  transitions. Their syscon nodes must not bind a separate clock driver.
+
+properties:
+  compatible:
+    const: mediatek,mt6885-apu-power-controller
+
+  reg:
+    maxItems: 1
+
+  '#power-domain-cells':
+    const: 1
+
+  mediatek,spm:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: System power manager syscon.
+
+  mediatek,apu-conn:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: APU connection configuration syscon.
+
+  mediatek,apu-vcore:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: APU vcore configuration syscon.
+
+  clocks:
+    maxItems: 7
+
+  clock-names:
+    items:
+      - const: vcore
+      - const: conn
+      - const: iommu
+      - const: vpu0
+      - const: vpu1
+      - const: vpu2
+      - const: mdla
+
+  vsram-supply: true
+  vvpu-supply: true
+  vmdla-supply: true
+  vcore-supply: true
+
+required:
+  - compatible
+  - reg
+  - '#power-domain-cells'
+  - mediatek,spm
+  - mediatek,apu-conn
+  - mediatek,apu-vcore
+  - clocks
+  - clock-names
+  - vsram-supply
+  - vvpu-supply
+  - vmdla-supply
+  - vcore-supply
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/mediatek,mt6893-clk.h>
+
+    power-controller@190f0000 {
+        compatible = "mediatek,mt6885-apu-power-controller";
+        reg = <0x190f0000 0x1000>;
+        #power-domain-cells = <1>;
+        mediatek,spm = <&spm_syscon>;
+        mediatek,apu-conn = <&apu_conn>;
+        mediatek,apu-vcore = <&apu_vcore>;
+        clocks = <&topckgen CLK_TOP_IPU_IF_SEL>,
+                 <&topckgen CLK_TOP_DSP_SEL>,
+                 <&topckgen CLK_TOP_DSP7_SEL>,
+                 <&topckgen CLK_TOP_DSP1_SEL>,
+                 <&topckgen CLK_TOP_DSP2_SEL>,
+                 <&topckgen CLK_TOP_DSP3_SEL>,
+                 <&topckgen CLK_TOP_DSP6_SEL>;
+        clock-names = "vcore", "conn", "iommu", "vpu0", "vpu1",
+                      "vpu2", "mdla";
+        vsram-supply = <&vsram_apu>;
+        vvpu-supply = <&vvpu>;
+        vmdla-supply = <&vmdla>;
+        vcore-supply = <&vcore>;
+    };

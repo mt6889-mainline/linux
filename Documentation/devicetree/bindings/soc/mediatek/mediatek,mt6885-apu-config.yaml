@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/soc/mediatek/mediatek,mt6885-apu-config.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: MediaTek MT6885 APU connection and vcore configuration
+
+maintainers:
+  - miyoubiix <dayesofficial@gmail.com>
+
+description: |
+  The APU RPC power controller uses these syscon registers to ungate the
+  connection and vcore buses during power-up. These nodes expose register
+  maps without an independent clock provider to avoid a circular dependency
+  between clock registration and APU power-up.
+
+properties:
+  compatible:
+    items:
+      - enum:
+          - mediatek,mt6885-apu-conn-config
+          - mediatek,mt6885-apu-vcore-config
+      - const: syscon
+
+  reg:
+    maxItems: 1
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    syscon@19020000 {
+        compatible = "mediatek,mt6885-apu-conn-config", "syscon";
+        reg = <0x19020000 0x1000>;
+    };

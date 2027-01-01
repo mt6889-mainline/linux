@@ -3,6 +3,18 @@
 menu "MediaTek PM Domains"
 	depends on ARCH_MEDIATEK || COMPILE_TEST
 
+config MT6885_APU_PM_DOMAINS
+	bool "MediaTek MT6885 APU RPC power domains"
+	depends on OF && PM && COMMON_CLK
+	depends on REGULATOR
+	select MFD_SYSCON
+	select PM_GENERIC_DOMAINS
+	help
+	  Provide the APU connection, VPU and MDLA power domains on MT6885
+	  and MT6889. Initial hardware bring-up runs at a fixed 26 MHz and
+	  preserves the existing supply voltages. Accelerator execution and
+	  dynamic voltage and frequency scaling require additional drivers.
+
 config MTK_SCPSYS
 	bool "MediaTek SCPSYS Support"
 	default ARCH_MEDIATEK
