@@ -28,6 +28,16 @@
 			status = "disabled";
 		};
 
+		apu_edma0: dma-controller@19027000 {
+			compatible = "mediatek,mt6885-apu-edma";
+			reg = <0 0x19027000 0 0x1000>;
+			interrupts = <GIC_SPI 415 IRQ_TYPE_LEVEL_HIGH>;
+			clocks = <&topckgen CLK_TOP_DSP_SEL>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_CONN>;
+			iommus = <&apu_south_iommu 1>, <&apu_north_iommu 1>;
+			status = "disabled";
+		};
+
 		apu_conn_config: syscon@19020000 {
 			compatible = "mediatek,mt6885-apu-conn-config", "syscon";
 			reg = <0 0x19020000 0 0x1000>;

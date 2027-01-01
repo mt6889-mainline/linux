@@ -18,6 +18,10 @@
 	status = "okay";
 };
 
+&apu_edma0 {
+	status = "okay";
+};
+
 &apu_south_iommu {
 	status = "okay";
 };
