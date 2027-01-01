@@ -72,6 +72,19 @@
 			status = "disabled";
 		};
 
+		apu_vpu0: dsp@1d100000 {
+			compatible = "mediatek,mt6885-apu-vpu";
+			reg = <0 0x1d100000 0 0x40000>,
+			      <0 0x1d140000 0 0x30000>;
+			mediatek,config = <&apu0_clk>;
+			interrupts = <GIC_SPI 419 IRQ_TYPE_LEVEL_HIGH>;
+			power-domains = <&apu_rpc MT6885_APU_POWER_VPU0>;
+			iommus = <&apu_south_iommu 1>, <&apu_north_iommu 1>;
+			clocks = <&apu0_clk CLK_APU_APU>, <&apu0_clk CLK_APU_AXI_M>,
+				 <&apu0_clk CLK_APU_JTAG>;
+			status = "disabled";
+		};
+
 		apu_mdla0_clk: clock-controller@19034000 {
 			compatible = "mediatek,mt6885-apu-mdla0", "syscon";
 			reg = <0 0x19034000 0 0x1000>;

@@ -25,3 +25,11 @@
 &apu_south_iommu {
 	status = "okay";
 };
+
+&apu0_clk {
+	status = "okay";
+};
+
+&apu_vpu0 {
+	status = "okay";
+};
