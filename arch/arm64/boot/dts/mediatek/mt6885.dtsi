@@ -353,14 +353,6 @@
 					};
 				};
 
-				power-domain@b {
-					reg = <MT6893_POWER_DOMAIN_VDEC0>;
-					clocks = <&topckgen CLK_TOP_VDEC_SEL>;
-					clock-names = "vdec";
-					mediatek,infracfg = <&infracfg>;
-					#power-domain-cells = <0>;
-				};
-
 				/* Keep the MDP side of the shared isolation links powered. */
 				power-domain@f {
 					reg = <MT6893_POWER_DOMAIN_MDP>;
@@ -371,12 +363,23 @@
 					#size-cells = <0>;
 					#power-domain-cells = <1>;
 
-					power-domain@c {
-						reg = <MT6893_POWER_DOMAIN_VDEC1>;
+					/* CORE register accesses traverse the VDEC SOC domain. */
+					power-domain@b {
+						reg = <MT6893_POWER_DOMAIN_VDEC0>;
 						clocks = <&topckgen CLK_TOP_VDEC_SEL>;
 						clock-names = "vdec";
 						mediatek,infracfg = <&infracfg>;
-						#power-domain-cells = <0>;
+						#address-cells = <1>;
+						#size-cells = <0>;
+						#power-domain-cells = <1>;
+
+						power-domain@c {
+							reg = <MT6893_POWER_DOMAIN_VDEC1>;
+							clocks = <&topckgen CLK_TOP_VDEC_SEL>;
+							clock-names = "vdec";
+							mediatek,infracfg = <&infracfg>;
+							#power-domain-cells = <0>;
+						};
 					};
 
 					power-domain@d {
