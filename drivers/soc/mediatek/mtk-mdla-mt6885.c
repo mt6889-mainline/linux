@@ -312,6 +312,7 @@ retain:
 }
 
 #define MDLA_DEPTHWISE_PATTERNS 12
+#define MDLA_DEPTHWISE_PARAMETER_PATTERNS 24
 
 static u8 mt6885_mdla_depthwise_input(u32 pattern, u32 index)
 {
@@ -336,6 +337,71 @@ static u8 mt6885_mdla_depthwise_input(u32 pattern, u32 index)
 		value *= 0x846ca68b;
 		return value ^ (value >> 16);
 	}
+}
+
+/* Fixed parameter cases change tensor data and arithmetic, never DMA geometry. */
+static void mt6885_mdla_depthwise_parameters(u32 pattern, u8 *weights, u8 *quant, u8 *command)
+{
+	static const s32 accumulators[] = { -255, -7, -5, -3, -2, -1, 0, 1,
+					    2, 3, 5, 7, 255 };
+	u32 multiplier = 0x46a9abe4;
+	u32 shift = 7;
+	u8 input_zero = 9, output_zero = 246;
+
+	if (pattern <= MDLA_DEPTHWISE_PATTERNS)
+		return;
+	memset(weights, 0, 1536);
+	for (u32 tap = 0; tap < 42; tap++) {
+		for (u32 channel = 0; channel < 32; channel++) {
+			u8 weight;
+
+			switch (pattern) {
+			case 13:
+				weight = 0;
+				break;
+			case 14:
+			case 17:
+			case 18:
+				weight = 1;
+				break;
+			case 15:
+				weight = 255;
+				break;
+			case 16:
+				weight = tap == channel % 42 ? channel + 1 : 0;
+				break;
+			default:
+				weight = 0;
+				break;
+			}
+			weights[tap * 32 + channel] = weight;
+		}
+	}
+	if (pattern == 17 || pattern == 18) {
+		/* 6-by-7 averaging, with opposite input/output zero points. */
+		input_zero = pattern == 17 ? 0 : 255;
+		output_zero = input_zero;
+		multiplier = 1636178018;
+		shift = 5;
+	} else if (pattern >= 19) {
+		output_zero = 128;
+		multiplier = pattern == 23 ? 1 : 0x40000000;
+		shift = pattern == 20 ? 1 : pattern == 21 ? 7 : pattern == 22 ? 31 : 0;
+		if (pattern == 24)
+			multiplier = 0x7fffffff;
+	}
+	for (u32 channel = 0; channel < 32; channel++) {
+		s32 bias = 0;
+
+		for (u32 tap = 0; tap < 42; tap++)
+			bias -= input_zero * weights[tap * 32 + channel];
+		if (pattern >= 19)
+			bias = accumulators[channel % ARRAY_SIZE(accumulators)];
+		put_unaligned_le32(bias, quant + channel * 4);
+	}
+	put_unaligned_le32(multiplier, command + 0x58);
+	put_unaligned_le32(shift << 8 | output_zero, command + 0x5c);
+	put_unaligned_le32(input_zero << 16, command + 0xc4);
 }
 
 /* Fixed unsigned 6-by-7 depthwise geometry, stride four, no spatial padding. */
@@ -364,8 +430,7 @@ static void mt6885_mdla_depthwise_reference(const u8 *input, const u8 *weights,
 				}
 				/*
 				 * Q31 nearest rounding, followed by signed shift rounding.
-				 * Exact Q31 ties are absent from this fixed coefficient set
-				 * over the supported byte-input accumulator range.
+				 * The parameter cases include exact halfway products.
 				 */
 				scaled = ((s64)accumulator * multiplier + (1LL << 30)) >> 31;
 				if (shift)
@@ -419,12 +484,13 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 		goto release;
 	}
 	if (pattern) {
-		if (pattern > MDLA_DEPTHWISE_PATTERNS || chain ||
+		if (pattern > MDLA_DEPTHWISE_PARAMETER_PATTERNS || chain ||
 		    vector != &mt6885_mdla_depthwise) {
 			ret = -EINVAL;
 			goto release;
 		}
-		reference = kvmalloc(vector->output_bytes, GFP_KERNEL);
+		reference = kvmalloc(vector->output_bytes + vector->weight_bytes +
+				     vector->quant_bytes, GFP_KERNEL);
 		if (!reference) {
 			ret = -ENOMEM;
 			goto release;
@@ -457,9 +523,6 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	if (pattern) {
 		for (u32 i = 0; i < vector->input_bytes; i++)
 			buffer[input_offset + i] = mt6885_mdla_depthwise_input(pattern, i);
-		mt6885_mdla_depthwise_reference(buffer + input_offset, weights, quant,
-						firmware->data + vector->header_bytes, reference);
-		golden = reference;
 	}
 	for (u32 i = 0; i < commands; i++) {
 		u8 *command = buffer + i * MDLA_COMMAND_SIZE;
@@ -487,6 +550,17 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 		put_unaligned_le32(get_unaligned_le32(command + MDLA_SWCMD_CONTROL) &
 				   ~MDLA_SWCMD_FLOW_MASK, command + MDLA_SWCMD_CONTROL);
 	}
+	if (pattern) {
+		mt6885_mdla_depthwise_parameters(pattern, buffer + weight_offset,
+						 buffer + quant_offset, buffer);
+		mt6885_mdla_depthwise_reference(buffer + input_offset, buffer + weight_offset,
+						buffer + quant_offset, buffer, reference);
+		memcpy(reference + vector->output_bytes, buffer + weight_offset,
+		       vector->weight_bytes);
+		memcpy(reference + vector->output_bytes + vector->weight_bytes,
+		       buffer + quant_offset, vector->quant_bytes);
+		golden = reference;
+	}
 
 	ret = mt6885_mdla_run(mdla, dma, commands, result);
 	if (mdla->faulted)
@@ -502,8 +576,11 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 				goto free;
 			}
 		}
-		if (memcmp(buffer + weight_offset, weights, vector->weight_bytes) ||
-		    memcmp(buffer + quant_offset, quant, vector->quant_bytes) ||
+		if (memcmp(buffer + weight_offset, reference + vector->output_bytes,
+			   vector->weight_bytes) ||
+		    memcmp(buffer + quant_offset,
+			   reference + vector->output_bytes + vector->weight_bytes,
+			   vector->quant_bytes) ||
 		    memchr_inv(buffer + MDLA_COMMAND_SIZE, 0, input_offset - MDLA_COMMAND_SIZE) ||
 		    memchr_inv(buffer + input_offset + vector->input_bytes, 0,
 			       weight_offset - input_offset - vector->input_bytes) ||
@@ -564,15 +641,15 @@ static int mt6885_mdla_chain_test_get(void *data, u64 *value)
 DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_chain_test_fops, mt6885_mdla_chain_test_get,
 			 NULL, "%llu\n");
 
-static int mt6885_mdla_depthwise_range_get(void *data, u64 *value)
+static int mt6885_mdla_depthwise_patterns(struct mt6885_mdla *mdla, u64 *value,
+					  u32 first, u32 last)
 {
-	struct mt6885_mdla *mdla = data;
 	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 	*value = 0;
-	for (u32 pattern = 1; pattern <= MDLA_DEPTHWISE_PATTERNS; pattern++) {
+	for (u32 pattern = first; pattern <= last; pattern++) {
 		struct mt6885_apu_selftest result = {};
 
 		ret = mt6885_mdla_selftest(mdla, &result, &mt6885_mdla_depthwise, false, pattern);
@@ -589,6 +666,20 @@ static int mt6885_mdla_depthwise_range_get(void *data, u64 *value)
 	}
 	return 0;
 }
+
+static int mt6885_mdla_depthwise_range_get(void *data, u64 *value)
+{
+	return mt6885_mdla_depthwise_patterns(data, value, 1, MDLA_DEPTHWISE_PATTERNS);
+}
+
+static int mt6885_mdla_depthwise_parameter_get(void *data, u64 *value)
+{
+	return mt6885_mdla_depthwise_patterns(data, value, MDLA_DEPTHWISE_PATTERNS + 1,
+					     MDLA_DEPTHWISE_PARAMETER_PATTERNS);
+}
+DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_depthwise_parameter_fops, mt6885_mdla_depthwise_parameter_get,
+			 NULL, "%llu\n");
+
 DEFINE_DEBUGFS_ATTRIBUTE(mt6885_mdla_depthwise_range_fops, mt6885_mdla_depthwise_range_get,
 			 NULL, "%llu\n");
 
@@ -1024,6 +1115,8 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 			    &mt6885_mdla_chain_test_fops);
 	debugfs_create_file("depthwise_range_test", 0400, directory, mdla,
 			    &mt6885_mdla_depthwise_range_fops);
+	debugfs_create_file("depthwise_parameter_test", 0400, directory, mdla,
+			    &mt6885_mdla_depthwise_parameter_fops);
 	debugfs_create_file("model_test", 0400, directory, mdla,
 			    &mt6885_mdla_portrait_fops);
 	debugfs_create_file("model_landscape_test", 0400, directory, mdla,
