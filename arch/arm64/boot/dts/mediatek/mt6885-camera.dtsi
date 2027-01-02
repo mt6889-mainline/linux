@@ -40,7 +40,7 @@
 	};
 
 	larb14: smi-larb@1a002000 {
-		compatible = "mediatek,mt6893-smi-larb";
+		compatible = "mediatek,mt6885-smi-larb";
 		reg = <0 0x1a002000 0 0x1000>;
 		interrupts = <GIC_SPI 331 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&camsys CLK_CAM_M_LARB14>, <&camsys CLK_CAM_M_LARB14>;

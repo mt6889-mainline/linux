@@ -938,7 +938,7 @@
 		};
 
 		larb0: smi-larb@14118000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x14118000 0 0x1000>;
 			interrupts = <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_SMI_INFRA>, <&mmsys CLK_MM_SMI_COMMON>;
@@ -947,7 +947,7 @@
 		};
 
 		larb1: smi-larb@14119000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x14119000 0 0x1000>;
 			interrupts = <GIC_SPI 306 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&mmsys CLK_MM_SMI_INFRA>, <&mmsys CLK_MM_SMI_COMMON>;
@@ -976,7 +976,7 @@
 		};
 
 		larb5: smi-larb@1600d000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x1600d000 0 0x1000>;
 			interrupts = <GIC_SPI 426 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&vdec_soc_clk CLK_VDEC_SOC_LARB1>,
@@ -997,7 +997,7 @@
 		};
 
 		larb4: smi-larb@1602e000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x1602e000 0 0x1000>;
 			interrupts = <GIC_SPI 428 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&vdec_clk CLK_VDEC_LARB1>,
@@ -1025,7 +1025,7 @@
 		};
 
 		larb7: smi-larb@17010000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x17010000 0 0x1000>;
 			interrupts = <GIC_SPI 307 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&venc_clk CLK_VENC0_SET0_LARB>,
@@ -1046,7 +1046,7 @@
 		};
 
 		larb8: smi-larb@17810000 {
-			compatible = "mediatek,mt6893-smi-larb";
+			compatible = "mediatek,mt6885-smi-larb";
 			reg = <0 0x17810000 0 0x10000>;
 			interrupts = <GIC_SPI 312 IRQ_TYPE_LEVEL_HIGH>;
 			clocks = <&venc_c1_clk CLK_VENC1_SET0_LARB>,

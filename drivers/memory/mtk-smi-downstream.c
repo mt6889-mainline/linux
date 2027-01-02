@@ -174,6 +174,7 @@ struct mtk_smi_larb { /* larb: local arbiter */
 	u32				*mmu;
 
 	unsigned char			*bank;
+	bool				sleep_protection;
 };
 
 #define MAX_COMMON_FOR_CLAMP		(3)
@@ -1540,6 +1541,10 @@ static const struct of_device_id mtk_smi_larb_of_ids[] = {
 		.data = &mtk_smi_larb_mt6853
 	},
 	{
+		.compatible = "mediatek,mt6885-smi-larb",
+		.data = &mtk_smi_larb_mt6893
+	},
+	{
 		.compatible = "mediatek,mt6893-smi-larb",
 		.data = &mtk_smi_larb_mt6893
 	},
@@ -1689,6 +1694,9 @@ static int mtk_smi_larb_probe(struct platform_device *pdev)
 	of_property_read_u32(dev->of_node, "mediatek,larb-id", &larb->larbid);
 	if (larb->larbid < 0 || larb->larbid >= MTK_LARB_NR_MAX)
 		return -EINVAL;
+	/* The MT6885 CAMSV arbiter implements the local sleep handshake. */
+	larb->sleep_protection = larb->larbid == 14 &&
+		of_device_is_compatible(dev->of_node, "mediatek,mt6885-smi-larb");
 	pm_runtime_enable(dev);
 	platform_set_drvdata(pdev, larb);
 	ret = component_add(dev, &mtk_smi_larb_component_ops);
@@ -1729,6 +1737,25 @@ static void mtk_smi_larb_remove(struct platform_device *pdev)
 	component_del(&pdev->dev, &mtk_smi_larb_component_ops);
 }
 
+static int mtk_smi_larb_set_sleep(struct mtk_smi_larb *larb, bool enable)
+{
+	u32 value;
+	int ret;
+
+	writel(enable ? SLP_PROT_EN : 0, larb->base + SMI_LARB_SLP_CON);
+	ret = readl_poll_timeout(larb->base + SMI_LARB_SLP_CON, value,
+				 !!(value & SLP_PROT_RDY) == enable, 10, 1000);
+	if (ret) {
+		writel(0, larb->base + SMI_LARB_SLP_CON);
+		dev_warn_ratelimited(larb->smi.dev,
+				     "sleep protection %u timed out (%#x)\n",
+				     enable, value);
+		return -EBUSY;
+	}
+
+	return 0;
+}
+
 static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
@@ -1755,6 +1782,14 @@ static int __maybe_unused mtk_smi_larb_resume(struct device *dev)
 
 	if (larb_gen->sleep_ctrl)
 		larb_gen->sleep_ctrl(dev, false);
+	if (larb->sleep_protection) {
+		ret = mtk_smi_larb_set_sleep(larb, false);
+		if (ret) {
+			mtk_smi_clk_disable(&larb->smi);
+			atomic_dec(&larb->smi.ref_count);
+			return ret;
+		}
+	}
 
 	/* Configure the basic setting for this larb */
 	larb_gen->config_port(dev);
@@ -1797,6 +1832,13 @@ static int __maybe_unused mtk_smi_larb_suspend(struct device *dev)
 {
 	struct mtk_smi_larb *larb = dev_get_drvdata(dev);
 	const struct mtk_smi_larb_gen *larb_gen = larb->larb_gen;
+	int ret;
+
+	if (larb->sleep_protection) {
+		ret = mtk_smi_larb_set_sleep(larb, true);
+		if (ret)
+			return ret;
+	}
 
 	atomic_dec(&larb->smi.ref_count);
 	if (log_level & 1 << log_config_bit)
@@ -1807,7 +1849,9 @@ static int __maybe_unused mtk_smi_larb_suspend(struct device *dev)
 			larb->larbid, atomic_read(&larb->smi.ref_count));
 	}
 
-	if (readl_relaxed(larb->base + SMI_LARB_STAT)) {
+	/* MT6885 reports quiescence through SLP_PROT_RDY. */
+	if (!larb->sleep_protection &&
+	    readl_relaxed(larb->base + SMI_LARB_STAT)) {
 		pr_notice("[SMI]larb:%d, suspend but busy\n", larb->larbid);
 		raw_notifier_call_chain(&smi_driver_notifier_list, larb->larbid, larb);
 	}
