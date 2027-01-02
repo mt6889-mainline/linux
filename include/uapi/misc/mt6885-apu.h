@@ -145,4 +145,14 @@ struct mt6885_vpu_image_batch {
 #define MT6885_VPU_DOWNSAMPLE_Y8_BATCH \
 	_IOWR(0xb7, 7, struct mt6885_vpu_image_batch)
 
+/*
+ * Larger single-image variant using the same 64-byte record and Y8 operation.
+ * Input dimensions are even, in [2, 1024]. Input/output strides are bounded
+ * to 2048/1024 bytes, and each complete buffer is bounded to 1 MiB.
+ * Requires the verified packed image firmware and the 208 MHz clock profile.
+ * The original small-image and batch limits remain unchanged.
+ */
+#define MT6885_VPU_DOWNSAMPLE_Y8_LARGE \
+	_IOWR(0xb7, 8, struct mt6885_vpu_image)
+
 #endif /* _UAPI_MISC_MT6885_APU_H */

@@ -443,17 +443,25 @@ static int mt6885_vpu_image_verify(void *buffer, unsigned int pass)
 
 struct mt6885_vpu_image_io {
 	struct mt6885_vpu_image request;
+	/* Optional separate storage for the bounded large-image operation. */
+	void *large;
 	u8 input[SZ_4K];
 	u8 output[SZ_4K];
 };
+
+static size_t mt6885_vpu_image_output(const struct mt6885_vpu_image_io *io)
+{
+	return io->large ? VPU_IO_OFFSET + SZ_1M + 192 : mt6885_vpu_request_output(0);
+}
 
 static void mt6885_vpu_image_prepare_io(void *buffer, dma_addr_t dma,
 					const struct mt6885_vpu_image_io *io)
 {
 	const struct mt6885_vpu_image *request = &io->request;
 	struct mt6885_vpu_buffer *descriptors = buffer + VPU_ALGORITHM_OFFSET + SZ_4K;
+	size_t capacity = io->large ? SZ_1M : SZ_4K;
 	u8 *input = buffer + mt6885_vpu_request_input(0);
-	u8 *output = buffer + mt6885_vpu_request_output(0);
+	u8 *output = buffer + mt6885_vpu_image_output(io);
 
 	memset(descriptors, 0, sizeof(*descriptors) * 2);
 	for (int n = 0; n < 2; n++) {
@@ -469,21 +477,23 @@ static void mt6885_vpu_image_prepare_io(void *buffer, dma_addr_t dma,
 		descriptors[n].plane[0].bytes = cpu_to_le32(stride * rows);
 	}
 	descriptors[0].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_input(0));
-	descriptors[1].plane[0].address = cpu_to_le64(dma + mt6885_vpu_request_output(0));
-	memset(input - 64, 0xa5, SZ_4K + 128);
-	memset(output - 64, 0xa5, SZ_4K + 128);
-	memcpy(input, io->input, SZ_4K);
+	descriptors[1].plane[0].address = cpu_to_le64(dma + mt6885_vpu_image_output(io));
+	memset(input - 64, 0xa5, capacity + 128);
+	memset(output - 64, 0xa5, capacity + 128);
+	memcpy(input, io->large ?: io->input, capacity);
 }
 
 static int mt6885_vpu_image_verify_io(void *buffer, struct mt6885_vpu_image_io *io)
 {
 	const struct mt6885_vpu_image *request = &io->request;
+	size_t capacity = io->large ? SZ_1M : SZ_4K;
 	const u8 *input = buffer + mt6885_vpu_request_input(0);
-	const u8 *output = buffer + mt6885_vpu_request_output(0);
+	const u8 *output = buffer + mt6885_vpu_image_output(io);
+	u8 *result = io->large ? io->large + SZ_1M : io->output;
 
-	if (memcmp(input, io->input, SZ_4K))
+	if (memcmp(input, io->large ?: io->input, capacity))
 		return -EIO;
-	for (int n = 0; n < SZ_4K; n++) {
+	for (size_t n = 0; n < capacity; n++) {
 		u32 x = n % request->output_stride;
 		u32 y = n / request->output_stride;
 		u32 expected = 0xa5;
@@ -493,14 +503,14 @@ static int mt6885_vpu_image_verify_io(void *buffer, struct mt6885_vpu_image_io *
 
 			expected = (pixel[0] + pixel[1] + pixel[request->input_stride] +
 				    pixel[request->input_stride + 1]) / 4;
-			io->output[n] = expected;
+			result[n] = expected;
 		}
 		if (output[n] != expected)
 			return -EIO;
 	}
 	for (int n = 0; n < 64; n++)
-		if (input[n - 64] != 0xa5 || input[SZ_4K + n] != 0xa5 ||
-		    output[n - 64] != 0xa5 || output[SZ_4K + n] != 0xa5)
+		if (input[n - 64] != 0xa5 || input[capacity + n] != 0xa5 ||
+		    output[n - 64] != 0xa5 || output[capacity + n] != 0xa5)
 			return -EIO;
 	return 0;
 }
@@ -519,6 +529,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		0xca, 0xd6, 0xb3, 0xfe, 0x59, 0xc3, 0x88, 0xe6,
 	};
 	size_t mapped = 0;
+	size_t allocation = io && io->large ? VPU_IO_OFFSET + SZ_2M + SZ_4K :
+					    VPU_ALLOCATION;
 	size_t entry_bytes = mode == 2 ? 79 : mode == 3 ? 64 :
 			     mode == 8 ? 384 : mode == 5 ? 256 :
 			     mode == 6 || mode == 7 ? 320 : 128;
@@ -641,16 +653,16 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	ret = mt6885_vpu_context();
 	if (ret)
 		goto suspend;
-	buffer = dma_alloc_coherent(vpu->dev, VPU_ALLOCATION, &dma, GFP_KERNEL);
+	buffer = dma_alloc_coherent(vpu->dev, allocation, &dma, GFP_KERNEL);
 	if (!buffer) {
 		ret = -ENOMEM;
 		goto suspend;
 	}
-	if (upper_32_bits(dma) != 3 || upper_32_bits(dma + VPU_ALLOCATION - 1) != 3) {
+	if (upper_32_bits(dma) != 3 || upper_32_bits(dma + allocation - 1) != 3) {
 		ret = -ERANGE;
 		goto free;
 	}
-	memset(buffer, 0, VPU_ALLOCATION);
+	memset(buffer, 0, allocation);
 	memcpy(buffer, firmware->data, VPU_BOOT_BYTES);
 	memcpy(buffer + VPU_PROGRAM_BYTES, firmware->data + VPU_BOOT_BYTES, VPU_LOCAL_BYTES);
 	/* Enable control-level firmware messages in the bounded work area. */
@@ -901,7 +913,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		dev_err(vpu->dev, "VPU alias removal incomplete, backing retained until reboot\n");
 		goto release;
 	}
-	dma_free_coherent(vpu->dev, VPU_ALLOCATION, buffer, dma);
+	dma_free_coherent(vpu->dev, allocation, buffer, dma);
 	ret = 0;
 	goto release;
 unmap:
@@ -912,7 +924,7 @@ unmap:
 		goto suspend;
 	}
 free:
-	dma_free_coherent(vpu->dev, VPU_ALLOCATION, buffer, dma);
+	dma_free_coherent(vpu->dev, allocation, buffer, dma);
 suspend:
 	put_ret = pm_runtime_put_sync_suspend(vpu->dev);
 	if (!ret && put_ret < 0)
@@ -938,19 +950,24 @@ static int mt6885_vpu_test_show(struct seq_file *seq, unsigned int mode)
 	return mt6885_vpu_execute(seq->private, seq, mode, NULL, 0);
 }
 
-static int mt6885_vpu_image_validate(const struct mt6885_vpu_image *request)
+static int mt6885_vpu_image_validate(const struct mt6885_vpu_image *request, bool large)
 {
+	u32 dimension = large ? 1024 : 64;
+	u32 input_stride = large ? 2048 : 128;
+	u32 capacity = large ? SZ_1M : SZ_4K;
+
 	if (request->abi_version != MT6885_APU_ABI_VERSION || request->flags ||
 	    request->elapsed_ns || request->compared_pixels || request->reserved ||
-	    request->width < 2 || request->width > 64 || request->width % 2 ||
-	    request->height < 2 || request->height > 64 || request->height % 2 ||
-	    request->input_stride < request->width || request->input_stride > 128 ||
-	    request->output_stride < request->width / 2 || request->output_stride > 64)
+	    request->width < 2 || request->width > dimension || request->width % 2 ||
+	    request->height < 2 || request->height > dimension || request->height % 2 ||
+	    request->input_stride < request->width || request->input_stride > input_stride ||
+	    request->output_stride < request->width / 2 ||
+	    request->output_stride > input_stride / 2)
 		return -EINVAL;
 	/* All dimensions and strides are bounded before multiplication. */
 	if (request->input_bytes != request->input_stride * request->height ||
 	    request->output_bytes != request->output_stride * (request->height / 2) ||
-	    request->input_bytes > SZ_4K || request->output_bytes > SZ_4K)
+	    request->input_bytes > capacity || request->output_bytes > capacity)
 		return -EINVAL;
 	return 0;
 }
@@ -983,7 +1000,7 @@ static long mt6885_vpu_batch_ioctl(struct mt6885_vpu *vpu, void __user *user)
 	/* Snapshot and validate every input before the first power transition. */
 	for (unsigned int n = 0; n < batch.count; n++) {
 		io[n].request = requests[n];
-		ret = mt6885_vpu_image_validate(&io[n].request);
+		ret = mt6885_vpu_image_validate(&io[n].request, false);
 		if (ret)
 			goto free_io;
 		if (!requests[n].input || !requests[n].output ||
@@ -1023,14 +1040,18 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 	struct mt6885_vpu *vpu = container_of(file->private_data, struct mt6885_vpu, misc);
 	struct mt6885_vpu_image_io *io;
 	void __user *user = (void __user *)argument;
+	bool large = command == MT6885_VPU_DOWNSAMPLE_Y8_LARGE;
 	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 	if (command == MT6885_VPU_DOWNSAMPLE_Y8_BATCH)
 		return mt6885_vpu_batch_ioctl(vpu, user);
-	if (command != MT6885_VPU_DOWNSAMPLE_Y8)
+	if (command != MT6885_VPU_DOWNSAMPLE_Y8 && !large)
 		return -ENOTTY;
+	/* Keep the bounded callback timeout at the verified operating point. */
+	if (large && clk_get_rate(vpu->clocks[0].clk) != 208000000)
+		return -EOPNOTSUPP;
 	io = kzalloc_obj(*io);
 	if (!io)
 		return -ENOMEM;
@@ -1038,24 +1059,33 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 		ret = -EFAULT;
 		goto free;
 	}
-	ret = mt6885_vpu_image_validate(&io->request);
+	ret = mt6885_vpu_image_validate(&io->request, large);
 	if (ret)
 		goto free;
+	if (large) {
+		io->large = kvzalloc(SZ_2M, GFP_KERNEL);
+		if (!io->large) {
+			ret = -ENOMEM;
+			goto free;
+		}
+	}
 	if (!io->request.input || !io->request.output ||
 	    !access_ok(u64_to_user_ptr(io->request.output), io->request.output_bytes) ||
-	    copy_from_user(io->input, u64_to_user_ptr(io->request.input),
+	    copy_from_user(io->large ?: io->input, u64_to_user_ptr(io->request.input),
 			   io->request.input_bytes)) {
 		ret = -EFAULT;
 		goto free;
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, READ_ONCE(packed_images) ? 8 : 6, io, 1);
+	ret = mt6885_vpu_execute(vpu, NULL, large || READ_ONCE(packed_images) ? 8 : 6, io, 1);
 	if (ret)
 		goto free;
-	if (copy_to_user(u64_to_user_ptr(io->request.output), io->output,
+	if (copy_to_user(u64_to_user_ptr(io->request.output),
+			 io->large ? io->large + SZ_1M : io->output,
 			 io->request.output_bytes) ||
 	    copy_to_user(user, &io->request, sizeof(io->request)))
 		ret = -EFAULT;
 free:
+	kvfree(io->large);
 	kfree(io);
 	return ret;
 }
