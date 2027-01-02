@@ -577,7 +577,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
-	if (vpu->core_id && mode >= 2)
+	if (vpu->core_id && mode >= 3)
 		return -EOPNOTSUPP;
 	guard(mutex)(&vpu->lock);
 	if (vpu->faulted)
@@ -602,11 +602,30 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		goto release;
 	}
 	if (mode >= 2) {
-		static const u8 algorithm_digest[SHA256_DIGEST_SIZE] = {
-			0x12, 0xc5, 0x1f, 0x32, 0x2f, 0xe1, 0x98, 0x0d,
-			0x26, 0x80, 0x23, 0xf1, 0x6c, 0x6c, 0x8a, 0xe1,
-			0x92, 0xe2, 0xda, 0x10, 0xbd, 0xf0, 0xe2, 0x20,
-			0xe9, 0xe0, 0x14, 0x7a, 0xc6, 0x94, 0x47, 0xca,
+		static const u8 algorithm_digest[][SHA256_DIGEST_SIZE] = {
+			{
+				0x12, 0xc5, 0x1f, 0x32, 0x2f, 0xe1, 0x98, 0x0d,
+				0x26, 0x80, 0x23, 0xf1, 0x6c, 0x6c, 0x8a, 0xe1,
+				0x92, 0xe2, 0xda, 0x10, 0xbd, 0xf0, 0xe2, 0x20,
+				0xe9, 0xe0, 0x14, 0x7a, 0xc6, 0x94, 0x47, 0xca,
+			},
+			{
+				0x0a, 0x21, 0x66, 0x2d, 0xd1, 0x82, 0x65, 0x6f,
+				0x29, 0xd6, 0xe8, 0x09, 0x74, 0x70, 0x73, 0xad,
+				0xbf, 0x2b, 0x91, 0x5b, 0xb9, 0x97, 0x60, 0x05,
+				0xa7, 0xb8, 0x21, 0xac, 0xfa, 0xaf, 0x35, 0xce,
+			},
+			{
+				0x51, 0x4e, 0x81, 0x34, 0x9e, 0xb8, 0x52, 0x57,
+				0xf8, 0xac, 0xe9, 0x8c, 0x76, 0x4c, 0x1b, 0xb2,
+				0x98, 0x0e, 0xf8, 0x50, 0x95, 0x86, 0xa1, 0x41,
+				0xae, 0x8e, 0x0b, 0xe3, 0x32, 0xbd, 0x98, 0xbb,
+			},
+		};
+		static const char * const loader_names[] = {
+			"mediatek/mt6885/vpu0-unpack.elf",
+			"mediatek/mt6885/vpu1-unpack.elf",
+			"mediatek/mt6885/vpu2-unpack.elf",
 		};
 
 		static const u8 call_digest[SHA256_DIGEST_SIZE] = {
@@ -649,7 +668,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 					      mode == 7 ? "mediatek/mt6885/vpu0-trax.elf" :
 					      mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
 					      mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
-					      mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
+					      mode == 2 ? loader_names[vpu->core_id] :
 					      mode == 3 ? "mediatek/mt6885/vpu0-call.elf" :
 					      "mediatek/mt6885/vpu0-vector.elf";
 
@@ -661,7 +680,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			goto release;
 		}
 		sha256(algorithm->data, algorithm->size, digest);
-		if (memcmp(digest, mode == 2 ? algorithm_digest :
+		if (memcmp(digest, mode == 2 ? algorithm_digest[vpu->core_id] :
 			   mode == 3 ? call_digest :
 			   mode == 5 ? request_digest :
 			   mode == 6 ? image_digest :
@@ -1276,10 +1295,10 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("boot_test", 0400, directory, vpu, &mt6885_vpu_boot_fops);
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
-	/* Additional cores initially expose only their own boot and mailbox tests. */
+	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
+	/* Additional cores do not expose unverified compute callbacks. */
 	if (vpu->core_id)
 		return 0;
-	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
 	debugfs_create_file("trax_test", 0400, directory, vpu, &mt6885_vpu_trax_fops);
 	debugfs_create_file("image_test", 0400, directory, vpu, &mt6885_vpu_image_fops);
