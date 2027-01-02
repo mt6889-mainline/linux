@@ -11,8 +11,10 @@ maintainers:
 
 description: |
   The RPC controls a connection domain and five engine domains. VPU0,
-  VPU1, VPU2, MDLA0 and MDLA1 depend on the connection domain. Initial
-  bring-up uses 26 MHz source clocks and the existing supply voltages.
+  VPU1, VPU2, MDLA0 and MDLA1 depend on the connection domain. Supported
+  fixed clocks are 26 MHz for initial bring-up, or the lowest vendor point
+  with 208 MHz engine/connection/IOMMU and 136.5 MHz vcore clocks. Supply
+  floors are 750 mV SRAM and 575 mV VPU, MDLA and vcore.
   The controller owns the connection and vcore bus gates during power
   transitions. Their syscon nodes must not bind a separate clock driver.
 
