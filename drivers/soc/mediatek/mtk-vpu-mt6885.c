@@ -60,6 +60,10 @@ static bool verbose;
 module_param(verbose, bool, 0600);
 MODULE_PARM_DESC(verbose, "Enable bounded VPU firmware control, context, info and debug logs");
 
+static bool packed_images;
+module_param(packed_images, bool, 0600);
+MODULE_PARM_DESC(packed_images, "Use the verified packed-integer Y8 image firmware");
+
 struct mt6885_vpu {
 	struct device *dev;
 	struct miscdevice misc;
@@ -516,7 +520,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	};
 	size_t mapped = 0;
 	size_t entry_bytes = mode == 2 ? 79 : mode == 3 ? 64 :
-			     mode == 5 ? 256 : mode == 6 || mode == 7 ? 320 : 128;
+			     mode == 8 ? 384 : mode == 5 ? 256 :
+			     mode == 6 || mode == 7 ? 320 : 128;
 	dma_addr_t dma;
 	void *buffer;
 	static const u8 call_boot_digest[SHA256_DIGEST_SIZE] = {
@@ -589,13 +594,20 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			0x37, 0x95, 0xc6, 0x9a, 0xd8, 0x61, 0x98, 0x69,
 			0x09, 0x9a, 0x84, 0xec, 0x4e, 0xcf, 0x11, 0x45,
 		};
+		static const u8 packed_digest[SHA256_DIGEST_SIZE] = {
+			0x81, 0x4f, 0x87, 0xf6, 0xb2, 0x33, 0x1f, 0xba,
+			0x3a, 0x8a, 0x6f, 0xf5, 0x79, 0x1d, 0xd5, 0x71,
+			0x83, 0x82, 0xa9, 0x77, 0x4a, 0x74, 0xb3, 0xde,
+			0x4a, 0x14, 0x0f, 0x1a, 0xe8, 0x69, 0x0c, 0xf9,
+		};
 		static const u8 trax_digest[SHA256_DIGEST_SIZE] = {
 			0x68, 0x27, 0x0c, 0xf1, 0x89, 0x5f, 0xdd, 0x42,
 			0x88, 0x4a, 0xc3, 0xad, 0xcb, 0xb2, 0xa4, 0x92,
 			0x34, 0xec, 0x92, 0x8b, 0x14, 0x78, 0x7f, 0x58,
 			0xdc, 0x8b, 0x08, 0x49, 0x51, 0x65, 0xe7, 0x38,
 		};
-		const char *name = mode == 7 ? "mediatek/mt6885/vpu0-trax.elf" :
+		const char *name = mode == 8 ? "mediatek/mt6885/vpu0-image-packed.elf" :
+					      mode == 7 ? "mediatek/mt6885/vpu0-trax.elf" :
 					      mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
 					      mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
 					      mode == 2 ? "mediatek/mt6885/vpu0-unpack.elf" :
@@ -614,7 +626,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			   mode == 3 ? call_digest :
 			   mode == 5 ? request_digest :
 			   mode == 6 ? image_digest :
-			   mode == 7 ? trax_digest : vector_digest, sizeof(digest))) {
+			   mode == 7 ? trax_digest :
+			   mode == 8 ? packed_digest : vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -746,10 +759,11 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 					cpu_to_le32((u32)n * 0x9e3779b9U ^ 0xa5c36d28U);
 		}
 		for (unsigned int pass = 0;
-		     pass < (io ? io_count : mode == 5 || mode == 6 ? 3 : 1); pass++) {
+		     pass < (io ? io_count : mode == 5 || mode == 6 || mode == 8 ? 3 : 1);
+		     pass++) {
 			struct mt6885_vpu_image_io *current_io = io ? &io[pass] : NULL;
 
-			if (mode == 5 || mode == 6) {
+			if (mode == 5 || mode == 6 || mode == 8) {
 				if (mode == 5)
 					mt6885_vpu_request_prepare(buffer, dma, pass);
 				else if (current_io)
@@ -790,7 +804,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 					goto retain;
 				request_compared += mt6885_vpu_requests[pass].words * sizeof(u32);
 			}
-			if (mode == 6) {
+			if (mode == 6 || mode == 8) {
 				ret = current_io ? mt6885_vpu_image_verify_io(buffer, current_io) :
 					   mt6885_vpu_image_verify(buffer, pass);
 				if (ret)
@@ -855,7 +869,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 				seq_printf(seq, " compared_bytes=%u", vector_compared);
 			if (mode == 5)
 				seq_printf(seq, " compared_bytes=%u cases=3", request_compared);
-			if (mode == 6)
+			if (mode == 6 || mode == 8)
 				seq_printf(seq, " compared_pixels=%u cases=3", image_compared);
 			if (mode == 7) {
 				static const char * const names[] = {
@@ -980,7 +994,7 @@ static long mt6885_vpu_batch_ioctl(struct mt6885_vpu *vpu, void __user *user)
 			goto free_io;
 		}
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, 6, io, batch.count);
+	ret = mt6885_vpu_execute(vpu, NULL, READ_ONCE(packed_images) ? 8 : 6, io, batch.count);
 	if (ret)
 		goto free_io;
 	for (unsigned int n = 0; n < batch.count; n++) {
@@ -1034,7 +1048,7 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 		ret = -EFAULT;
 		goto free;
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, 6, io, 1);
+	ret = mt6885_vpu_execute(vpu, NULL, READ_ONCE(packed_images) ? 8 : 6, io, 1);
 	if (ret)
 		goto free;
 	if (copy_to_user(u64_to_user_ptr(io->request.output), io->output,
@@ -1098,6 +1112,12 @@ static int mt6885_vpu_image_show(struct seq_file *seq, void *unused)
 	return mt6885_vpu_test_show(seq, 6);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_image);
+
+static int mt6885_vpu_image_packed_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_vpu_test_show(seq, 8);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_vpu_image_packed);
 
 static int mt6885_vpu_trax_show(struct seq_file *seq, void *unused)
 {
@@ -1194,6 +1214,8 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
 	debugfs_create_file("trax_test", 0400, directory, vpu, &mt6885_vpu_trax_fops);
 	debugfs_create_file("image_test", 0400, directory, vpu, &mt6885_vpu_image_fops);
+	debugfs_create_file("image_packed_test", 0400, directory, vpu,
+			    &mt6885_vpu_image_packed_fops);
 	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
