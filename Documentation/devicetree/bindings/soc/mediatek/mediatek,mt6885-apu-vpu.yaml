@@ -12,7 +12,7 @@ maintainers:
 description:
   The APU VPU is an Xtensa processor with local data and instruction memory.
   Its control registers share a syscon with the functional clock gates.
-  The first implementation supports firmware boot on VPU0.
+  Each of the three cores has separate firmware addresses and local memory.
 
 properties:
   compatible:
@@ -22,6 +22,12 @@ properties:
     items:
       - description: Local data memory.
       - description: Local instruction memory.
+
+  mediatek,core-id:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    maximum: 2
+    default: 0
+    description: Hardware processor index and corresponding firmware address bank.
 
   mediatek,config:
     $ref: /schemas/types.yaml#/definitions/phandle
