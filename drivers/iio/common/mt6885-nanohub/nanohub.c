@@ -54,7 +54,7 @@
 struct mt6885_sample {
 	u64 timestamp;
 	unsigned long expires;
-	s32 values[3];
+	s32 values[4];
 };
 
 struct mt6885_hub {
@@ -410,7 +410,10 @@ static int mt6885_read_raw(struct iio_dev *indio_dev, const struct iio_chan_spec
 		if (ret)
 			return ret;
 	}
-	*val = sample->values[chan->modified ? chan->channel2 - IIO_MOD_X : 0];
+	if (chan->type == IIO_INTENSITY)
+		*val = sample->values[chan->channel];
+	else
+		*val = sample->values[chan->modified ? chan->channel2 - IIO_MOD_X : 0];
 	return IIO_VAL_INT;
 }
 
@@ -418,6 +421,12 @@ static int mt6885_read_raw(struct iio_dev *indio_dev, const struct iio_chan_spec
 	.type = _type, .modified = 1, .channel2 = IIO_MOD_##_mod, .address = _id, \
 	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
 	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE), \
+}
+
+#define HUB_RGBW(_index) { \
+	.type = IIO_INTENSITY, .indexed = 1, .channel = _index, \
+	.address = TYPE_LIGHT, \
+	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW), \
 }
 
 static const struct iio_chan_spec mt6885_channels[] = {
@@ -430,6 +439,10 @@ static const struct iio_chan_spec mt6885_channels[] = {
 	HUB_AXIS(IIO_MAGN, X, TYPE_MAGN),
 	HUB_AXIS(IIO_MAGN, Y, TYPE_MAGN),
 	HUB_AXIS(IIO_MAGN, Z, TYPE_MAGN),
+	HUB_RGBW(0),
+	HUB_RGBW(1),
+	HUB_RGBW(2),
+	HUB_RGBW(3),
 	{
 		.type = IIO_LIGHT,
 		.address = TYPE_LIGHT,
@@ -445,6 +458,8 @@ static int mt6885_read_label(struct iio_dev *indio_dev, const struct iio_chan_sp
 
 	if (!*name)
 		return -ENODATA;
+	if (chan->type == IIO_INTENSITY)
+		return sysfs_emit(label, "%s-rgbw-%u\n", name, chan->channel);
 	return sysfs_emit(label, "%s\n", name);
 }
 
