@@ -553,6 +553,11 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		"mediatek/mt6885/vpu1-boot.bin",
 		"mediatek/mt6885/vpu2-boot.bin",
 	};
+	static const char * const call_boot_names[] = {
+		"mediatek/mt6885/vpu0-call-boot.bin",
+		"mediatek/mt6885/vpu1-call-boot.bin",
+		"mediatek/mt6885/vpu2-call-boot.bin",
+	};
 	size_t mapped = 0;
 	size_t allocation = io && io->large ? VPU_IO_OFFSET + SZ_2M + SZ_4K :
 					    VPU_ALLOCATION;
@@ -561,11 +566,25 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			     mode == 6 || mode == 7 ? 320 : 128;
 	dma_addr_t dma;
 	void *buffer;
-	static const u8 call_boot_digest[SHA256_DIGEST_SIZE] = {
-		0x89, 0x92, 0xff, 0x70, 0xaa, 0x02, 0xd8, 0x73,
-		0x65, 0x94, 0x31, 0x48, 0x17, 0x4a, 0x5d, 0x0b,
-		0x25, 0xb0, 0x65, 0x12, 0x9a, 0xee, 0x83, 0xde,
-		0xd5, 0x61, 0x26, 0x58, 0x89, 0x2a, 0xf3, 0x9e,
+	static const u8 call_boot_digest[][SHA256_DIGEST_SIZE] = {
+		{
+			0x89, 0x92, 0xff, 0x70, 0xaa, 0x02, 0xd8, 0x73,
+			0x65, 0x94, 0x31, 0x48, 0x17, 0x4a, 0x5d, 0x0b,
+			0x25, 0xb0, 0x65, 0x12, 0x9a, 0xee, 0x83, 0xde,
+			0xd5, 0x61, 0x26, 0x58, 0x89, 0x2a, 0xf3, 0x9e,
+		},
+		{
+			0x67, 0xbe, 0xf9, 0xa6, 0xc9, 0x7e, 0x3e, 0xbf,
+			0x73, 0x82, 0x23, 0x0f, 0x2d, 0x40, 0x51, 0xf4,
+			0x73, 0xec, 0x0e, 0xfa, 0x1d, 0x59, 0x45, 0xca,
+			0xf3, 0x34, 0x82, 0xe9, 0xaf, 0x4a, 0xb6, 0xf2,
+		},
+		{
+			0x3f, 0x54, 0x92, 0x0e, 0x54, 0xf0, 0x38, 0x76,
+			0x89, 0x83, 0x9a, 0xec, 0x1f, 0xcd, 0x5e, 0x63,
+			0x32, 0x45, 0x3f, 0x19, 0xf5, 0x3a, 0x0d, 0x10,
+			0xa2, 0x2c, 0x81, 0x29, 0x03, 0x3d, 0xb5, 0xf7,
+		},
 	};
 	u64 start, elapsed, command_elapsed = 0, loader_elapsed = 0, call_elapsed = 0;
 	u64 trace_elapsed = 0;
@@ -577,7 +596,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
-	if (vpu->core_id && mode >= 3)
+	if (vpu->core_id && mode >= 3 && mode != 8)
 		return -EOPNOTSUPP;
 	guard(mutex)(&vpu->lock);
 	if (vpu->faulted)
@@ -588,7 +607,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	if (!mt6885_vpu_code_reserved(vpu))
 		return -EINVAL;
 	ret = request_firmware_direct(&firmware, mode >= 3 ?
-				      "mediatek/mt6885/vpu0-call-boot.bin" :
+				      call_boot_names[vpu->core_id] :
 				      boot_names[vpu->core_id], vpu->dev);
 	if (ret)
 		return ret;
@@ -597,7 +616,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		goto release;
 	}
 	sha256(firmware->data, firmware->size, digest);
-	if (memcmp(digest, mode >= 3 ? call_boot_digest : expected[vpu->core_id], sizeof(digest))) {
+	if (memcmp(digest, mode >= 3 ? call_boot_digest[vpu->core_id] :
+		   expected[vpu->core_id], sizeof(digest))) {
 		ret = -EINVAL;
 		goto release;
 	}
@@ -652,11 +672,25 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			0x37, 0x95, 0xc6, 0x9a, 0xd8, 0x61, 0x98, 0x69,
 			0x09, 0x9a, 0x84, 0xec, 0x4e, 0xcf, 0x11, 0x45,
 		};
-		static const u8 packed_digest[SHA256_DIGEST_SIZE] = {
-			0x81, 0x4f, 0x87, 0xf6, 0xb2, 0x33, 0x1f, 0xba,
-			0x3a, 0x8a, 0x6f, 0xf5, 0x79, 0x1d, 0xd5, 0x71,
-			0x83, 0x82, 0xa9, 0x77, 0x4a, 0x74, 0xb3, 0xde,
-			0x4a, 0x14, 0x0f, 0x1a, 0xe8, 0x69, 0x0c, 0xf9,
+		static const u8 packed_digest[][SHA256_DIGEST_SIZE] = {
+			{
+				0x81, 0x4f, 0x87, 0xf6, 0xb2, 0x33, 0x1f, 0xba,
+				0x3a, 0x8a, 0x6f, 0xf5, 0x79, 0x1d, 0xd5, 0x71,
+				0x83, 0x82, 0xa9, 0x77, 0x4a, 0x74, 0xb3, 0xde,
+				0x4a, 0x14, 0x0f, 0x1a, 0xe8, 0x69, 0x0c, 0xf9,
+			},
+			{
+				0x24, 0xf3, 0x06, 0xea, 0xaf, 0xa3, 0xf1, 0xd8,
+				0x84, 0x0a, 0x08, 0x47, 0x01, 0x74, 0x11, 0x1e,
+				0x04, 0x77, 0xa5, 0x6a, 0x02, 0xb5, 0x84, 0x44,
+				0x7a, 0x5f, 0xff, 0xcd, 0xe9, 0x66, 0x64, 0x7e,
+			},
+			{
+				0xe1, 0x6b, 0x44, 0xf2, 0x0f, 0xd0, 0x4d, 0xbc,
+				0x67, 0x23, 0x7c, 0xd9, 0x48, 0xc6, 0x9c, 0xd9,
+				0x67, 0x77, 0xe1, 0xb0, 0xb3, 0x48, 0x93, 0x99,
+				0x5e, 0xc0, 0x7f, 0x8d, 0x7f, 0xb2, 0xcb, 0xd7,
+			},
 		};
 		static const u8 trax_digest[SHA256_DIGEST_SIZE] = {
 			0x68, 0x27, 0x0c, 0xf1, 0x89, 0x5f, 0xdd, 0x42,
@@ -664,7 +698,12 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			0x34, 0xec, 0x92, 0x8b, 0x14, 0x78, 0x7f, 0x58,
 			0xdc, 0x8b, 0x08, 0x49, 0x51, 0x65, 0xe7, 0x38,
 		};
-		const char *name = mode == 8 ? "mediatek/mt6885/vpu0-image-packed.elf" :
+		static const char * const packed_names[] = {
+			"mediatek/mt6885/vpu0-image-packed.elf",
+			"mediatek/mt6885/vpu1-image-packed.elf",
+			"mediatek/mt6885/vpu2-image-packed.elf",
+		};
+		const char *name = mode == 8 ? packed_names[vpu->core_id] :
 					      mode == 7 ? "mediatek/mt6885/vpu0-trax.elf" :
 					      mode == 6 ? "mediatek/mt6885/vpu0-image.elf" :
 					      mode == 5 ? "mediatek/mt6885/vpu0-request.elf" :
@@ -685,7 +724,8 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			   mode == 5 ? request_digest :
 			   mode == 6 ? image_digest :
 			   mode == 7 ? trax_digest :
-			   mode == 8 ? packed_digest : vector_digest, sizeof(digest))) {
+			   mode == 8 ? packed_digest[vpu->core_id] :
+			   vector_digest, sizeof(digest))) {
 			ret = -EINVAL;
 			goto release;
 		}
@@ -1057,7 +1097,8 @@ static long mt6885_vpu_batch_ioctl(struct mt6885_vpu *vpu, void __user *user)
 			goto free_io;
 		}
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, READ_ONCE(packed_images) ? 8 : 6, io, batch.count);
+	ret = mt6885_vpu_execute(vpu, NULL, vpu->core_id || READ_ONCE(packed_images) ? 8 : 6,
+				 io, batch.count);
 	if (ret)
 		goto free_io;
 	for (unsigned int n = 0; n < batch.count; n++) {
@@ -1087,6 +1128,7 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 	struct mt6885_vpu_image_io *io;
 	void __user *user = (void __user *)argument;
 	bool large = command == MT6885_VPU_DOWNSAMPLE_Y8_LARGE;
+	unsigned int mode;
 	int ret;
 
 	if (!capable(CAP_SYS_ADMIN))
@@ -1122,7 +1164,8 @@ static long mt6885_vpu_ioctl(struct file *file, unsigned int command, unsigned l
 		ret = -EFAULT;
 		goto free;
 	}
-	ret = mt6885_vpu_execute(vpu, NULL, large || READ_ONCE(packed_images) ? 8 : 6, io, 1);
+	mode = large || vpu->core_id || READ_ONCE(packed_images) ? 8 : 6;
+	ret = mt6885_vpu_execute(vpu, NULL, mode, io, 1);
 	if (ret)
 		goto free;
 	if (copy_to_user(u64_to_user_ptr(io->request.output),
@@ -1245,6 +1288,7 @@ static void mt6885_vpu_debugfs_remove(void *directory)
 
 static int mt6885_vpu_probe(struct platform_device *pdev)
 {
+	static const char * const node_names[] = { "apuvpu", "apuvpu1", "apuvpu2" };
 	struct device *dev = &pdev->dev;
 	struct mt6885_vpu *vpu;
 	struct dentry *directory;
@@ -1296,18 +1340,22 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
 	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
-	/* Additional cores do not expose unverified compute callbacks. */
-	if (vpu->core_id)
-		return 0;
-	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
-	debugfs_create_file("trax_test", 0400, directory, vpu, &mt6885_vpu_trax_fops);
-	debugfs_create_file("image_test", 0400, directory, vpu, &mt6885_vpu_image_fops);
+	if (!vpu->core_id) {
+		debugfs_create_file("vector_test", 0400, directory, vpu,
+				    &mt6885_vpu_vector_fops);
+		debugfs_create_file("trax_test", 0400, directory, vpu,
+				    &mt6885_vpu_trax_fops);
+		debugfs_create_file("image_test", 0400, directory, vpu,
+				    &mt6885_vpu_image_fops);
+		debugfs_create_file("request_test", 0400, directory, vpu,
+				    &mt6885_vpu_request_fops);
+		debugfs_create_file("call_test", 0400, directory, vpu,
+				    &mt6885_vpu_call_fops);
+	}
 	debugfs_create_file("image_packed_test", 0400, directory, vpu,
 			    &mt6885_vpu_image_packed_fops);
-	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
-	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
 	vpu->misc.minor = MISC_DYNAMIC_MINOR;
-	vpu->misc.name = "apuvpu";
+	vpu->misc.name = node_names[vpu->core_id];
 	vpu->misc.fops = &mt6885_vpu_fops;
 	vpu->misc.parent = dev;
 	vpu->misc.mode = 0600;
