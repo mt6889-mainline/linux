@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Bounded firmware boot diagnostic for the MT6885 APU Xtensa VPU0. */
+/* Bounded firmware boot diagnostic for the MT6885 APU Xtensa VPUs. */
 
 #include <crypto/sha2.h>
 #include <linux/arm-smccc.h>
@@ -21,6 +21,7 @@
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
+#include <linux/property.h>
 #include <linux/regmap.h>
 #include <linux/seq_file.h>
 #include <linux/sizes.h>
@@ -42,7 +43,7 @@
 #define VPU_STALL BIT(23)
 #define VPU_READY BIT(16)
 #define VPU_CHECK_STATE 0x100
-#define VPU_ADDRESS 0x37da00000ULL
+#define VPU_ADDRESS(_core) (0x37da00000ULL + (u64)(_core) * 0x900000)
 #define VPU_BOOT_BYTES SZ_4M
 #define VPU_PROGRAM_BYTES (VPU_BOOT_BYTES + SZ_64K)
 #define VPU_LOCAL_BYTES SZ_4K
@@ -66,6 +67,8 @@ MODULE_PARM_DESC(packed_images, "Use the verified packed-integer Y8 image firmwa
 
 struct mt6885_vpu {
 	struct device *dev;
+	u32 core_id;
+	u64 address;
 	struct miscdevice misc;
 	struct regmap *config;
 	struct clk_bulk_data *clocks;
@@ -110,46 +113,49 @@ static irqreturn_t mt6885_vpu_interrupt(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-static int mt6885_vpu_context(void)
+static int mt6885_vpu_context(struct mt6885_vpu *vpu)
 {
+	u32 offset = 0x310 + vpu->core_id * sizeof(u32);
+	u32 boundary = U32_MAX & ~(0xcU << (vpu->core_id * 4));
 	struct arm_smccc_res res;
 
 	arm_smccc_smc(VPU_REVISER_SMC, 7, 0, 0, 0, 0, 0, 0, &res);
 	if (res.a0)
 		return -EIO;
-	/* Preserve the MDLA and EDMA boundaries while selecting VPU0 boundary 3. */
-	arm_smccc_smc(VPU_REVISER_SMC, 0, U32_MAX, 0xfffffff3,
+	/* Preserve all other engine boundaries while selecting boundary three. */
+	arm_smccc_smc(VPU_REVISER_SMC, 0, U32_MAX, boundary,
 		      U32_MAX, 0, 0, 0, &res);
 	if (res.a0)
 		return -EIO;
-	arm_smccc_smc(VPU_REVISER_SMC, 5, 0x310, 0, 0, 0, 0, 0, &res);
+	arm_smccc_smc(VPU_REVISER_SMC, 5, offset, 0, 0, 0, 0, 0, &res);
 	if (res.a0)
 		return -EIO;
-	arm_smccc_smc(VPU_REVISER_SMC, 2, 0x310, 0, 0, 0, 0, 0, &res);
+	arm_smccc_smc(VPU_REVISER_SMC, 2, offset, 0, 0, 0, 0, 0, &res);
 	if (res.a0 || (res.a1 & (GENMASK(25, 21) | GENMASK(1, 0))) != 3)
 		return -EIO;
 	return 0;
 }
 
-static bool mt6885_vpu_code_reserved(struct device *dev)
+static bool mt6885_vpu_code_reserved(struct mt6885_vpu *vpu)
 {
 	struct iommu_resv_region *region;
 	LIST_HEAD(regions);
 	bool reserved = false;
 
-	iommu_get_resv_regions(dev, &regions);
+	iommu_get_resv_regions(vpu->dev, &regions);
 	list_for_each_entry(region, &regions, list) {
-		if (region->type == IOMMU_RESV_RESERVED && region->start <= VPU_ADDRESS &&
-		    region->start + region->length >= VPU_ADDRESS + VPU_PROGRAM_BYTES) {
+		if (region->type == IOMMU_RESV_RESERVED && region->start <= vpu->address &&
+		    region->start + region->length >= vpu->address + VPU_PROGRAM_BYTES) {
 			reserved = true;
 			break;
 		}
 	}
-	iommu_put_resv_regions(dev, &regions);
+	iommu_put_resv_regions(vpu->dev, &regions);
 	return reserved;
 }
 
-static int mt6885_vpu_alias(struct iommu_domain *domain, dma_addr_t dma, size_t *mapped)
+static int mt6885_vpu_alias(struct mt6885_vpu *vpu, struct iommu_domain *domain,
+			    dma_addr_t dma, size_t *mapped)
 {
 	int ret;
 
@@ -157,9 +163,9 @@ static int mt6885_vpu_alias(struct iommu_domain *domain, dma_addr_t dma, size_t 
 	for (size_t offset = 0; offset < VPU_PROGRAM_BYTES; offset += PAGE_SIZE) {
 		phys_addr_t physical = iommu_iova_to_phys(domain, dma + offset);
 
-		if (!physical || iommu_iova_to_phys(domain, VPU_ADDRESS + offset))
+		if (!physical || iommu_iova_to_phys(domain, vpu->address + offset))
 			return -EBUSY;
-		ret = iommu_map(domain, VPU_ADDRESS + offset, physical, PAGE_SIZE,
+		ret = iommu_map(domain, vpu->address + offset, physical, PAGE_SIZE,
 				IOMMU_READ | IOMMU_WRITE, GFP_KERNEL);
 		if (ret)
 			return ret;
@@ -176,12 +182,12 @@ static int mt6885_vpu_configure(struct mt6885_vpu *vpu, dma_addr_t dma)
 	ret = regmap_write(map, VPU_CLOCK_CLEAR, GENMASK(2, 0));
 	if (ret)
 		return ret;
-	ret = regmap_write(map, VPU_RESET_VECTOR, lower_32_bits(VPU_ADDRESS));
+	ret = regmap_write(map, VPU_RESET_VECTOR, lower_32_bits(vpu->address));
 	if (ret)
 		return ret;
 	ret = regmap_update_bits(map, VPU_CONTROL,
 				 BIT(31) | BIT(19) | BIT(26) | GENMASK(16, 1) | BIT(17),
-				 BIT(31) | BIT(19) | BIT(26));
+				 BIT(31) | BIT(19) | BIT(26) | (vpu->core_id << 1));
 	if (ret)
 		return ret;
 	ret = regmap_set_bits(map, VPU_RESET, BIT(12));
@@ -522,11 +528,30 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	const struct firmware *firmware, *algorithm = NULL;
 	struct iommu_domain *domain;
 	u8 digest[SHA256_DIGEST_SIZE];
-	static const u8 expected[SHA256_DIGEST_SIZE] = {
-		0xb8, 0x0c, 0xea, 0xe7, 0x46, 0xa8, 0x36, 0x24,
-		0x8c, 0xd9, 0xf3, 0x43, 0x65, 0x81, 0x03, 0x19,
-		0x47, 0x03, 0xc3, 0xd2, 0xe0, 0x2c, 0x48, 0x8e,
-		0xca, 0xd6, 0xb3, 0xfe, 0x59, 0xc3, 0x88, 0xe6,
+	static const u8 expected[][SHA256_DIGEST_SIZE] = {
+		{
+			0xb8, 0x0c, 0xea, 0xe7, 0x46, 0xa8, 0x36, 0x24,
+			0x8c, 0xd9, 0xf3, 0x43, 0x65, 0x81, 0x03, 0x19,
+			0x47, 0x03, 0xc3, 0xd2, 0xe0, 0x2c, 0x48, 0x8e,
+			0xca, 0xd6, 0xb3, 0xfe, 0x59, 0xc3, 0x88, 0xe6,
+		},
+		{
+			0x0b, 0xe2, 0xae, 0x8d, 0x32, 0x19, 0x72, 0x5b,
+			0xa3, 0xa9, 0x91, 0xfb, 0xe3, 0x92, 0xad, 0xd4,
+			0xcf, 0xe4, 0xdd, 0x52, 0xae, 0xec, 0xca, 0xec,
+			0x95, 0x54, 0x11, 0x10, 0xc2, 0xea, 0x93, 0xe5,
+		},
+		{
+			0x7a, 0x01, 0xc6, 0xf4, 0xdd, 0x01, 0xfb, 0x72,
+			0xb6, 0x8a, 0xa2, 0xe8, 0x00, 0x02, 0x55, 0x11,
+			0x88, 0xd8, 0x08, 0xb3, 0xb0, 0xba, 0x1b, 0x44,
+			0xef, 0xcf, 0x68, 0x7e, 0x79, 0xc8, 0x23, 0xed,
+		},
+	};
+	static const char * const boot_names[] = {
+		"mediatek/mt6885/vpu0-boot.bin",
+		"mediatek/mt6885/vpu1-boot.bin",
+		"mediatek/mt6885/vpu2-boot.bin",
 	};
 	size_t mapped = 0;
 	size_t allocation = io && io->large ? VPU_IO_OFFSET + SZ_2M + SZ_4K :
@@ -552,17 +577,19 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
+	if (vpu->core_id && mode >= 2)
+		return -EOPNOTSUPP;
 	guard(mutex)(&vpu->lock);
 	if (vpu->faulted)
 		return -EIO;
 	domain = iommu_get_domain_for_dev(vpu->dev);
 	if (!domain || !(domain->type & __IOMMU_DOMAIN_PAGING))
 		return -ENODEV;
-	if (!mt6885_vpu_code_reserved(vpu->dev))
+	if (!mt6885_vpu_code_reserved(vpu))
 		return -EINVAL;
 	ret = request_firmware_direct(&firmware, mode >= 3 ?
 				      "mediatek/mt6885/vpu0-call-boot.bin" :
-				      "mediatek/mt6885/vpu0-boot.bin", vpu->dev);
+				      boot_names[vpu->core_id], vpu->dev);
 	if (ret)
 		return ret;
 	if (firmware->size != VPU_FIRMWARE_BYTES) {
@@ -570,7 +597,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		goto release;
 	}
 	sha256(firmware->data, firmware->size, digest);
-	if (memcmp(digest, mode >= 3 ? call_boot_digest : expected, sizeof(digest))) {
+	if (memcmp(digest, mode >= 3 ? call_boot_digest : expected[vpu->core_id], sizeof(digest))) {
 		ret = -EINVAL;
 		goto release;
 	}
@@ -650,7 +677,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	ret = regmap_set_bits(vpu->config, VPU_CONTROL, VPU_STALL);
 	if (ret)
 		goto suspend;
-	ret = mt6885_vpu_context();
+	ret = mt6885_vpu_context(vpu);
 	if (ret)
 		goto suspend;
 	buffer = dma_alloc_coherent(vpu->dev, allocation, &dma, GFP_KERNEL);
@@ -670,7 +697,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 		cpu_to_le32(READ_ONCE(verbose) ? GENMASK(4, 1) : BIT(1));
 	if (algorithm)
 		memcpy(buffer + VPU_ALGORITHM_OFFSET, algorithm->data, algorithm->size);
-	ret = mt6885_vpu_alias(domain, dma, &mapped);
+	ret = mt6885_vpu_alias(vpu, domain, dma, &mapped);
 	if (ret)
 		goto unmap;
 	ret = mt6885_vpu_configure(vpu, dma);
@@ -907,7 +934,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 			seq_printf(seq, "state=%#x status=%#x interrupts=%u elapsed_ns=%llu\n",
 				   vpu->state, vpu->status, vpu->interrupts, elapsed);
 	}
-	if (iommu_unmap(domain, VPU_ADDRESS, mapped) != mapped) {
+	if (iommu_unmap(domain, vpu->address, mapped) != mapped) {
 		vpu->faulted = true;
 		ret = -EIO;
 		dev_err(vpu->dev, "VPU alias removal incomplete, backing retained until reboot\n");
@@ -917,7 +944,7 @@ static int mt6885_vpu_execute(struct mt6885_vpu *vpu, struct seq_file *seq,
 	ret = 0;
 	goto release;
 unmap:
-	if (mapped && iommu_unmap(domain, VPU_ADDRESS, mapped) != mapped) {
+	if (mapped && iommu_unmap(domain, vpu->address, mapped) != mapped) {
 		vpu->faulted = true;
 		ret = -EIO;
 		dev_err(vpu->dev, "VPU alias removal incomplete, backing retained until reboot\n");
@@ -1208,6 +1235,14 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 	if (!vpu)
 		return -ENOMEM;
 	vpu->dev = dev;
+	if (device_property_present(dev, "mediatek,core-id")) {
+		ret = device_property_read_u32(dev, "mediatek,core-id", &vpu->core_id);
+		if (ret)
+			return ret;
+	}
+	if (vpu->core_id > 2)
+		return -EINVAL;
+	vpu->address = VPU_ADDRESS(vpu->core_id);
 	mutex_init(&vpu->lock);
 	init_completion(&vpu->ready);
 	vpu->config = syscon_regmap_lookup_by_phandle(dev->of_node, "mediatek,config");
@@ -1240,6 +1275,10 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 		return ret;
 	debugfs_create_file("boot_test", 0400, directory, vpu, &mt6885_vpu_boot_fops);
 	debugfs_create_file("mailbox_test", 0400, directory, vpu, &mt6885_vpu_mailbox_fops);
+	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
+	/* Additional cores initially expose only their own boot and mailbox tests. */
+	if (vpu->core_id)
+		return 0;
 	debugfs_create_file("loader_test", 0400, directory, vpu, &mt6885_vpu_loader_fops);
 	debugfs_create_file("vector_test", 0400, directory, vpu, &mt6885_vpu_vector_fops);
 	debugfs_create_file("trax_test", 0400, directory, vpu, &mt6885_vpu_trax_fops);
@@ -1248,7 +1287,6 @@ static int mt6885_vpu_probe(struct platform_device *pdev)
 			    &mt6885_vpu_image_packed_fops);
 	debugfs_create_file("request_test", 0400, directory, vpu, &mt6885_vpu_request_fops);
 	debugfs_create_file("call_test", 0400, directory, vpu, &mt6885_vpu_call_fops);
-	debugfs_create_file("fault_work", 0400, directory, vpu, &mt6885_vpu_fault_work_fops);
 	vpu->misc.minor = MISC_DYNAMIC_MINOR;
 	vpu->misc.name = "apuvpu";
 	vpu->misc.fops = &mt6885_vpu_fops;
