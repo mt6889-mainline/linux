@@ -1195,7 +1195,7 @@ static int mt6885_mdla_spatial_compare(struct mt6885_mdla *mdla, const u8 *buffe
 	return ret;
 }
 
-struct mt6885_mdla_pointwise_io {
+struct mt6885_mdla_convolution_io {
 	const u8 *input;
 	const u8 *weights;
 	const u8 *bias;
@@ -1209,7 +1209,7 @@ struct mt6885_mdla_pointwise_io {
 };
 
 /* Convert ordinary OHWI coefficients to the independently verified layout. */
-static void mt6885_mdla_pointwise_stage(u8 *buffer, struct mt6885_mdla_pointwise_io *io)
+static void mt6885_mdla_pointwise_stage(u8 *buffer, struct mt6885_mdla_convolution_io *io)
 {
 	u8 *command = buffer + MDLA_MODEL_COMMAND_OFFSET +
 		      MDLA_POINTWISE_COMMAND * MDLA_COMMAND_SIZE;
@@ -1233,11 +1233,60 @@ static void mt6885_mdla_pointwise_stage(u8 *buffer, struct mt6885_mdla_pointwise
 	put_unaligned_le32(io->input_zero << 16, command + 0xc4);
 }
 
+/* Stage dense NHWC input and OHWI weights into the fixed padded DMA arena. */
+static int mt6885_mdla_spatial_stage(u8 *buffer, struct mt6885_mdla_convolution_io *io)
+{
+	u8 *command = buffer + MDLA_MODEL_COMMAND_OFFSET;
+	u8 *weights = buffer + MDLA_SPATIAL_WEIGHT_OFFSET;
+	u8 *mask = buffer + MDLA_SPATIAL_MASK_OFFSET;
+	u8 *input = buffer + MDLA_SPATIAL_INPUT_OFFSET;
+	u32 control = get_unaligned_le32(command + 0x5c);
+	u8 *packed;
+
+	packed = kmalloc(MDLA_SPATIAL_WEIGHT_BYTES, GFP_KERNEL);
+	if (!packed)
+		return -ENOMEM;
+	for (u32 pixel = 0; pixel < 256 * 256; pixel++) {
+		memcpy(input + pixel * 4, io->input + pixel * 3, 3);
+		input[pixel * 4 + 3] = 128;
+	}
+	memcpy(buffer + MDLA_SPATIAL_BIAS_OFFSET, io->bias,
+	       MT6885_APU_CONVOLUTION_BIAS_BYTES);
+	memset(packed, 139, MDLA_SPATIAL_WEIGHT_BYTES);
+	for (u32 co = 0; co < 32; co++)
+		for (u32 y = 0; y < 3; y++)
+			for (u32 x = 0; x < 3; x++)
+				for (u32 ci = 0; ci < 3; ci++)
+					packed[mt6885_mdla_spatial_weight(co, y, x, ci)] =
+						io->weights[((co * 3 + y) * 3 + x) * 3 + ci];
+	memset(weights, 0, MDLA_SPATIAL_WEIGHT_BYTES);
+	memset(mask, 0, MDLA_SPATIAL_WEIGHT_BYTES / 16);
+	for (u32 block = 0; block < 4; block++) {
+		u32 used = 0;
+
+		for (u32 word = 0; word < 256; word++) {
+			u16 value = get_unaligned_le16(packed + block * 512 + word * 2);
+
+			if (value == 0x8b8b)
+				continue;
+			mask[block * 32 + word / 8] |= BIT(word % 8);
+			put_unaligned_le16(value, weights + block * 512 + used);
+			used += 2;
+		}
+	}
+	kfree_sensitive(packed);
+	put_unaligned_le32(io->multiplier, command + 0x58);
+	control &= ~(GENMASK(12, 8) | GENMASK(7, 0));
+	control |= io->shift << 8 | io->output_zero;
+	put_unaligned_le32(control, command + 0x5c);
+	return 0;
+}
+
 static int mt6885_mdla_model_execute(struct mt6885_mdla *mdla,
 				     const struct mt6885_mdla_model *model,
 				     struct seq_file *seq, struct mt6885_apu_model_run *request,
 				     enum mt6885_mdla_model_test test,
-				     struct mt6885_mdla_pointwise_io *io)
+				     struct mt6885_mdla_convolution_io *io)
 {
 	const size_t bytes = MDLA_MODEL_ARENA_BYTES;
 	bool pointwise = test == MDLA_MODEL_TEST_POINTWISE ||
@@ -1346,8 +1395,15 @@ static int mt6885_mdla_model_execute(struct mt6885_mdla *mdla,
 					mt6885_mdla_pointwise_prepare(buffer, dma, pass);
 			if (ret)
 				goto free;
-			if (io)
-				mt6885_mdla_pointwise_stage(buffer, io);
+			if (io) {
+				if (spatial) {
+					ret = mt6885_mdla_spatial_stage(buffer, io);
+					if (ret)
+						goto free;
+				} else {
+					mt6885_mdla_pointwise_stage(buffer, io);
+				}
+			}
 			memcpy(first, buffer, bytes);
 			ret = mt6885_mdla_run(mdla,
 					      dma + MDLA_MODEL_COMMAND_OFFSET +
@@ -1591,7 +1647,7 @@ static long mt6885_mdla_pointwise_ioctl(struct mt6885_mdla *mdla, void __user *u
 	const u32 bias_bytes = MT6885_APU_POINTWISE_BIAS_BYTES;
 	const u32 output_bytes = MT6885_APU_POINTWISE_OUTPUT_BYTES;
 	struct mt6885_apu_pointwise request;
-	struct mt6885_mdla_pointwise_io io = {};
+	struct mt6885_mdla_convolution_io io = {};
 	u8 *data;
 	int ret;
 
@@ -1659,6 +1715,81 @@ free:
 	return ret;
 }
 
+static long mt6885_mdla_convolution_ioctl(struct mt6885_mdla *mdla, void __user *user)
+{
+	const u32 input_bytes = MT6885_APU_CONVOLUTION_INPUT_BYTES;
+	const u32 weight_bytes = MT6885_APU_CONVOLUTION_WEIGHT_BYTES;
+	const u32 bias_bytes = MT6885_APU_CONVOLUTION_BIAS_BYTES;
+	const u32 output_bytes = MT6885_APU_CONVOLUTION_OUTPUT_BYTES;
+	struct mt6885_apu_convolution request;
+	struct mt6885_mdla_convolution_io io = {};
+	u8 *data;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (copy_from_user(&request, user, sizeof(request)))
+		return -EFAULT;
+	if (request.abi_version != MT6885_APU_ABI_VERSION || request.flags ||
+	    request.elapsed_ns || request.compared_bytes ||
+	    memchr_inv(request.reserved, 0, sizeof(request.reserved)) ||
+	    !request.multiplier || request.multiplier > S32_MAX || request.shift > 31 ||
+	    request.input_zero_point != 128 || request.output_zero_point > U8_MAX ||
+	    request.weight_zero_point != 139)
+		return -EINVAL;
+	if (!request.input || !request.weights || !request.bias || !request.output ||
+	    !access_ok(u64_to_user_ptr(request.input), input_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.weights), weight_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.bias), bias_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.output), output_bytes))
+		return -EFAULT;
+	data = kvzalloc(input_bytes + weight_bytes + bias_bytes + output_bytes, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	io.input = data;
+	io.weights = data + input_bytes;
+	io.bias = data + input_bytes + weight_bytes;
+	io.output = data + input_bytes + weight_bytes + bias_bytes;
+	io.multiplier = request.multiplier;
+	io.shift = request.shift;
+	io.input_zero = request.input_zero_point;
+	io.weight_zero = request.weight_zero_point;
+	io.output_zero = request.output_zero_point;
+	if (copy_from_user(data, u64_to_user_ptr(request.input), input_bytes) ||
+	    copy_from_user(data + input_bytes, u64_to_user_ptr(request.weights), weight_bytes) ||
+	    copy_from_user(data + input_bytes + weight_bytes,
+			   u64_to_user_ptr(request.bias), bias_bytes)) {
+		ret = -EFAULT;
+		goto free;
+	}
+	for (u32 channel = 0; channel < 32; channel++) {
+		s32 bias = get_unaligned_le32(io.bias + channel * 4);
+
+		if (bias < -16777216 || bias > 16777215) {
+			ret = -ERANGE;
+			goto free;
+		}
+	}
+	ret = mt6885_mdla_model_execute(mdla, &mt6885_mdla_model_portrait, NULL, NULL,
+					MDLA_MODEL_TEST_SPATIAL, &io);
+	if (ret)
+		goto free;
+	if (!io.elapsed_ns) {
+		ret = -EIO;
+		goto free;
+	}
+	if (copy_to_user(u64_to_user_ptr(request.output), io.output, output_bytes)) {
+		ret = -EFAULT;
+		goto free;
+	}
+	request.elapsed_ns = io.elapsed_ns;
+	request.compared_bytes = output_bytes;
+	ret = copy_to_user(user, &request, sizeof(request)) ? -EFAULT : 0;
+free:
+	kvfree_sensitive(data, input_bytes + weight_bytes + bias_bytes + output_bytes);
+	return ret;
+}
+
 static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			      unsigned long arg)
 {
@@ -1680,6 +1811,8 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 	int ret;
 
 	switch (cmd) {
+	case MT6885_APU_CONVOLUTION_3X3:
+		return mt6885_mdla_convolution_ioctl(mdla, user);
 	case MT6885_APU_POINTWISE_1X1:
 		return mt6885_mdla_pointwise_ioctl(mdla, user);
 	case MT6885_APU_DEPTHWISE_6X7:
@@ -1692,7 +1825,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		if (device_iommu_mapped(mdla->dev))
 			info.capabilities |= MT6885_APU_CAP_DMA_TEST | MT6885_APU_CAP_SELFTEST |
 					     MT6885_APU_CAP_FIXED_MODEL | MT6885_APU_CAP_DEPTHWISE |
-					     MT6885_APU_CAP_POINTWISE;
+					     MT6885_APU_CAP_POINTWISE | MT6885_APU_CAP_CONVOLUTION;
 		if (mdla->revision_valid) {
 			info.hw_revision = mdla->hw_revision;
 			info.capabilities |= MT6885_APU_CAP_HW_REVISION;

@@ -1,0 +1,34 @@
+What:           /dev/apusys and /dev/apusys-mdla1 MT6885_APU_CONVOLUTION_3X3
+Date:           January 2027
+Contact:        MediaTek SoC maintainers
+Description:
+                Synchronous fixed-geometry unsigned 3-by-3 convolution.
+                See include/uapi/misc/mt6885-apu.h for the 96-byte record.
+                CAP_SYS_ADMIN is checked on each call, including inherited
+                descriptors. Nodes default to mode 0600. GET_INFO advertises
+                MT6885_APU_CAP_CONVOLUTION when IOMMU translation is available.
+
+                Input is dense NHWC [1,256,256,3], weights are ordinary OHWI
+                [32,3,3,3], and output is dense NHWC [1,128,128,32]. Stride is
+                two. Top/left padding is zero, bottom/right padding is one.
+                Input/weight zero points must be 128/139. Bias consists of
+                32 little-endian signed 25-bit words including input-zero
+                correction. The positive Q31 multiplier, shift 0..31 and
+                output zero point 0..255 select scalar output quantization.
+
+                The driver inserts physical channel padding, packs and
+                compresses weights, and uses one digest-checked firmware
+                command. Users cannot supply commands, DMA addresses or
+                mappings. Every output byte is compared with a CPU result.
+                Every arena byte outside the output must remain unchanged.
+                Inputs are staged before execution, so output may overlap
+                input. Successful elapsed_ns measures hardware execution.
+
+                Invalid fields return EINVAL, out-of-range bias ERANGE, and
+                inaccessible userspace EFAULT. Copy-out failure can leave
+                partial output. Unsupported ioctl sizes return ENOTTY.
+                Operations share the MDLA lock with all other workloads.
+                Uncertain completion retains power and DMA backing and
+                latches the engine unusable until reboot. A valid numerical
+                comparison failure returns EIO without copying the output.
+Users:          Native Linux MT6885 APU tools and runtime

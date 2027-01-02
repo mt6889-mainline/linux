@@ -16,6 +16,7 @@
 #define MT6885_APU_CAP_FIXED_MODEL	0x00000040
 #define MT6885_APU_CAP_DEPTHWISE		0x00000080
 #define MT6885_APU_CAP_POINTWISE		0x00000100
+#define MT6885_APU_CAP_CONVOLUTION	0x00000200
 
 struct mt6885_apu_info {
 	__u32 abi_version;
@@ -236,5 +237,45 @@ struct mt6885_apu_pointwise {
 
 #define MT6885_APU_POINTWISE_1X1 \
 	_IOWR(0xb7, 10, struct mt6885_apu_pointwise)
+
+#define MT6885_APU_CONVOLUTION_INPUT_BYTES 196608
+#define MT6885_APU_CONVOLUTION_WEIGHT_BYTES 864
+#define MT6885_APU_CONVOLUTION_BIAS_BYTES 128
+#define MT6885_APU_CONVOLUTION_OUTPUT_BYTES 524288
+
+/*
+ * Synchronous unsigned-byte 3-by-3 convolution, requiring CAP_SYS_ADMIN.
+ * Dense NHWC [1,256,256,3] input, ordinary OHWI [32,3,3,3] weights,
+ * stride two, padding top/left zero and bottom/right one. Dense NHWC
+ * [1,128,128,32] output. Input and weight zero points must be 128 and 139.
+ * Padding supplies the input zero point. Bias holds signed 25-bit values
+ * including input-zero correction. Scalar multiplier, shift, output zero,
+ * rounding and saturation follow MT6885_APU_POINTWISE_1X1.
+ * The driver supplies channel padding and compressed coefficient storage.
+ * All output bytes and every byte outside the DMA output are CPU-checked.
+ * flags, elapsed_ns, compared_bytes and reserved must start at zero.
+ * Input/output may overlap. Copy-out failure may leave partial buffers.
+ * Completion failure retains DMA backing and power until reboot.
+ * No caller command buffers, DMA addresses or user mappings are accepted.
+ */
+struct mt6885_apu_convolution {
+	__u32 abi_version;
+	__u32 flags;
+	__aligned_u64 input;
+	__aligned_u64 weights;
+	__aligned_u64 bias;
+	__aligned_u64 output;
+	__aligned_u64 elapsed_ns;
+	__u32 multiplier;
+	__u32 shift;
+	__u32 output_zero_point;
+	__u32 input_zero_point;
+	__u32 weight_zero_point;
+	__u32 compared_bytes;
+	__u32 reserved[6];
+};
+
+#define MT6885_APU_CONVOLUTION_3X3 \
+	_IOWR(0xb7, 11, struct mt6885_apu_convolution)
 
 #endif /* _UAPI_MISC_MT6885_APU_H */
