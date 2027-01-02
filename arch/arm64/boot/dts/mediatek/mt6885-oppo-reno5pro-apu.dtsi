@@ -132,6 +132,7 @@
 			reg = <0 0x1903a000 0 0x1000>;
 			interrupts = <GIC_SPI 414 IRQ_TYPE_LEVEL_HIGH>;
 			power-domains = <&apu_rpc MT6885_APU_POWER_MDLA1>;
+			iommus = <&apu_south_iommu 1>, <&apu_north_iommu 1>;
 			clocks = <&apu_mdla1_clk CLK_APUM_MDLA_CG0>,
 				 <&apu_mdla1_clk CLK_APUM_MDLA_CG1>,
 				 <&apu_mdla1_clk CLK_APUM_MDLA_CG2>,

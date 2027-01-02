@@ -33,3 +33,11 @@
 &apu_vpu0 {
 	status = "okay";
 };
+
+&apu_mdla1_clk {
+	status = "okay";
+};
+
+&mdla1 {
+	status = "okay";
+};
