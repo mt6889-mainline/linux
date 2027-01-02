@@ -179,9 +179,13 @@
 					  <&topckgen CLK_TOP_DSP2_SEL>,
 					  <&topckgen CLK_TOP_DSP3_SEL>,
 					  <&topckgen CLK_TOP_DSP6_SEL>;
-			assigned-clock-parents = <&clk26m>, <&clk26m>, <&clk26m>,
-						 <&clk26m>, <&clk26m>, <&clk26m>,
-						 <&clk26m>;
+			assigned-clock-parents = <&topckgen CLK_TOP_MAINPLL_D4_D4>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>,
+						 <&topckgen CLK_TOP_UNIVPLL_D6_D2>;
 			status = "disabled";
 		};
 	};
