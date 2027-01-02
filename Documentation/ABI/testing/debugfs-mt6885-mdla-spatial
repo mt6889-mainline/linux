@@ -1,0 +1,27 @@
+What:           /sys/kernel/debug/19036000.accelerator/spatial_test
+What:           /sys/kernel/debug/1903a000.accelerator/spatial_test
+Description:
+                Root-only MT6885 MDLA spatial-convolution diagnostic. Reading
+                runs twelve fixed-geometry synthetic 3-by-3 convolution cases
+                on the selected MDLA. CAP_SYS_ADMIN is checked at read time,
+                including inherited descriptors. File mode is 0400.
+
+                Requires the matching privately supplied, digest-allowlisted
+                portrait diagnostic firmware image. Its geometry and DMA
+                layout remain fixed. Input is NHWC [1,256,256,3] with physical
+                channel pitch four, output NHWC [1,128,128,32], stride two and
+                one padding pixel on the bottom and right. Input zero point
+                is 128 and weight zero point is 139. Tests retain original
+                coefficients or generate bounded synthetic coefficients,
+                compressed bitmaps, corrected biases and scalar quantization.
+
+                Every output byte is independently CPU-checked, including
+                spatial boundaries. Every arena byte outside the expected
+                output region must remain unchanged. Success reports each
+                pattern, compared byte count and hardware execution time.
+                Execution time excludes power-up, copies and CPU comparison.
+
+                There is no write interface, arbitrary command submission,
+                caller-selected DMA address or stable userspace ioctl added.
+                The diagnostic is available only with the opt-in APU driver.
+                Uncertain completion retains power and backing until reboot.
