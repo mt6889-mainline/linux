@@ -492,11 +492,9 @@ int mtk_smi_larb_get(struct device *larbdev)
 		pr_info("[SMI]larb:%d get ref_count:%d\n",
 			larb->larbid, atomic_read(&larb->smi.ref_count));
 	ret = pm_runtime_resume_and_get(larbdev);
-	if (ret < 0) {
+	if (ret < 0)
 		dev_notice(larbdev, "Unable to enable SMI LARB%d. ret:%d\n",
 			larb->larbid, ret);
-		pm_runtime_put_sync(larbdev);
-	}
 
 	return (ret < 0) ? ret : 0;
 }
