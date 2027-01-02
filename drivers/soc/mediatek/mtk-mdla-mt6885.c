@@ -444,9 +444,21 @@ static void mt6885_mdla_depthwise_reference(const u8 *input, const u8 *weights,
 	}
 }
 
+struct mt6885_mdla_depthwise_io {
+	const u8 *input;
+	const u8 *weights;
+	const u8 *bias;
+	u8 *output;
+	u32 multiplier;
+	u32 shift;
+	u8 input_zero;
+	u8 output_zero;
+};
+
 static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 				struct mt6885_apu_selftest *result,
-				const struct mt6885_mdla_vector *vector, bool chain, u32 pattern)
+				const struct mt6885_mdla_vector *vector, bool chain, u32 pattern,
+				const struct mt6885_mdla_depthwise_io *io)
 {
 	const struct firmware *firmware;
 	const u8 *input, *weights, *quant, *golden, *mask;
@@ -483,8 +495,8 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 		ret = -EINVAL;
 		goto release;
 	}
-	if (pattern) {
-		if (pattern > MDLA_DEPTHWISE_PARAMETER_PATTERNS || chain ||
+	if (pattern || io) {
+		if (pattern > MDLA_DEPTHWISE_PARAMETER_PATTERNS || chain || (pattern && io) ||
 		    vector != &mt6885_mdla_depthwise) {
 			ret = -EINVAL;
 			goto release;
@@ -517,6 +529,11 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	golden = quant + vector->quant_bytes;
 	mask = golden + vector->output_bytes;
 	memset(buffer, 0, buffer_bytes);
+	if (io) {
+		input = io->input;
+		weights = io->weights;
+		quant = io->bias;
+	}
 	memcpy(buffer + input_offset, input, vector->input_bytes);
 	memcpy(buffer + weight_offset, weights, vector->weight_bytes);
 	memcpy(buffer + quant_offset, quant, vector->quant_bytes);
@@ -550,9 +567,15 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 		put_unaligned_le32(get_unaligned_le32(command + MDLA_SWCMD_CONTROL) &
 				   ~MDLA_SWCMD_FLOW_MASK, command + MDLA_SWCMD_CONTROL);
 	}
-	if (pattern) {
-		mt6885_mdla_depthwise_parameters(pattern, buffer + weight_offset,
-						 buffer + quant_offset, buffer);
+	if (io) {
+		put_unaligned_le32(io->multiplier, buffer + 0x58);
+		put_unaligned_le32(io->shift << 8 | io->output_zero, buffer + 0x5c);
+		put_unaligned_le32(io->input_zero << 16, buffer + 0xc4);
+	}
+	if (pattern || io) {
+		if (pattern)
+			mt6885_mdla_depthwise_parameters(pattern, buffer + weight_offset,
+							 buffer + quant_offset, buffer);
 		mt6885_mdla_depthwise_reference(buffer + input_offset, buffer + weight_offset,
 						buffer + quant_offset, buffer, reference);
 		memcpy(reference + vector->output_bytes, buffer + weight_offset,
@@ -569,9 +592,11 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 		goto free;
 
 	dma_rmb();
-	if (pattern) {
+	if (pattern || io) {
 		for (u32 i = 0; i < vector->input_bytes; i++) {
-			if (buffer[input_offset + i] != mt6885_mdla_depthwise_input(pattern, i)) {
+			u8 expected = io ? input[i] : mt6885_mdla_depthwise_input(pattern, i);
+
+			if (buffer[input_offset + i] != expected) {
 				ret = -EIO;
 				goto free;
 			}
@@ -609,6 +634,12 @@ static int mt6885_mdla_selftest(struct mt6885_mdla *mdla,
 	}
 
 	ret = 0;
+	if (io) {
+		if (result->mismatched_bytes || result->interrupts != 1)
+			ret = -EIO;
+		else
+			memcpy(io->output, buffer + output_offset, vector->output_bytes);
+	}
 free:
 	dma_free_coherent(mdla->dev, buffer_bytes, buffer, dma);
 suspend:
@@ -616,7 +647,8 @@ suspend:
 	if (!ret && put_ret < 0)
 		ret = put_ret;
 release:
-	kvfree(reference);
+	kvfree_sensitive(reference, vector->output_bytes + vector->weight_bytes +
+			 vector->quant_bytes);
 	release_firmware(firmware);
 	return ret;
 }
@@ -629,7 +661,7 @@ static int mt6885_mdla_chain_test_get(void *data, u64 *value)
 	if (!capable(CAP_SYS_ADMIN))
 		return -EPERM;
 	ret = mt6885_mdla_selftest(data, &result, &mt6885_mdla_depthwise,
-				   true, 0);
+				   true, 0, NULL);
 	if (ret)
 		return ret;
 	if (result.compared_bytes != MDLA_CHAIN_COMMANDS * mt6885_mdla_depthwise.output_bytes ||
@@ -652,7 +684,8 @@ static int mt6885_mdla_depthwise_patterns(struct mt6885_mdla *mdla, u64 *value,
 	for (u32 pattern = first; pattern <= last; pattern++) {
 		struct mt6885_apu_selftest result = {};
 
-		ret = mt6885_mdla_selftest(mdla, &result, &mt6885_mdla_depthwise, false, pattern);
+		ret = mt6885_mdla_selftest(mdla, &result, &mt6885_mdla_depthwise,
+					   false, pattern, NULL);
 		if (ret)
 			return ret;
 		if (result.compared_bytes != mt6885_mdla_depthwise.output_bytes ||
@@ -911,6 +944,84 @@ static int mt6885_mdla_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
+static long mt6885_mdla_depthwise_ioctl(struct mt6885_mdla *mdla, void __user *user)
+{
+	const u32 input_bytes = MT6885_APU_DEPTHWISE_INPUT_BYTES;
+	const u32 weight_bytes = MT6885_APU_DEPTHWISE_WEIGHT_BYTES;
+	const u32 bias_bytes = MT6885_APU_DEPTHWISE_BIAS_BYTES;
+	const u32 output_bytes = MT6885_APU_DEPTHWISE_OUTPUT_BYTES;
+	struct mt6885_apu_selftest result = {};
+	struct mt6885_apu_depthwise request;
+	struct mt6885_mdla_depthwise_io io;
+	u8 *data;
+	int ret;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EPERM;
+	if (copy_from_user(&request, user, sizeof(request)))
+		return -EFAULT;
+	if (request.abi_version != MT6885_APU_ABI_VERSION || request.flags ||
+	    request.elapsed_ns || request.compared_bytes ||
+	    memchr_inv(request.reserved, 0, sizeof(request.reserved)) ||
+	    !request.multiplier || request.multiplier > S32_MAX || request.shift > 31 ||
+	    request.input_zero_point > U8_MAX || request.output_zero_point > U8_MAX)
+		return -EINVAL;
+	if (!request.input || !request.weights || !request.bias || !request.output ||
+	    !access_ok(u64_to_user_ptr(request.input), input_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.weights), weight_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.bias), bias_bytes) ||
+	    !access_ok(u64_to_user_ptr(request.output), output_bytes))
+		return -EFAULT;
+	data = kvzalloc(input_bytes + weight_bytes + bias_bytes + output_bytes, GFP_KERNEL);
+	if (!data)
+		return -ENOMEM;
+	io.input = data;
+	io.weights = data + input_bytes;
+	io.bias = data + input_bytes + weight_bytes;
+	io.output = data + input_bytes + weight_bytes + bias_bytes;
+	io.multiplier = request.multiplier;
+	io.shift = request.shift;
+	io.input_zero = request.input_zero_point;
+	io.output_zero = request.output_zero_point;
+	if (copy_from_user(data, u64_to_user_ptr(request.input), input_bytes) ||
+	    copy_from_user(data + input_bytes, u64_to_user_ptr(request.weights), weight_bytes) ||
+	    copy_from_user(data + input_bytes + weight_bytes,
+			   u64_to_user_ptr(request.bias), bias_bytes)) {
+		ret = -EFAULT;
+		goto free;
+	}
+	if (memchr_inv(io.weights + 1344, 0, weight_bytes - 1344)) {
+		ret = -EINVAL;
+		goto free;
+	}
+	for (u32 channel = 0; channel < 32; channel++) {
+		s32 bias = get_unaligned_le32(io.bias + channel * 4);
+
+		if (bias < -16777216 || bias > 16777215) {
+			ret = -ERANGE;
+			goto free;
+		}
+	}
+	ret = mt6885_mdla_selftest(mdla, &result, &mt6885_mdla_depthwise, false, 0, &io);
+	if (ret)
+		goto free;
+	if (result.compared_bytes != output_bytes || result.mismatched_bytes ||
+	    result.interrupts != 1 || result.completed_id != 1 || !result.elapsed_ns) {
+		ret = -EIO;
+		goto free;
+	}
+	if (copy_to_user(u64_to_user_ptr(request.output), io.output, output_bytes)) {
+		ret = -EFAULT;
+		goto free;
+	}
+	request.elapsed_ns = result.elapsed_ns;
+	request.compared_bytes = result.compared_bytes;
+	ret = copy_to_user(user, &request, sizeof(request)) ? -EFAULT : 0;
+free:
+	kvfree_sensitive(data, input_bytes + weight_bytes + bias_bytes + output_bytes);
+	return ret;
+}
+
 static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 			      unsigned long arg)
 {
@@ -932,6 +1043,8 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 	int ret;
 
 	switch (cmd) {
+	case MT6885_APU_DEPTHWISE_6X7:
+		return mt6885_mdla_depthwise_ioctl(mdla, user);
 	case MT6885_APU_GET_INFO: {
 		guard(mutex)(&mdla->lock);
 		if (mdla->removed)
@@ -939,7 +1052,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		info.mdla_mask = BIT(mdla->core_id);
 		if (device_iommu_mapped(mdla->dev))
 			info.capabilities |= MT6885_APU_CAP_DMA_TEST | MT6885_APU_CAP_SELFTEST |
-					     MT6885_APU_CAP_FIXED_MODEL;
+					     MT6885_APU_CAP_FIXED_MODEL | MT6885_APU_CAP_DEPTHWISE;
 		if (mdla->revision_valid) {
 			info.hw_revision = mdla->hw_revision;
 			info.capabilities |= MT6885_APU_CAP_HW_REVISION;
@@ -1001,7 +1114,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		ret = mt6885_mdla_selftest(mdla, &selftest,
 					   cmd == MT6885_APU_SELFTEST ?
 					   &mt6885_mdla_depthwise : &mt6885_mdla_maxpower,
-					   false, 0);
+					   false, 0, NULL);
 		if (ret)
 			return ret;
 		return copy_to_user(user, &selftest, sizeof(selftest)) ? -EFAULT : 0;

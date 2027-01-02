@@ -14,6 +14,7 @@
 #define MT6885_APU_CAP_DMA_TEST		0x00000010
 #define MT6885_APU_CAP_SELFTEST		0x00000020
 #define MT6885_APU_CAP_FIXED_MODEL	0x00000040
+#define MT6885_APU_CAP_DEPTHWISE		0x00000080
 
 struct mt6885_apu_info {
 	__u32 abi_version;
@@ -154,5 +155,46 @@ struct mt6885_vpu_image_batch {
  */
 #define MT6885_VPU_DOWNSAMPLE_Y8_LARGE \
 	_IOWR(0xb7, 8, struct mt6885_vpu_image)
+
+#define MT6885_APU_DEPTHWISE_INPUT_BYTES 528192
+#define MT6885_APU_DEPTHWISE_WEIGHT_BYTES 1536
+#define MT6885_APU_DEPTHWISE_BIAS_BYTES 128
+#define MT6885_APU_DEPTHWISE_OUTPUT_BYTES 31744
+
+/*
+ * /dev/apusys synchronous unsigned-byte depthwise convolution, CAP_SYS_ADMIN.
+ * Fixed NHWC input [1,126,131,32], kernel [6,7,32], stride 4, no spatial padding,
+ * output [1,31,32,32]. Weights hold 1344 channel-interleaved coefficients and
+ * 192 zero padding bytes. Bias holds 32 little-endian signed words, each in
+ * [-16777216,16777215], including any caller-supplied input-zero correction.
+ * The input zero point selects the command mode. It is not subtracted again
+ * by the kernel reference. Bias must include the required correction.
+ * Positive multiplier is Q31, shift is 0..31, zero points are 0..255.
+ * Multiply rounds ties toward positive infinity. The following right shift
+ * rounds ties away from zero. Add output zero point and saturate to [0,255].
+ * flags, elapsed_ns, compared_bytes and reserved must start at zero.
+ * Output is CPU-verified before copy-out. Input/output may overlap.
+ * A copy-out failure may leave partial buffers and returns EFAULT.
+ * Completion failure retains DMA backing and power until reboot.
+ * No command buffers, DMA addresses or user mappings are accepted.
+ */
+struct mt6885_apu_depthwise {
+	__u32 abi_version;
+	__u32 flags;
+	__aligned_u64 input;
+	__aligned_u64 weights;
+	__aligned_u64 bias;
+	__aligned_u64 output;
+	__aligned_u64 elapsed_ns;
+	__u32 multiplier;
+	__u32 shift;
+	__u32 output_zero_point;
+	__u32 input_zero_point;
+	__u32 compared_bytes;
+	__u32 reserved[7];
+};
+
+#define MT6885_APU_DEPTHWISE_6X7 \
+	_IOWR(0xb7, 9, struct mt6885_apu_depthwise)
 
 #endif /* _UAPI_MISC_MT6885_APU_H */
