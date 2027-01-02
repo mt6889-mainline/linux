@@ -35,6 +35,8 @@
 #define APU_POLL_US			10
 #define APU_TIMEOUT_US			10000
 #define APU_BRINGUP_RATE			26000000
+#define APU_LOW_RATE			208000000
+#define APU_VCORE_LOW_RATE		136500000
 
 #define SPM_OTHER_PWR_STATUS		0x178
 #define SPM_BUCK_ISOLATION		0x39c
@@ -71,6 +73,32 @@ struct mt6885_apu {
 	struct genpd_onecell_data data;
 	bool faulted;
 };
+
+static int mt6885_apu_check_supplies(struct mt6885_apu *apu)
+{
+	static const int minimum_uv[] = { 750000, 575000, 575000, 575000 };
+	int ret;
+
+	for (unsigned int i = 0; i < ARRAY_SIZE(apu->supplies); i++) {
+		ret = regulator_get_voltage(apu->supplies[i].consumer);
+		if (ret < 0)
+			return ret;
+		if (ret < minimum_uv[i]) {
+			dev_err(apu->dev, "%s voltage below startup floor\n",
+				apu->supplies[i].supply);
+			return -ERANGE;
+		}
+	}
+	return 0;
+}
+
+static bool mt6885_apu_supported_rate(struct clk *clk, bool vcore)
+{
+	unsigned long rate = clk_get_rate(clk);
+
+	return rate == APU_BRINGUP_RATE ||
+	       rate == (vcore ? APU_VCORE_LOW_RATE : APU_LOW_RATE);
+}
 
 static int mt6885_apu_wait(struct mt6885_apu *apu, u32 mask, bool on)
 {
@@ -222,6 +250,11 @@ static int mt6885_apu_top_on(struct generic_pm_domain *genpd)
 	ret = regulator_bulk_enable(ARRAY_SIZE(apu->supplies), apu->supplies);
 	if (ret)
 		return ret;
+	ret = mt6885_apu_check_supplies(apu);
+	if (ret) {
+		regulator_bulk_disable(ARRAY_SIZE(apu->supplies), apu->supplies);
+		return ret;
+	}
 	ret = clk_bulk_prepare_enable(ARRAY_SIZE(apu->clocks), apu->clocks);
 	if (ret) {
 		regulator_bulk_disable(ARRAY_SIZE(apu->supplies), apu->supplies);
@@ -280,7 +313,6 @@ static const struct {
 static int mt6885_apu_probe(struct platform_device *pdev)
 {
 	static const char * const supplies[] = { "vsram", "vvpu", "vmdla", "vcore" };
-	static const int minimum_uv[] = { 750000, 575000, 575000, 575000 };
 	static const char * const clocks[] = { "vcore", "conn", "iommu" };
 	struct device *dev = &pdev->dev;
 	struct mt6885_apu *apu;
@@ -310,23 +342,18 @@ static int mt6885_apu_probe(struct platform_device *pdev)
 	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(apu->supplies), apu->supplies);
 	if (ret)
 		return dev_err_probe(dev, ret, "Cannot get APU supplies\n");
-	/* Initial bring-up uses the existing rail voltages at 26 MHz. */
-	for (i = 0; i < ARRAY_SIZE(supplies); i++) {
-		ret = regulator_get_voltage(apu->supplies[i].consumer);
-		if (ret < 0)
-			return ret;
-		if (ret < minimum_uv[i])
-			return dev_err_probe(dev, -ERANGE, "%s voltage below startup floor\n",
-					     supplies[i]);
-	}
+	/* Both supported clock profiles use the vendor's lowest supply floors. */
+	ret = mt6885_apu_check_supplies(apu);
+	if (ret)
+		return ret;
 	for (i = 0; i < ARRAY_SIZE(clocks); i++)
 		apu->clocks[i].id = clocks[i];
 	ret = devm_clk_bulk_get(dev, ARRAY_SIZE(apu->clocks), apu->clocks);
 	if (ret)
 		return dev_err_probe(dev, ret, "Cannot get APU bus clocks\n");
 	for (i = 0; i < ARRAY_SIZE(apu->clocks); i++)
-		if (clk_get_rate(apu->clocks[i].clk) != APU_BRINGUP_RATE)
-			return dev_err_probe(dev, -EINVAL, "APU bus clocks must use 26 MHz\n");
+		if (!mt6885_apu_supported_rate(apu->clocks[i].clk, !i))
+			return dev_err_probe(dev, -EINVAL, "Unsupported APU bus clock rate\n");
 	ret = clk_bulk_prepare_enable(ARRAY_SIZE(apu->clocks), apu->clocks);
 	if (ret)
 		return ret;
@@ -363,7 +390,7 @@ static int mt6885_apu_probe(struct platform_device *pdev)
 				ret = PTR_ERR(pd->clk);
 				goto remove_domains;
 			}
-			if (clk_get_rate(pd->clk) != APU_BRINGUP_RATE) {
+			if (!mt6885_apu_supported_rate(pd->clk, false)) {
 				ret = -EINVAL;
 				goto remove_domains;
 			}
