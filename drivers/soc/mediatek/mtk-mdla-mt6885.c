@@ -754,12 +754,19 @@ static const struct mt6885_mdla_model mt6885_mdla_model_landscape = {
 
 #define MDLA_POINTWISE_COMMAND 3
 #define MDLA_POINTWISE_PATTERNS 6
+#define MDLA_POINTWISE_PARAMETER_PATTERNS 24
 #define MDLA_POINTWISE_INPUT_OFFSET 6938624
 #define MDLA_POINTWISE_INPUT_BYTES 262144
 #define MDLA_POINTWISE_OUTPUT_OFFSET 5365760
 #define MDLA_POINTWISE_OUTPUT_BYTES 1572864
 #define MDLA_POINTWISE_WEIGHT_OFFSET 4964352
 #define MDLA_POINTWISE_BIAS_OFFSET 4956160
+
+enum mt6885_mdla_model_test {
+	MDLA_MODEL_TEST_FULL,
+	MDLA_MODEL_TEST_POINTWISE,
+	MDLA_MODEL_TEST_POINTWISE_PARAMETERS,
+};
 
 static u8 mt6885_mdla_pointwise_input(u32 pattern, u32 index)
 {
@@ -782,14 +789,108 @@ static u8 mt6885_mdla_pointwise_input(u32 pattern, u32 index)
 	}
 }
 
+/* Change arithmetic data only, retaining the verified 128-by-128 geometry. */
+static void mt6885_mdla_pointwise_parameters(u8 *buffer, u32 pattern)
+{
+	static const s32 accumulators[] = { -255, -7, -5, -3, -2, -1, 0, 1,
+					    2, 3, 5, 7, 255 };
+	u8 *command = buffer + MDLA_MODEL_COMMAND_OFFSET +
+		      MDLA_POINTWISE_COMMAND * MDLA_COMMAND_SIZE;
+	u8 *weights = buffer + MDLA_POINTWISE_WEIGHT_OFFSET;
+	u8 *bias = buffer + MDLA_POINTWISE_BIAS_OFFSET;
+	u32 multiplier = 0x40000000;
+	u32 shift = 4;
+	u8 input_zero = 137, weight_zero = 104, output_zero = 128;
+	u32 control;
+
+	if (pattern < MDLA_POINTWISE_PATTERNS)
+		return;
+	if (pattern == 12 || pattern == 13) {
+		input_zero = pattern == 12 ? 0 : 255;
+		weight_zero = input_zero;
+		output_zero = input_zero;
+		multiplier = 0x60000000;
+		shift = 6;
+	} else if (pattern >= 14 && pattern <= 19) {
+		multiplier = pattern == 18 ? 1 : 0x40000000;
+		shift = pattern == 15 ? 1 : pattern == 16 ? 7 : pattern == 17 ? 31 : 0;
+		if (pattern == 19)
+			multiplier = 0x7fffffff;
+	} else if (pattern == 20) {
+		shift = 17;
+	} else if (pattern >= 21) {
+		input_zero = pattern == 21 ? 0 : pattern == 22 ? 255 : 137;
+		weight_zero = pattern == 21 ? 255 : pattern == 22 ? 0 : 127;
+		multiplier = 0x79ab1234;
+		shift = 12;
+	}
+	for (u32 channel = 0; channel < 96; channel++) {
+		s32 value = 0;
+
+		for (u32 ci = 0; ci < 16; ci++) {
+			u32 offset = (channel / 16 * 2 + ci % 4 / 2) * 256 +
+				     (ci / 4 * 16 + channel % 16) * 2 + ci % 2;
+			u8 weight;
+
+			switch (pattern) {
+			case 7:
+				weight = weight_zero + 1;
+				break;
+			case 8:
+				weight = weight_zero - 1;
+				break;
+			case 9:
+				weight = 0;
+				break;
+			case 10:
+				weight = 255;
+				break;
+			case 11:
+				weight = ci == channel % 16 ? weight_zero + 1 : weight_zero;
+				break;
+			case 12:
+			case 13:
+			case 21:
+			case 22:
+			case 23:
+				weight = channel * 43 + ci * 71 + channel * ci * 3;
+				break;
+			default:
+				weight = weight_zero;
+				break;
+			}
+			weights[offset] = weight;
+			value -= input_zero * ((s32)weight - weight_zero);
+		}
+		if (pattern >= 14 && pattern <= 19)
+			value = accumulators[channel % ARRAY_SIZE(accumulators)];
+		else if (pattern == 20)
+			value = channel & 1 ? 16777215 : -16777216;
+		put_unaligned_le32(value, bias + channel * 4);
+	}
+	put_unaligned_le32(multiplier, command + 0x58);
+	control = get_unaligned_le32(command + 0x5c);
+	control &= ~(GENMASK(22, 15) | GENMASK(12, 8) | GENMASK(7, 0));
+	control |= weight_zero << 15 | shift << 8 | output_zero;
+	put_unaligned_le32(control, command + 0x5c);
+	put_unaligned_le32(input_zero << 16, command + 0xc4);
+}
+
 /* Independently index packed weights and calculate the fixed 1-by-1 layer. */
 static int mt6885_mdla_pointwise_compare(struct mt6885_mdla *mdla,
 					 const u8 *buffer, u32 pattern)
 {
+	const u8 *command = buffer + MDLA_MODEL_COMMAND_OFFSET +
+			    MDLA_POINTWISE_COMMAND * MDLA_COMMAND_SIZE;
 	const u8 *weights = buffer + MDLA_POINTWISE_WEIGHT_OFFSET;
 	const u8 *bias = buffer + MDLA_POINTWISE_BIAS_OFFSET;
 	const u8 *input = buffer + MDLA_POINTWISE_INPUT_OFFSET;
 	const u8 *output = buffer + MDLA_POINTWISE_OUTPUT_OFFSET;
+	u32 control = get_unaligned_le32(command + 0x5c);
+	u32 shift = (control >> 8) & 31;
+	u8 weight_zero = control >> 15;
+	u8 output_zero = control;
+	s32 multiplier = get_unaligned_le32(command + 0x58);
 	u32 different = 0;
 	u32 first = 0;
 	u8 first_expected = 0;
@@ -808,11 +909,12 @@ static int mt6885_mdla_pointwise_compare(struct mt6885_mdla *mdla,
 					     (ci / 4 * 16 + channel % 16) * 2 + ci % 2;
 
 				accumulator += input[pixel * 16 + ci] *
-					       ((s32)weights[offset] - 104);
+					       ((s32)weights[offset] - weight_zero);
 			}
-			scaled = ((s64)accumulator * 0x7cadde23 + (1LL << 30)) >> 31;
-			scaled = (scaled + 32 - (scaled < 0)) >> 6;
-			expected = clamp_val(scaled, 0, 255);
+			scaled = ((s64)accumulator * multiplier + (1LL << 30)) >> 31;
+			if (shift)
+				scaled = (scaled + (1LL << (shift - 1)) - (scaled < 0)) >> shift;
+			expected = clamp_val(scaled + output_zero, 0, 255);
 			if (output[at] != expected) {
 				if (!different) {
 					first = at;
@@ -846,7 +948,9 @@ static int mt6885_mdla_pointwise_prepare(u8 *buffer, dma_addr_t dma, u32 pattern
 		lower_32_bits(dma + MDLA_POINTWISE_BIAS_OFFSET))
 		return -EINVAL;
 	for (u32 i = 0; i < MDLA_POINTWISE_INPUT_BYTES; i++)
-		buffer[MDLA_POINTWISE_INPUT_OFFSET + i] = mt6885_mdla_pointwise_input(pattern, i);
+		buffer[MDLA_POINTWISE_INPUT_OFFSET + i] =
+			mt6885_mdla_pointwise_input(pattern % MDLA_POINTWISE_PATTERNS, i);
+	mt6885_mdla_pointwise_parameters(buffer, pattern);
 	memset(buffer + MDLA_POINTWISE_OUTPUT_OFFSET, pattern & 1 ? 0xa5 : 0xcd,
 	       MDLA_POINTWISE_OUTPUT_BYTES);
 	put_unaligned_le32(1, command + MDLA_SWCMD_ID);
@@ -859,9 +963,15 @@ static int mt6885_mdla_pointwise_prepare(u8 *buffer, dma_addr_t dma, u32 pattern
 static int mt6885_mdla_model_execute(struct mt6885_mdla *mdla,
 				     const struct mt6885_mdla_model *model,
 				     struct seq_file *seq, struct mt6885_apu_model_run *request,
-				     bool pointwise)
+				     enum mt6885_mdla_model_test test)
 {
 	const size_t bytes = MDLA_MODEL_ARENA_BYTES;
+	bool pointwise = test != MDLA_MODEL_TEST_FULL;
+	u32 first_pass = test == MDLA_MODEL_TEST_POINTWISE_PARAMETERS ?
+			 MDLA_POINTWISE_PATTERNS : 0;
+	u32 passes = test == MDLA_MODEL_TEST_POINTWISE_PARAMETERS ?
+		     MDLA_POINTWISE_PARAMETER_PATTERNS :
+		     pointwise ? MDLA_POINTWISE_PATTERNS : request ? 1 : 3;
 	const struct firmware *firmware;
 	u8 digest[SHA256_DIGEST_SIZE];
 	u8 *buffer, *first = NULL, *output;
@@ -913,8 +1023,7 @@ static int mt6885_mdla_model_execute(struct mt6885_mdla *mdla,
 		goto free;
 	}
 	output = buffer + MDLA_MODEL_OUTPUT_OFFSET;
-	for (u32 pass = 0; pass < (pointwise ? MDLA_POINTWISE_PATTERNS : request ? 1 : 3);
-	     pass++) {
+	for (u32 pass = first_pass; pass < passes; pass++) {
 		struct mt6885_apu_selftest result = {};
 
 		memcpy(buffer, firmware->data + MDLA_MODEL_HEADER_BYTES, bytes);
@@ -1034,21 +1143,28 @@ release:
 static int mt6885_mdla_pointwise_show(struct seq_file *seq, void *unused)
 {
 	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_portrait,
-					 seq, NULL, true);
+					 seq, NULL, MDLA_MODEL_TEST_POINTWISE);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_pointwise);
+
+static int mt6885_mdla_pointwise_parameters_show(struct seq_file *seq, void *unused)
+{
+	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_portrait,
+					 seq, NULL, MDLA_MODEL_TEST_POINTWISE_PARAMETERS);
+}
+DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_pointwise_parameters);
 
 static int mt6885_mdla_portrait_show(struct seq_file *seq, void *unused)
 {
 	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_portrait,
-					 seq, NULL, false);
+					 seq, NULL, MDLA_MODEL_TEST_FULL);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_portrait);
 
 static int mt6885_mdla_landscape_show(struct seq_file *seq, void *unused)
 {
 	return mt6885_mdla_model_execute(seq->private, &mt6885_mdla_model_landscape,
-					 seq, NULL, false);
+					 seq, NULL, MDLA_MODEL_TEST_FULL);
 }
 DEFINE_SHOW_ATTRIBUTE(mt6885_mdla_landscape);
 
@@ -1230,7 +1346,7 @@ static long mt6885_mdla_ioctl(struct file *file, unsigned int cmd,
 		    !access_ok(u64_to_user_ptr(request.input), request.input_bytes) ||
 		    !access_ok(u64_to_user_ptr(request.output), request.output_bytes))
 			return -EFAULT;
-		ret = mt6885_mdla_model_execute(mdla, model, NULL, &request, false);
+		ret = mt6885_mdla_model_execute(mdla, model, NULL, &request, MDLA_MODEL_TEST_FULL);
 		if (ret)
 			return ret;
 		return copy_to_user(user, &request, sizeof(request)) ? -EFAULT : 0;
@@ -1375,6 +1491,8 @@ static int mt6885_mdla_probe(struct platform_device *pdev)
 			    &mt6885_mdla_depthwise_parameter_fops);
 	debugfs_create_file("pointwise_test", 0400, directory, mdla,
 			    &mt6885_mdla_pointwise_fops);
+	debugfs_create_file("pointwise_parameter_test", 0400, directory, mdla,
+			    &mt6885_mdla_pointwise_parameters_fops);
 	debugfs_create_file("model_test", 0400, directory, mdla,
 			    &mt6885_mdla_portrait_fops);
 	debugfs_create_file("model_landscape_test", 0400, directory, mdla,
