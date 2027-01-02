@@ -41,3 +41,19 @@
 &mdla1 {
 	status = "okay";
 };
+
+&apu1_clk {
+	status = "okay";
+};
+
+&apu_vpu1 {
+	status = "okay";
+};
+
+&apu2_clk {
+	status = "okay";
+};
+
+&apu_vpu2 {
+	status = "okay";
+};
