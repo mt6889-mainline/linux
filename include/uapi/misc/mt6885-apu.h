@@ -15,6 +15,7 @@
 #define MT6885_APU_CAP_SELFTEST		0x00000020
 #define MT6885_APU_CAP_FIXED_MODEL	0x00000040
 #define MT6885_APU_CAP_DEPTHWISE		0x00000080
+#define MT6885_APU_CAP_POINTWISE		0x00000100
 
 struct mt6885_apu_info {
 	__u32 abi_version;
@@ -196,5 +197,44 @@ struct mt6885_apu_depthwise {
 
 #define MT6885_APU_DEPTHWISE_6X7 \
 	_IOWR(0xb7, 9, struct mt6885_apu_depthwise)
+
+#define MT6885_APU_POINTWISE_INPUT_BYTES 262144
+#define MT6885_APU_POINTWISE_WEIGHT_BYTES 1536
+#define MT6885_APU_POINTWISE_BIAS_BYTES 384
+#define MT6885_APU_POINTWISE_OUTPUT_BYTES 1572864
+
+/*
+ * /dev/apusys synchronous unsigned-byte 1-by-1 convolution, CAP_SYS_ADMIN.
+ * Fixed NHWC input [1,128,128,16], OHWI weights [96,1,1,16], stride one,
+ * no spatial padding, NHWC output [1,128,128,96]. Weights are ordinary OHWI
+ * bytes without hardware packing or padding. Bias holds 96 little-endian
+ * signed words in [-16777216,16777215], including input-zero correction.
+ * Accumulate bias + sum(input * (weight - weight_zero_point)). Input zero
+ * point selects the hardware mode and is not subtracted a second time.
+ * Positive multiplier is Q31, shift is 0..31, all zero points are 0..255.
+ * Rounding, saturation, copy-out and uncertain-completion behavior match
+ * MT6885_APU_DEPTHWISE_6X7. Output is CPU-verified before copy-out.
+ * flags, elapsed_ns, compared_bytes and reserved must start at zero.
+ * No caller command buffers, DMA addresses or mappings are accepted.
+ */
+struct mt6885_apu_pointwise {
+	__u32 abi_version;
+	__u32 flags;
+	__aligned_u64 input;
+	__aligned_u64 weights;
+	__aligned_u64 bias;
+	__aligned_u64 output;
+	__aligned_u64 elapsed_ns;
+	__u32 multiplier;
+	__u32 shift;
+	__u32 output_zero_point;
+	__u32 input_zero_point;
+	__u32 weight_zero_point;
+	__u32 compared_bytes;
+	__u32 reserved[6];
+};
+
+#define MT6885_APU_POINTWISE_1X1 \
+	_IOWR(0xb7, 10, struct mt6885_apu_pointwise)
 
 #endif /* _UAPI_MISC_MT6885_APU_H */
